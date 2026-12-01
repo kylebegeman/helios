@@ -13,8 +13,21 @@ import (
 	"github.com/kylebegeman/helios/internal/remote"
 )
 
+// A named-target fixture captures the command for the default remote installation.
+// Tests for an explicit state directory or socket set those overrides after setup.
+func defaultTargetEnvironment(t *testing.T) {
+	t.Helper()
+	t.Setenv("HOME", t.TempDir())
+	for _, prefix := range []string{"HELIOS_", "BEDROCK_"} {
+		for _, name := range []string{"STATE_DIR", "SOCKET", "SSH"} {
+			t.Setenv(prefix+name, "")
+		}
+	}
+}
+
 func targetFixture(t *testing.T) (string, string) {
 	t.Helper()
+	defaultTargetEnvironment(t)
 	dir := t.TempDir()
 	record := filepath.Join(dir, "arguments")
 	binary := filepath.Join(dir, "bedrock")

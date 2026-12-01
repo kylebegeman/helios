@@ -375,6 +375,7 @@ func TestListFlagsARequiredHostTheEdgeRefuses(t *testing.T) {
 // otherwise, and exits BEDROCK_TEST_REMOTE_LIST_EXIT.
 func originPullTarget(t *testing.T, capabilities ...string) (config, record, stdin string) {
 	t.Helper()
+	defaultTargetEnvironment(t)
 	dir := t.TempDir()
 	record, stdin = filepath.Join(dir, "arguments"), filepath.Join(dir, "stdin")
 	caps, _ := json.Marshal(append([]string{"remote.source.v1", "kernel.plan.v1", "kernel.apply.v1", "kernel.expect.v1"}, capabilities...))
