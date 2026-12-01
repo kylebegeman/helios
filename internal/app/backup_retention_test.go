@@ -30,6 +30,9 @@ func retentionRepository(t *testing.T, summary restic.Summary, forget *string) (
 	var commands []string
 	fake.OnCreate = func(c dockertest.Container) {
 		commands = append(commands, c.Cmd[0])
+		if c.Cmd[0] == "unlock" && slices.Contains(c.Cmd, "--remove-all") {
+			t.Error("a backup must never remove live locks")
+		}
 		fake.Update(c.Name, func(c *dockertest.Container) {
 			c.ExitAfter = 1
 			switch c.Cmd[0] {
@@ -69,7 +72,14 @@ func TestBackupDefersRetentionThatFailsOrRunsOutOfTime(t *testing.T) {
 		for _, forget := range []string{"hang", "fail", "prune hang"} {
 			t.Run(map[bool]string{false: "app", true: "machine"}[machine]+" "+forget, func(t *testing.T) {
 				b, raw := backupIdentityFixture(t, machine)
-				b.Deadlines = restic.Deadlines{Forget: 50 * time.Millisecond, Prune: 50 * time.Millisecond}
+				// Only expire the call whose deferral is under test. The other
+				// calls, including the retry, must be free to complete.
+				switch forget {
+				case "hang":
+					b.Deadlines.Forget = time.Nanosecond
+				case "prune hang":
+					b.Deadlines.Prune = time.Nanosecond
+				}
 				at := time.Now().UTC().Truncate(time.Second)
 				summary := restic.Summary{SnapshotID: strings.Repeat("c", 64), BackupStart: at, BackupEnd: at.Add(time.Second), TotalFiles: 3, TotalBytes: 300}
 				behavior := forget
@@ -94,7 +104,9 @@ func TestBackupDefersRetentionThatFailsOrRunsOutOfTime(t *testing.T) {
 				if forget == "prune hang" {
 					want = append(want, "forget", "prune")
 				}
-				if !slices.Equal(*commands, want) {
+				// A call may run out of time before it creates a helper.
+				expiredBeforeCreate := forget != "fail" && slices.Equal(*commands, want[:len(want)-1])
+				if !expiredBeforeCreate && !slices.Equal(*commands, want) {
 					t.Fatalf("stale locks must be cleared before the capture: %v, want %v", *commands, want)
 				}
 				runs, err := b.Store.BackupRuns(context.Background(), "", state.BackupRunBackup, 10)
@@ -102,17 +114,12 @@ func TestBackupDefersRetentionThatFailsOrRunsOutOfTime(t *testing.T) {
 					t.Fatalf("runs: %+v %v", runs, err)
 				}
 				run := runs[0]
-				wantReason := map[string]string{"hang": "restic forget did not finish within 50ms and was stopped", "fail": "repository is already locked exclusively", "prune hang": "restic prune did not finish within 50ms and was stopped"}[forget]
+				wantReason := map[string]string{"hang": "restic forget did not finish within 1ns and was stopped", "fail": "repository is already locked exclusively", "prune hang": "restic prune did not finish within 1ns and was stopped"}[forget]
 				if !run.OK || !run.Finished() || run.Error != "" || run.Snapshot != summary.SnapshotID || !strings.Contains(run.Detail, RetentionDeferred+": ") || !strings.Contains(run.Detail, wantReason) {
 					t.Fatalf("the run must keep its snapshot and say retention was deferred: %+v", run)
 				}
 				if output := strings.Join(lines, "\n"); !strings.Contains(output, RetentionDeferred) || !strings.Contains(output, "next backup applies retention again") {
 					t.Fatalf("the operation output must explain the deferral: %q", output)
-				}
-				for _, call := range fake.Calls() {
-					if strings.Contains(call, "--remove-all") {
-						t.Fatalf("live locks must never be forced: %s", call)
-					}
 				}
 				created, removed := 0, 0
 				for _, call := range fake.Calls() {
@@ -123,12 +130,14 @@ func TestBackupDefersRetentionThatFailsOrRunsOutOfTime(t *testing.T) {
 						removed++
 					}
 				}
-				if created == 0 || removed < created {
+				if created == 0 || removed != created {
 					t.Fatalf("a restic helper outlived the backup: %d created, %d removed", created, removed)
 				}
 
 				// The next backup applies retention again.
 				behavior = "succeed"
+				b.Deadlines = restic.Deadlines{}
+				reg.Add(b)
 				*commands = nil
 				second, err := kernel.New(b.Store, reg, "daemon").Run(context.Background(), BackupKind, raw, func(kernel.Event) {})
 				if err != nil || second.Status != state.Succeeded {
@@ -224,13 +233,15 @@ func TestMachineBackupStopsAnAppDataCopyAtItsDeadline(t *testing.T) {
 		})
 	}
 	roomToRestore(t)
-	b := Backup{Store: r.Store, Secrets: r.Secrets, StateDir: r.StateDir, Deadlines: restic.Deadlines{Restore: 50 * time.Millisecond}}
+	b := Backup{Store: r.Store, Secrets: r.Secrets, StateDir: r.StateDir, Deadlines: restic.Deadlines{Restore: time.Nanosecond}}
 	err = b.prepareMachineRecoveryCatalog(ctx, "old-host", stage, io.Discard)
 	var deadline *restic.DeadlineError
 	if !errors.As(err, &deadline) || deadline.Action != "restore" {
 		t.Fatalf("a machine backup's data copy must stop at its deadline: %v", err)
 	}
-	if !slices.Equal(commands, []string{"snapshots", "restore"}) {
+	// The inventory must finish first. The data copy deadline may
+	// expire on either side of creating the restore helper.
+	if !slices.Equal(commands, []string{"snapshots"}) && !slices.Equal(commands, []string{"snapshots", "restore"}) {
 		t.Fatalf("unexpected restic runs: %v", commands)
 	}
 }
