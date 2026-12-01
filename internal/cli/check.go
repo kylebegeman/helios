@@ -74,7 +74,7 @@ func (a *app) checkHost(ctx context.Context, source, name string) (*kernel.PlanV
 		return nil, err
 	}
 	defer runner.Close()
-	in := apps.DeployInput{Source: source, Revision: "check", Manifest: name}
+	in := apps.DeployInput{AllowElevated: true, Source: source, Revision: "check", Manifest: name}
 	raw, err := json.Marshal(in)
 	if err != nil {
 		return nil, err

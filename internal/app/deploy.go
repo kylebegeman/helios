@@ -59,6 +59,11 @@ type DeployInput struct {
 	Source string `json:"source"`
 	// Revision names the new revision; the CLI makes one from the clock.
 	Revision string `json:"revision"`
+	// ExpectedApp binds a repository or upload to the app it was received for.
+	ExpectedApp string `json:"expected_app,omitempty"`
+	// AllowElevated is set by the host operator's deploy client. The Git
+	// socket rejects this field. Its absence also restricts legacy journals.
+	AllowElevated bool `json:"allow_elevated,omitempty"`
 	// Restore loads data before the first start.
 	Restore Restore `json:"restore,omitempty"`
 	// Commit is the source's commit when the caller knows it, as a push
@@ -125,6 +130,14 @@ func (d Deploy) Plan(ctx context.Context, raw json.RawMessage) (*kernel.Plan, er
 	} else {
 		m, err = manifest.LoadFile(in.Source, name)
 		if err != nil {
+			return nil, err
+		}
+	}
+	if in.ExpectedApp != "" && in.ExpectedApp != m.App {
+		return nil, fmt.Errorf("deploy expected app %s, but the manifest names %s", in.ExpectedApp, m.App)
+	}
+	if !in.AllowElevated {
+		if err := d.checkAutomaticDeploy(ctx, m); err != nil {
 			return nil, err
 		}
 	}
@@ -195,6 +208,54 @@ func (d Deploy) Plan(ctx context.Context, raw json.RawMessage) (*kernel.Plan, er
 		}
 	}
 	return deployCapturePlan(ctx, d, in, m, commit, sourceHash, pins)
+}
+
+// elevatedWorkloads describes all requested host privileges, including those
+// of releases and scheduled workloads that do not have a running container.
+func elevatedWorkloads(m *manifest.Manifest) string {
+	var workloads []string
+	for _, name := range m.WorkloadNames() {
+		w := m.Workloads[name]
+		switch {
+		case w.Privileged:
+			workloads = append(workloads, name+" (privileged)")
+		case len(w.Capabilities) > 0:
+			workloads = append(workloads, name+" ("+strings.Join(w.CapabilityNames(), ", ")+")")
+		}
+	}
+	return strings.Join(workloads, ", ")
+}
+
+// ErrDeployNeedsOperator indicates that only a host operator may apply this deploy.
+var ErrDeployNeedsOperator = errors.New("host operator approval required. Review and apply helios deploy locally")
+
+// checkAutomaticDeploy checks the rollout manifest, including one loaded from
+// a capture on recovery. Execution and recovery hold the machine operation lock.
+func (d Deploy) checkAutomaticDeploy(ctx context.Context, m *manifest.Manifest) error {
+	if elevated := elevatedWorkloads(m); elevated != "" {
+		return fmt.Errorf("deploying %s with elevated workload %s: %w", m.App, elevated, ErrDeployNeedsOperator)
+	}
+	if d.Store == nil {
+		return errors.New("automatic deployment requires the active revision store")
+	}
+	active, err := d.Store.RevisionWithStatus(ctx, m.App, state.RevisionActive)
+	if err != nil || active == nil {
+		return err
+	}
+	var current manifest.Manifest
+	if err := json.Unmarshal(active.Manifest, &current); err != nil {
+		return fmt.Errorf("check active revision %s of %s: %w", active.ID, m.App, err)
+	}
+	if current.App != m.App {
+		return fmt.Errorf("active revision %s has no manifest for %s", active.ID, m.App)
+	}
+	if err := current.Validate(); err != nil {
+		return fmt.Errorf("check active revision %s of %s: %w", active.ID, m.App, err)
+	}
+	if elevated := elevatedWorkloads(&current); elevated != "" {
+		return fmt.Errorf("replacing active revision %s of %s with elevated workload %s: %w", active.ID, m.App, elevated, ErrDeployNeedsOperator)
+	}
+	return nil
 }
 
 // buildFrom says images come from a source directory; nil means they are

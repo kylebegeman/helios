@@ -589,7 +589,7 @@ func TestTwoPlansOfOneSourceASecondApartShareADigest(t *testing.T) {
 	engine := kernel.New(store, reg, "test")
 	plan := func(revision string) *kernel.PlanView {
 		t.Helper()
-		raw, err := json.Marshal(DeployInput{Source: dir, Revision: revision})
+		raw, err := json.Marshal(DeployInput{Source: dir, Revision: revision, AllowElevated: true})
 		if err != nil {
 			t.Fatal(err)
 		}

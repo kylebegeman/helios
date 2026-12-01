@@ -157,7 +157,7 @@ func (p *previewUp) run(ctx context.Context, repo string) error {
 		fmt.Fprintf(a.stderr, "check %s skipped: %s\n", skipped.URL, skipped.Reason)
 	}
 
-	in := apps.DeployInput{Source: dir, Manifest: name, Revision: apps.NewRevision(time.Now())}
+	in := apps.DeployInput{AllowElevated: true, Source: dir, Manifest: name, Revision: apps.NewRevision(time.Now())}
 	if p.secrets {
 		// A step of the deploy, so a plan shows it and only an applied
 		// plan does it.

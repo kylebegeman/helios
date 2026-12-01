@@ -15,6 +15,28 @@ Interactive confirmation applies the digest of the displayed plan too. A
 changed source requires reviewing a fresh plan. `--yes` approves the current
 plan without an interactive prompt.
 
+## Git pushes, `deploy --to` uploads and webhooks
+
+Helios accepts these deploys only when every workload in both the proposed
+manifest and the app's active revision is unprivileged and has an empty
+`capabilities` list. The rule covers release and cron workloads too. A valid
+commit signature authenticates the source. Each deployment involving an
+elevated workload still requires approval from the host operator, including
+one that removes the last privilege from an active app.
+
+A refused push to the deploy branch fails. For a webhook, read the refusal
+with `helios git webhooks`. To apply the change, review the source on the
+host with `helios deploy ./app --plan` and apply the displayed digest with
+`helios deploy ./app --digest <approved-plan-digest>`. After that revision
+is active, automatic updates can resume if both manifests meet the rule.
+
+The plan digest binds host operator authority as well as the source. Review a
+fresh local plan when upgrading from a version that omitted this decision.
+Recovery checks the original deployment input and the reserved manifest.
+An interrupted elevated deploy from a version that did not record operator
+approval requires a fresh local review. Steps completed before interruption
+may already have changed the host.
+
 ## Capture before execution
 
 The first execution step copies the approved tree into a private,

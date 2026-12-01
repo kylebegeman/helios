@@ -351,7 +351,7 @@ func TestAPushOfAnUnsignedTipIsRefusedBeforeAnythingIsExported(t *testing.T) {
 	bare, commit = signedRepo(t, files, key)
 	code, out, _ = hookSigned(t, bare, policy, zeroCommit+" "+commit+" refs/heads/main\n", fakeDeployer(state.Succeeded, &seen))
 	k, _ := ParseKey(pub)
-	if code != 0 || len(seen) != 1 || seen[0].Signer != "kyle@example.com ("+k.Fingerprint()+")" || !strings.Contains(out, commit[:12]+" is signed by kyle@example.com") {
+	if code != 0 || len(seen) != 1 || seen[0].ExpectedApp != "hello" || seen[0].AllowElevated || seen[0].Signer != "kyle@example.com ("+k.Fingerprint()+")" || !strings.Contains(out, commit[:12]+" is signed by kyle@example.com") {
 		t.Fatalf("code %d, seen %+v, out:\n%s", code, seen, out)
 	}
 }
@@ -384,12 +384,19 @@ func TestAWebhookForAnUnsignedTipIsRefusedAndSaysSo(t *testing.T) {
 	r := &Receiver{
 		Store: store, Secrets: sec, Log: t.Logf, SigningDir: policy,
 		SourcesDir: filepath.Join(dir, "sources"), BuildsDir: filepath.Join(dir, "builds"),
-		Deploy: func(_ context.Context, in app.DeployInput, emit func(kernel.Event)) (*kernel.Receipt, error) {
+		Deploy: InProcess(func(ctx context.Context, kind string, raw json.RawMessage, emit func(kernel.Event)) (*kernel.Receipt, error) {
+			if _, err := (app.Deploy{Store: store, Secrets: sec, StateDir: dir}).Plan(ctx, raw); err != nil {
+				return nil, err
+			}
+			var in app.DeployInput
+			if err := json.Unmarshal(raw, &in); err != nil {
+				return nil, err
+			}
 			mu.Lock()
 			seen = append(seen, in)
 			mu.Unlock()
 			return &kernel.Receipt{Status: state.Succeeded}, nil
-		},
+		}),
 		Notify: func(_ context.Context, _ string, subject, body string) {
 			mu.Lock()
 			notices = append(notices, subject+"\n"+body)
@@ -442,9 +449,20 @@ func TestAWebhookForAnUnsignedTipIsRefusedAndSaysSo(t *testing.T) {
 	bare, commit = signedRepo(t, files, key)
 	got = deliver(bare, commit)
 	mu.Lock()
-	defer mu.Unlock()
-	if len(seen) != 1 || got.LastResult != "deployed" || !strings.HasPrefix(seen[0].Signer, "kyle@example.com (SHA256:") {
+	if len(seen) != 1 || seen[0].ExpectedApp != "hello" || seen[0].AllowElevated || got.LastResult != "deployed" || !strings.HasPrefix(seen[0].Signer, "kyle@example.com (SHA256:") {
 		t.Fatalf("seen %+v, result %q", seen, got.LastResult)
+	}
+	mu.Unlock()
+	files["helios.yaml"] = helloYAML + "    capabilities: [NET_BIND_SERVICE]\n"
+	bare, commit = signedRepo(t, files, key)
+	got = deliver(bare, commit)
+	mu.Lock()
+	defer mu.Unlock()
+	if len(seen) != 1 || got.LastCommit != commit || !strings.HasPrefix(got.LastResult, "refused:") || !strings.Contains(got.LastResult, app.ErrDeployNeedsOperator.Error()) {
+		t.Fatalf("signed elevated source reached deploy or lost refusal reason: %+v, %+v", seen, got)
+	}
+	if len(notices) != 2 || !strings.Contains(notices[1], app.ErrDeployNeedsOperator.Error()) || strings.Contains(notices[1], "helios history") {
+		t.Fatalf("operator was not told how to handle privilege refusal: %q", notices)
 	}
 }
 

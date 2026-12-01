@@ -505,8 +505,11 @@ func (r *Receiver) deployOnce(ctx context.Context, batch *pushBatch) {
 			return
 		}
 		var log strings.Builder
-		ok, derr := Deploy(ctx, r.Deploy, dir, commit, signer, &log)
+		ok, derr := Deploy(ctx, r.Deploy, appName, dir, commit, signer, &log)
 		switch {
+		case errors.Is(derr, app.ErrDeployNeedsOperator):
+			refused = refusal{derr}
+			result = "refused: " + derr.Error()
 		case derr != nil:
 			result = "failed: " + derr.Error()
 		case !ok:
@@ -525,8 +528,12 @@ func (r *Receiver) deployOnce(ctx context.Context, batch *pushBatch) {
 	case refused.error != nil:
 		// Nothing was deployed, so helios history has no receipt; the
 		// webhook's own record is the one to read.
+		next := "helios git webhooks shows the last result."
+		if !errors.Is(refused, app.ErrDeployNeedsOperator) {
+			next += " See helios git signers list for allowed signers."
+		}
 		r.Notify(ctx, appName, appName+": the deploy from "+hook.Repo+" was refused",
-			fmt.Sprintf("A push to %s of %s asked for a deploy, and the machine refused it: %s.\n\nThe running revision stays. helios git webhooks shows the last result, and helios git signers list shows whose signature deploys.\n", hook.Branch, hook.Repo, refused.Error()))
+			fmt.Sprintf("A push to %s of %s asked for a deploy, and the machine refused it: %s.\n\nThe running revision stays. %s\n", hook.Branch, hook.Repo, refused.Error(), next))
 	default:
 		r.Notify(ctx, appName, appName+": the deploy from "+hook.Repo+" failed",
 			fmt.Sprintf("A push to %s of %s asked for a deploy, and it %s.\n\nThe running revision stays. helios history on the machine has the receipt.\n", hook.Branch, hook.Repo, result))
@@ -544,7 +551,7 @@ func lastFailure(log string) string {
 	return lines[len(lines)-1]
 }
 
-// refusal is a fetched commit the signing policy won't deploy.
+// refusal is a fetched commit that deployment policy rejected before execution.
 type refusal struct{ error }
 
 func (r refusal) Unwrap() error { return r.error }

@@ -58,7 +58,7 @@ func authorizeSocket(r *http.Request, op *api.RunRequest) bool {
 		if op == nil {
 			return r.Method == http.MethodGet && r.URL.Path == "/v1/version"
 		}
-		return op.Kind == app.DeployKind && allowedPushSource(op.Input, gitdeploy.BuildsDir)
+		return authorizePushDeploy(op, gitdeploy.BuildsDir)
 	default:
 		return false
 	}
@@ -66,15 +66,21 @@ func authorizeSocket(r *http.Request, op *api.RunRequest) bool {
 
 // The local Git service submits the source it exported for an app. Only
 // the fields set by gitdeploy.Deploy belong in that service's request.
-func allowedPushSource(input json.RawMessage, root string) bool {
-	var push struct {
-		Source   string
-		Revision string
-		Commit   string
-		Signer   string
-		Restore  struct{} // older clients serialize an empty restore object
+// Rebuild the journal input with the authorized app even for older clients
+// that did not name it. The tree may change while the request waits to run.
+func authorizePushDeploy(op *api.RunRequest, root string) bool {
+	if op.Kind != app.DeployKind {
+		return false
 	}
-	dec := json.NewDecoder(bytes.NewReader(input))
+	var push struct {
+		ExpectedApp string `json:"expected_app"`
+		Source      string
+		Revision    string
+		Commit      string
+		Signer      string
+		Restore     struct{} // older clients serialize an empty restore object
+	}
+	dec := json.NewDecoder(bytes.NewReader(op.Input))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&push); err != nil || !filepath.IsAbs(push.Source) || filepath.Clean(push.Source) != push.Source {
 		return false
@@ -84,7 +90,7 @@ func allowedPushSource(input json.RawMessage, root string) bool {
 		return false
 	}
 	name, tree, ok := strings.Cut(rel, string(filepath.Separator))
-	if !ok || !gitdeploy.ValidApp(name) || filepath.Base(tree) != tree || tree == "" {
+	if !ok || !gitdeploy.ValidApp(name) || filepath.Base(tree) != tree || tree == "" || (push.ExpectedApp != "" && push.ExpectedApp != name) {
 		return false
 	}
 	// Check the exported directory and each ancestor against the fixed
@@ -98,5 +104,11 @@ func allowedPushSource(input json.RawMessage, root string) bool {
 		return false
 	}
 	m, err := manifest.Load(resolved)
-	return err == nil && m.App == name
+	if err != nil || m.App != name {
+		return false
+	}
+	op.Input, err = json.Marshal(app.DeployInput{
+		Source: push.Source, ExpectedApp: name, Revision: push.Revision, Commit: push.Commit, Signer: push.Signer,
+	})
+	return err == nil
 }
