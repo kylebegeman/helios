@@ -156,40 +156,60 @@ func TestBackupDefersRetentionThatFailsOrRunsOutOfTime(t *testing.T) {
 }
 
 func TestBackupRetentionInterruptedByTheOperationIsNotDeferred(t *testing.T) {
-	b, raw := backupIdentityFixture(t, true)
-	at := time.Now().UTC().Truncate(time.Second)
-	summary := restic.Summary{SnapshotID: strings.Repeat("d", 64), BackupStart: at, TotalFiles: 1, TotalBytes: 1}
-	behavior := "hang"
-	fake, _ := retentionRepository(t, summary, &behavior)
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	previous := fake.OnCreate
-	fake.OnCreate = func(c dockertest.Container) {
-		previous(c)
-		// A daemon shutdown during retention is an interruption to resume,
-		// not a deferral to record.
-		if c.Cmd[0] == "forget" {
-			cancel()
-		}
-	}
-	reg := kernel.Registry{}
-	reg.Add(b)
-	var lines []string
-	receipt, err := kernel.New(b.Store, reg, "daemon").Run(ctx, BackupKind, raw, func(ev kernel.Event) {
-		if ev.Line != "" {
-			lines = append(lines, ev.Line)
-		}
-	})
-	if err == nil && receipt != nil && receipt.Status == state.Succeeded {
-		t.Fatal("an interrupted retention must not complete the operation")
-	}
-	if output := strings.Join(lines, "\n"); strings.Contains(output, RetentionDeferred) {
-		t.Fatalf("an interruption was reported as a deferral: %q", output)
-	}
-	// The run stays open for the resumed retention to close.
-	last, err := b.Store.LastBackupRun(context.Background(), "bedrock", state.BackupRunBackup)
-	if err != nil || last == nil || last.OK || last.Finished() || strings.Contains(last.Detail, RetentionDeferred) {
-		t.Fatalf("an interruption was recorded as an outcome: %+v %v", last, err)
+	for _, action := range []string{"forget", "prune"} {
+		t.Run(action, func(t *testing.T) {
+			b, raw := backupIdentityFixture(t, true)
+			at := time.Now().UTC().Truncate(time.Second)
+			summary := restic.Summary{SnapshotID: strings.Repeat("d", 64), BackupStart: at, TotalFiles: 1, TotalBytes: 1}
+			behavior := "succeed"
+			fake, commands := retentionRepository(t, summary, &behavior)
+			bg := context.Background()
+			ctx, cancel := context.WithCancel(bg)
+			defer cancel()
+			previous := fake.OnCreate
+			fake.OnCreate = func(c dockertest.Container) {
+				previous(c)
+				// A daemon shutdown during retention is an interruption to resume,
+				// not a deferral to record.
+				if c.Cmd[0] == action {
+					cancel()
+				}
+			}
+			reg := kernel.Registry{}
+			reg.Add(b)
+			var lines []string
+			receipt, err := kernel.New(b.Store, reg, "daemon", kernel.WithClock(func() time.Time { return at })).Run(ctx, BackupKind, raw, func(ev kernel.Event) {
+				if ev.Line != "" {
+					lines = append(lines, ev.Line)
+				}
+			})
+			if err == nil || (receipt != nil && receipt.Status == state.Succeeded) {
+				t.Fatalf("interrupted %s completed: %+v %v", action, receipt, err)
+			}
+			if output := strings.Join(lines, "\n"); strings.Contains(output, RetentionDeferred) {
+				t.Fatalf("an interruption was reported as a deferral: %q", output)
+			}
+			// The run stays open for the resumed retention to close.
+			last, err := b.Store.LastBackupRun(bg, manifest.ReservedApp, state.BackupRunBackup)
+			if err != nil || last == nil || last.OK || last.Finished() || strings.Contains(last.Detail, RetentionDeferred) {
+				t.Fatalf("an interruption was recorded as an outcome: %+v %v", last, err)
+			}
+			// After the lease expires, a fresh daemon finishes the original
+			// snapshot's retention without taking a replacement snapshot.
+			fake.OnCreate = previous
+			*commands = nil
+			recovered := kernel.New(b.Store, reg, "next-daemon", kernel.WithClock(func() time.Time { return at.Add(time.Hour) }))
+			if n, err := recovered.Recover(bg, func(kernel.Event) {}); err != nil || n != 1 {
+				t.Fatalf("resumed %d operations: %v", n, err)
+			}
+			if want := []string{"forget", "forget", "prune"}; !slices.Equal(*commands, want) {
+				t.Fatalf("resumed retention ran %v, want %v", *commands, want)
+			}
+			runs, err := b.Store.BackupRuns(bg, manifest.ReservedApp, state.BackupRunBackup, 10)
+			if err != nil || len(runs) != 1 || runs[0].ID != last.ID || !runs[0].Finished() || !runs[0].OK || runs[0].Snapshot != summary.SnapshotID || strings.Contains(runs[0].Detail, RetentionDeferred) {
+				t.Fatalf("resumed retention lost the captured snapshot: %+v, %v", runs, err)
+			}
+		})
 	}
 }
 

@@ -150,6 +150,97 @@ func TestTheRepositoryPasswordNeverReachesTheContainersEnvironment(t *testing.T)
 	}
 }
 
+func TestBackupHelperGetsCredentialsOnlyFromItsReadOnlyMount(t *testing.T) {
+	// Execute the image's shell entrypoint with a local stand-in for restic.
+	// It accepts only the synthetic repository and storage credentials.
+	stub := filepath.Join(t.TempDir(), "restic")
+	const script = `#!/bin/sh
+if [ "$RESTIC_PASSWORD" != "pa'ss word" ] || [ "$AWS_ACCESS_KEY_ID" != id ] || [ "$AWS_SECRET_ACCESS_KEY" != s3cret ]; then
+    echo "fixture credentials rejected"
+    exit 12
+fi
+echo '{"message_type":"summary","snapshot_id":"fixture-snapshot"}'
+`
+	if err := os.WriteFile(stub, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []string{"valid", "missing file", "wrong password", "missing storage key", "wrong storage key"} {
+		t.Run(mode, func(t *testing.T) {
+			fake := dockertest.New(t)
+			r := runner(t)
+			switch mode {
+			case "wrong password":
+				r.Repo.Password += "-wrong"
+			case "missing storage key":
+				r.Repo.Env = r.Repo.Env[:1]
+			case "wrong storage key":
+				r.Repo.Env[1] = "AWS_SECRET_ACCESS_KEY=wrong"
+			}
+			fake.OnCreate = func(c dockertest.Container) {
+				fake.Update(c.Name, func(c *dockertest.Container) { c.ExitAfter = 1 })
+				var mount string
+				for _, bind := range c.HostConfig.Binds {
+					if src, ok := strings.CutSuffix(bind, ":"+secretsInside+":ro"); ok {
+						mount = src
+					}
+				}
+				if mount == "" || len(c.Entrypoint) < 3 {
+					t.Error("missing read-only credential mount or shell entrypoint")
+					return
+				}
+				if mode == "missing file" {
+					if err := os.Remove(filepath.Join(mount, "env")); err != nil {
+						t.Error(err)
+						return
+					}
+				}
+				args := slices.Clone(c.Entrypoint)
+				args[2] = strings.NewReplacer(secretsInside, `"$FIXTURE_MOUNT"`, "/usr/bin/restic", `"$FIXTURE_RESTIC"`).Replace(args[2])
+				cmd := exec.Command(args[0], append(args[1:], c.Cmd...)...)
+				cmd.Env = append(slices.Clone(c.Env), "FIXTURE_MOUNT="+mount, "FIXTURE_RESTIC="+stub)
+				data, err := cmd.Output()
+				code := 0
+				var exit *exec.ExitError
+				if errors.As(err, &exit) {
+					code = exit.ExitCode()
+				} else if err != nil {
+					t.Error(err)
+					return
+				}
+				if mode == "missing file" && (code == 0 || len(data) != 0) {
+					t.Error("the entrypoint ran restic without its credential file")
+				}
+				fake.Update(c.Name, func(c *dockertest.Container) { c.ExitCode, c.Logs = code, string(data) })
+			}
+			got, err := r.Backup(safetyContext(t), "site", nil, DataRoot)
+			if mode == "valid" {
+				if err != nil || got == nil || got.SnapshotID != "fixture-snapshot" {
+					t.Fatalf("backup with the mounted credentials: %+v, %v", got, err)
+				}
+			} else if err == nil || got != nil {
+				t.Fatalf("backup accepted unusable credentials: %+v, %v", got, err)
+			} else if mode != "missing file" && !strings.Contains(err.Error(), "fixture credentials rejected") {
+				t.Fatalf("lost the credential error: %v", err)
+			}
+		})
+	}
+}
+
+func TestLatestSelectsTheNewestSnapshotForItsHostAndTag(t *testing.T) {
+	fake := dockertest.New(t)
+	fake.OnCreate = func(c dockertest.Container) {
+		if !slices.Equal(c.Cmd, []string{"snapshots", "--json", "--host", "site", "--tag", Tag}) {
+			t.Errorf("unexpected snapshot inventory command: %v", c.Cmd)
+		}
+		const inventory = `[{"id":"old","time":"2026-01-01T12:00:00Z"},{"id":"new","time":"2026-01-03T12:00:00Z"},{"id":"middle","time":"2026-01-02T12:00:00Z"}]`
+		fake.Update(c.Name, func(c *dockertest.Container) { c.Logs, c.ExitAfter = inventory, 1 })
+	}
+	got, err := runner(t).Latest(context.Background(), "site")
+	if err != nil || got == nil || got.ID != "new" {
+		t.Fatalf("latest snapshot = %+v, %v", got, err)
+	}
+}
+
 func TestTheSecretsFileGivesAShellTheValuesAsTheyWere(t *testing.T) {
 	values := []string{"plain", "pa'ss word", `back\slash "and" $dollar`, "new\nline", "trailing'"}
 	var pairs []string
@@ -232,14 +323,14 @@ func TestForgetKeepsEveryCheckpointThatHasNotExpired(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			commands := forgetting(t, dryRun)
-			got, err := runner(t).Forget(context.Background(), "site", Keep{Daily: 7, Weekly: 4}, tc.expired)
+			got, err := runner(t).Forget(context.Background(), "site", Keep{Daily: 7, Weekly: 4, Monthly: 2}, tc.expired)
 			if err != nil {
 				t.Fatal(err)
 			}
 			if got != tc.want {
 				t.Fatalf("forgotten %+v, want %+v", got, tc.want)
 			}
-			wantDry := []string{"forget", "--dry-run", "--json", "--host", "site", "--tag", Tag, "--keep-daily", "7", "--keep-weekly", "4"}
+			wantDry := []string{"forget", "--dry-run", "--json", "--host", "site", "--tag", Tag, "--keep-daily", "7", "--keep-weekly", "4", "--keep-monthly", "2"}
 			wantReal := append([]string{"forget", "--json"}, tc.forget...)
 			if len(*commands) != 2 || !slices.Equal((*commands)[0], wantDry) || !slices.Equal((*commands)[1], wantReal) {
 				t.Fatalf("restic ran %v", *commands)
