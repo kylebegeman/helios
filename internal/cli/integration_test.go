@@ -150,3 +150,10 @@ func TestIntegrationSetAgainKeepsTheStoragePassword(t *testing.T) {
 		t.Fatalf("after setting the key again: %+v, was %+v", again, first)
 	}
 }
+
+func TestWebhookEnrollmentRequiresAnInteractiveSecretHandoff(t *testing.T) {
+	_, stderr, code := run(t, t.TempDir(), "git", "webhook", "fixture", "--repo", "https://git.example.com/local/site.git")
+	if code == 0 || !strings.Contains(stderr, "terminal") {
+		t.Fatal("unattended enrollment should stop before configuring the webhook")
+	}
+}
