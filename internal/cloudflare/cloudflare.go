@@ -24,6 +24,8 @@ import (
 // DefaultBase is Cloudflare's API.
 const DefaultBase = "https://api.cloudflare.com/client/v4"
 
+const responseLimit = 4 << 20
+
 // Client talks to the API with one token.
 type Client struct {
 	Token string
@@ -62,14 +64,24 @@ var ErrNoZone = errors.New("no zone")
 type envelope struct {
 	Success bool `json:"success"`
 	Errors  []struct {
-		Code    int    `json:"code"`
-		Message string `json:"message"`
+		Code int `json:"code"`
 	} `json:"errors"`
 	Result     json.RawMessage `json:"result"`
 	ResultInfo struct {
 		Page       int `json:"page"`
 		TotalPages int `json:"total_pages"`
 	} `json:"result_info"`
+}
+
+// An HTTP error may quote a malformed reply or Location header.
+func requestError(err error) error {
+	if errors.Is(err, context.Canceled) {
+		return context.Canceled
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return context.DeadlineExceeded
+	}
+	return errors.New("cloudflare request failed")
 }
 
 func (c *Client) do(ctx context.Context, method, path string, body any, out any) (*envelope, error) {
@@ -91,7 +103,7 @@ func (c *Client) do(ctx context.Context, method, path string, body any, out any)
 	}
 	req, err := http.NewRequestWithContext(ctx, method, base+path, reader)
 	if err != nil {
-		return nil, err
+		return nil, errors.New("invalid cloudflare request address")
 	}
 	if c.Token != "" {
 		req.Header.Set("Authorization", "Bearer "+c.Token)
@@ -101,30 +113,29 @@ func (c *Client) do(ctx context.Context, method, path string, body any, out any)
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("cloudflare: %w", err)
+		return nil, requestError(err)
 	}
 	defer resp.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	data, err := io.ReadAll(io.LimitReader(resp.Body, responseLimit+1))
 	if err != nil {
-		return nil, err
+		return nil, requestError(err)
+	}
+	if len(data) > responseLimit {
+		return nil, fmt.Errorf("cloudflare answer exceeds %d bytes (HTTP %d)", responseLimit, resp.StatusCode)
 	}
 	var env envelope
 	if err := json.Unmarshal(data, &env); err != nil {
-		return nil, fmt.Errorf("cloudflare answered %s: %s", resp.Status, strings.TrimSpace(string(data)))
+		return nil, fmt.Errorf("cloudflare answered with invalid JSON (HTTP %d)", resp.StatusCode)
 	}
-	if !env.Success {
-		var msgs []string
-		for _, e := range env.Errors {
-			msgs = append(msgs, fmt.Sprintf("%s (%d)", e.Message, e.Code))
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 || !env.Success {
+		if len(env.Errors) > 0 && env.Errors[0].Code != 0 {
+			return nil, fmt.Errorf("cloudflare refused the request (HTTP %d, code %d)", resp.StatusCode, env.Errors[0].Code)
 		}
-		if len(msgs) == 0 {
-			msgs = append(msgs, resp.Status)
-		}
-		return nil, fmt.Errorf("cloudflare: %s", strings.Join(msgs, "; "))
+		return nil, fmt.Errorf("cloudflare refused the request (HTTP %d)", resp.StatusCode)
 	}
 	if out != nil && len(env.Result) > 0 {
 		if err := json.Unmarshal(env.Result, out); err != nil {
-			return nil, fmt.Errorf("cloudflare: %w", err)
+			return nil, fmt.Errorf("cloudflare answered with an invalid result (HTTP %d)", resp.StatusCode)
 		}
 	}
 	return &env, nil
@@ -296,7 +307,7 @@ func (c *Client) IPs(ctx context.Context) (Ranges, error) {
 		return Ranges{}, err
 	}
 	if err := r.Check(); err != nil {
-		return Ranges{}, fmt.Errorf("cloudflare: %w", err)
+		return Ranges{}, errors.New("cloudflare returned an invalid address range list")
 	}
 	return r, nil
 }
