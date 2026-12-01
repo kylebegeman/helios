@@ -635,7 +635,6 @@ func TestBackupPrunesInFullOnceAWeekAndCappedOtherwise(t *testing.T) {
 	for _, machine := range []bool{false, true} {
 		t.Run(map[bool]string{false: "app", true: "machine"}[machine], func(t *testing.T) {
 			b, raw := backupIdentityFixture(t, machine)
-			b.Deadlines = restic.Deadlines{Prune: 100 * time.Millisecond}
 			ctx := context.Background()
 			at := time.Now().UTC().Truncate(time.Second)
 			summary := restic.Summary{SnapshotID: strings.Repeat("c", 64), BackupStart: at, BackupEnd: at.Add(time.Second), TotalFiles: 3, TotalBytes: 300}
@@ -688,20 +687,23 @@ func TestBackupPrunesInFullOnceAWeekAndCappedOtherwise(t *testing.T) {
 				t.Fatal(err)
 			}
 			hang = true
+			b.Deadlines.Prune = time.Nanosecond
 			output = runBackup(t, b, raw)
-			if got := prunes(); len(got) != 1 || !slices.Equal(got[0], []string{"prune"}) {
-				t.Fatalf("a week later pruned %v, want one full prune", got)
+			// The full prune can expire before Docker creates its helper.
+			if got := prunes(); len(got) > 1 || (len(got) == 1 && !slices.Equal(got[0], []string{"prune"})) {
+				t.Fatalf("a week later attempted an unexpected prune: %v", got)
 			}
 			stopped := record()
 			if !stopped.AttemptedAt.After(weekAgo) || !stopped.CompletedAt.Equal(first.CompletedAt) {
 				t.Fatalf("a stopped full prune was recorded as %+v", stopped)
 			}
-			if !strings.Contains(output, RetentionDeferred) || !strings.Contains(output, "restic prune did not finish") {
+			if !strings.Contains(output, "weekly full prune") || !strings.Contains(output, RetentionDeferred) || !strings.Contains(output, "restic prune did not finish") {
 				t.Fatalf("the stopped prune was not reported:\n%s", output)
 			}
 
 			// The next backup clears the lock the stopped prune left, and goes
 			// back to the capped prune until another week has passed.
+			b.Deadlines.Prune = 0
 			runBackup(t, b, raw)
 			var names []string
 			for _, c := range *commands {
