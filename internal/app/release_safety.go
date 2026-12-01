@@ -116,7 +116,9 @@ func (r *rollout) releaseCheckpointStep() kernel.Step {
 // a status other than "restored": prepared, started, completed, failed and
 // restoring all keep it, and so does a status this code does not know.
 //
-// It loses its protection in exactly three cases.
+// Only a checkpoint this machine recorded capturing can lose protection.
+// Recovery copies another machine's boundaries, including their status.
+// A local checkpoint loses its protection in three cases.
 //
 //  1. Every boundary that records it is "restored". Data was put back to
 //     that checkpoint or an earlier one, and CompleteReleaseRestore marked
@@ -153,7 +155,9 @@ func (r *rollout) releaseCheckpointStep() kernel.Step {
 // ordinary snapshot: the app's keep policy holds it while it is the newest
 // of its day, week or month, and drops it when it is not.
 func checkpointExpired(snapshot string, boundaries []state.ReleaseBoundary, taken map[string]bool, now time.Time) bool {
-	recorded := false
+	if !taken[snapshot] {
+		return false
+	}
 	for _, b := range boundaries {
 		if b.Snapshot != snapshot {
 			continue
@@ -161,9 +165,8 @@ func checkpointExpired(snapshot string, boundaries []state.ReleaseBoundary, take
 		if b.Status != state.ReleaseRestored && !checkpointAged(b, now, checkpointRollbackHorizon+checkpointRetentionSlack) {
 			return false
 		}
-		recorded = true
 	}
-	return recorded || taken[snapshot]
+	return true
 }
 
 // checkpointRollbackHorizon is how long after a release began its

@@ -145,7 +145,7 @@ the snapshot only while that boundary is not yet marked restored. Retention
 follows the same test. **A checkpoint is exempt from retention for as long as
 a rollback could still restore it.**
 
-A checkpoint loses the exemption in exactly three cases:
+A checkpoint must have a local capture record to lose the exemption. Three cases qualify:
 
 1. Every boundary that records it is restored. The data was put back to that
    checkpoint or an earlier one. A rollback that names it again is refused
@@ -170,8 +170,8 @@ Everything else stays exempt, and when in doubt a checkpoint is kept:
   today stays, because the refusal lifts once the later release is restored.
 - A checkpoint this machine has no record of stays, because another machine
   backing up to the same bucket may hold its boundary. Backup runs imported
-  by machine recovery remain part of that source machine's history. Only a
-  local capture can expire a checkpoint without a boundary.
+  by machine recovery belong to the source machine. Restoring or aging an
+  imported boundary on the destination still leaves its snapshot protected.
 - When the boundaries or the backup history cannot be read, every checkpoint
   stays, and `helios backups` shows retention deferred with that reason.
 

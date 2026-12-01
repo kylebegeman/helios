@@ -3,6 +3,7 @@ package app
 import (
 	"encoding/json"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -18,20 +19,9 @@ func TestRetentionPreservesCheckpointsFromImportedBackupHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	at := time.Now().UTC().Truncate(time.Second)
-	capture := func(store *state.Store, snapshot string) {
-		t.Helper()
-		id, err := store.StartBackupRun(t.Context(), in.App, releaseCheckpointRun, at)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := store.FinishBackupRun(t.Context(), id, state.BackupRun{OK: true, Snapshot: snapshot, FinishedAt: at}); err != nil {
-			t.Fatal(err)
-		}
-	}
-
 	source := releaseTestStore(t)
-	capture(source, checkpointA)
-	capture(source, checkpointC)
+	recordCheckpointCapture(t, source, in.App, checkpointA, at)
+	recordCheckpointCapture(t, source, in.App, checkpointC, at)
 	// The imported database may also contain the boundary. Its status
 	// can change here independently of the source machine.
 	const importedRevision = "source-release"
@@ -45,13 +35,13 @@ func TestRetentionPreservesCheckpointsFromImportedBackupHistory(t *testing.T) {
 	if err := b.Store.FinishReleaseBoundary(t.Context(), in.App, importedRevision, state.ReleaseRestored, "", at); err != nil {
 		t.Fatal(err)
 	}
-	capture(b.Store, checkpointB)
+	recordCheckpointCapture(t, b.Store, in.App, checkpointB, at)
 	history, err := b.Store.BackupRuns(t.Context(), in.App, releaseCheckpointRun, 10)
 	if err != nil || len(history) != 3 || history[0].Snapshot != checkpointB {
 		t.Fatalf("recovered and local checkpoint history: %+v, error %v", history, err)
 	}
 	dryRun := `[{"remove":[{"id":"` + checkpointA + `","tags":["bedrock","bedrock-release-checkpoint"]},{"id":"` + checkpointC + `","tags":["bedrock","bedrock-release-checkpoint"]},{"id":"` + checkpointB + `","tags":["bedrock","bedrock-release-checkpoint"]}]}]`
-	summary := restic.Summary{SnapshotID: "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd", BackupStart: at, BackupEnd: at.Add(time.Second), TotalFiles: 1}
+	summary := restic.Summary{SnapshotID: strings.Repeat("d", 64), BackupStart: at, BackupEnd: at.Add(time.Second), TotalFiles: 1}
 	commands := resticRuns(t, summary, dryRun, nil)
 	runBackup(t, b, raw)
 	forgets := commandsNamed(*commands, "forget")

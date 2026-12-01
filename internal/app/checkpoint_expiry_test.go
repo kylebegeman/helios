@@ -49,9 +49,21 @@ func newCheckpointScenarioAged(t *testing.T, age time.Duration) *checkpointScena
 	return s
 }
 
+func recordCheckpointCapture(t *testing.T, store *state.Store, app, snapshot string, at time.Time) {
+	t.Helper()
+	id, err := store.StartBackupRun(t.Context(), app, releaseCheckpointRun, at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.FinishBackupRun(t.Context(), id, state.BackupRun{OK: true, Snapshot: snapshot, FinishedAt: at}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func (s *checkpointScenario) boundary(t *testing.T, revision, previous, snapshot string, after time.Duration, status string) state.ReleaseBoundary {
 	t.Helper()
 	ctx := context.Background()
+	recordCheckpointCapture(t, s.store, s.m.App, snapshot, s.at.Add(after))
 	b := state.ReleaseBoundary{App: s.m.App, Revision: revision, PreviousRevision: previous, Compatibility: manifest.DataRestoreRequired, Snapshot: snapshot, StartedAt: s.at.Add(after)}
 	var err error
 	switch status {
@@ -400,7 +412,7 @@ func TestOnlyACompletedReleasesCheckpointAges(t *testing.T) {
 	}
 	// A boundary that does not say when it began is never aged.
 	undated := []state.ReleaseBoundary{{App: "site", Revision: "r", Snapshot: checkpointA, Status: state.ReleaseCompleted}}
-	if checkpointExpired(checkpointA, undated, nil, time.Now()) {
+	if checkpointExpired(checkpointA, undated, map[string]bool{checkpointA: true}, time.Now()) {
 		t.Fatal("a checkpoint of a release with no start time aged out")
 	}
 }
@@ -411,10 +423,11 @@ func TestACheckpointARecentReleaseAlsoRecordsStays(t *testing.T) {
 	now := time.Now()
 	old := state.ReleaseBoundary{App: "site", Revision: "one", Snapshot: checkpointA, Status: state.ReleaseCompleted, StartedAt: now.Add(-90 * 24 * time.Hour)}
 	recent := state.ReleaseBoundary{App: "site", Revision: "two", Snapshot: checkpointA, Status: state.ReleaseCompleted, StartedAt: now.Add(-time.Hour)}
-	if !checkpointExpired(checkpointA, []state.ReleaseBoundary{old}, nil, now) {
+	taken := map[string]bool{checkpointA: true}
+	if !checkpointExpired(checkpointA, []state.ReleaseBoundary{old}, taken, now) {
 		t.Fatal("the scenario is wrong: the old release alone does not age the checkpoint out")
 	}
-	if checkpointExpired(checkpointA, []state.ReleaseBoundary{old, recent}, nil, now) {
+	if checkpointExpired(checkpointA, []state.ReleaseBoundary{old, recent}, taken, now) {
 		t.Fatal("a checkpoint a recent release records aged out with the old one")
 	}
 }
@@ -579,6 +592,7 @@ func TestBackupRetentionForgetsOnlyExpiredCheckpoints(t *testing.T) {
 	at := time.Now().UTC().Truncate(time.Second)
 	ordinary, live, restored, unknown := strings.Repeat("1", 64), strings.Repeat("2", 64), strings.Repeat("3", 64), strings.Repeat("4", 64)
 	for revision, c := range map[string]struct{ snapshot, status string }{"rel-live": {live, state.ReleaseCompleted}, "rel-restored": {restored, state.ReleaseRestored}} {
+		recordCheckpointCapture(t, b.Store, in.App, c.snapshot, at)
 		boundary := state.ReleaseBoundary{App: in.App, Revision: revision, PreviousRevision: "active-code", Compatibility: manifest.DataRestoreRequired, Snapshot: c.snapshot, StartedAt: at.Add(-time.Hour)}
 		if err := b.Store.BeginReleaseBoundary(ctx, boundary); err != nil {
 			t.Fatal(err)
