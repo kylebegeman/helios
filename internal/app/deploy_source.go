@@ -437,7 +437,11 @@ func deployCapturePlan(ctx context.Context, d Deploy, in DeployInput, m *manifes
 	if err != nil {
 		return nil, err
 	}
-	capture := kernel.Step{Name: "capture-source", Change: "capture approved source " + hash + " for " + m.App, Apply: func(ctx context.Context, out io.Writer) error {
+	change := "capture approved source " + hash + " for " + m.App
+	if commit != "" {
+		change += fmt.Sprintf(" at commit %q", commit)
+	}
+	capture := kernel.Step{Name: "capture-source", Change: change, Apply: func(ctx context.Context, out io.Writer) error {
 		stored, err := readDeploySourceReservation(stateDir, in)
 		if err != nil {
 			return err
