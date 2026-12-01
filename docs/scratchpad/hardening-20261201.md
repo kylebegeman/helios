@@ -259,3 +259,41 @@ Record the snapshot date alongside the result.
 lane/check-macos.sh env GOOS=linux GOARCH=amd64 CGO_ENABLED=0 "$LOOM_LANE_TMP/review/bin/govulncheck" -db "file://${LOOM_LANE_TMP%/tmp}/data/vulndb" ./...
 lane/check-macos.sh env GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 "$LOOM_LANE_TMP/review/bin/govulncheck" -db "file://${LOOM_LANE_TMP%/tmp}/data/vulndb" ./...
 ```
+
+## Final integration
+
+| Priority and result | Evidence | Fix |
+| --- | --- | --- |
+| Medium, confirmed. Git webhook fetches needed to preserve the known-hosts path through both the Git shell and SSH option parsing. | TestWebhookUsesOneKnownHostsPathForGitSSH used argument recorders for spaces, quotes, backslashes and control characters. | f992e86 |
+| High, confirmed. The machine catalog and restored sealed history must agree on the keys used to capture app data before recovery declares it ready. | TestAppRestoreLegacyMachineBackupChecksTheArchivedSecretCopy, TestRecoveryChecksAppCaptureAgainstResealedSourceKeys | dac3edc |
+| High, confirmed. A conflict in a later app's secret history could leave earlier apps partially installed. Preflight all histories before installation. | TestRecoveryChecksEveryTargetHistoryBeforeInstallingAnyApp failed twice in four runs, then passed all four; the idempotent install also passed | a3caed2 |
+
+The wire-format disagreement arose between two unreleased implementations
+during this review. It is distinct from the missing restore-key check in
+the starting branch. The final format appears in private snapshot metadata
+and protected machine catalogs. Ordinary reports expose snapshot identifiers
+and status. With the capture password and metadata, a repository reader can
+check guesses about a weak selected value if the others are known. The portable
+format charges each guess 600,000 PBKDF2-HMAC-SHA256 iterations. Kyle should
+approve that confidentiality trade-off and compatible readers on both hosts.
+After a change to deploy plan inputs, review the newly displayed digest before
+resuming a previously approved deployment.
+
+### Coordination with the backup review
+
+The parallel branch `burn/tests-20261201` owns the raw storage cleanup and
+retention fixes. The following separate changes belong in release review.
+The associated test and fix commits were inspected locally; the parallel
+branch owns their execution evidence.
+
+| Priority and result | Evidence on the parallel branch | Fix there |
+| --- | --- | --- |
+| High, confirmed. Restic retention must establish local writer ownership before expiring snapshots in a shared repository. | TestBackupRetentionRequiresLocalCaptureOwnership | ec396ab |
+| High, confirmed. Guarded bucket deletion must hold mutable entries and preserve provider versions added after inspection. | TestS3GuardedDeletionKeepsObjectsWithoutImmutableVersions, TestB2GuardedDeletionPreservesVersionsAbsentFromInspection | d876ebe, 94caf98 |
+| High, confirmed. Unattributed packs, repository metadata or unfinished uploads cannot authorize an intact bucket purge. | TestBucketCleanupRequiresEvidenceForPacksAndRepositoryMetadata, TestStorageCleanupRequiresACompleteInventoryWithoutUnfinishedUploads | 3b9ba1f, 9138da5, d6bd4ec |
+
+Keep the holds in effect until the provider and local writer evidence suffices.
+The provider's final emptiness check and bucket delete are separate requests;
+the two production providers' semantics and retained-storage cost are owner
+decisions. The VM proof harness also constructs its own SSH options. Review its
+known-hosts paths with the owner if a guest lane path contains special characters.
