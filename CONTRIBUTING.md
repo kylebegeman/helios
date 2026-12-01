@@ -6,7 +6,7 @@ says what to do next, a plan says what will change.
 
 ## Development
 
-The module selects Go 1.27.3 with automatic toolchain selection. Use that
+The module selects Go 1.27.4 with automatic toolchain selection. Use that
 patched toolchain, or a maintained security patch release such as Go 1.26.10
 when explicitly overriding `GOTOOLCHAIN`; older 1.27 builds are not made safe
 by satisfying the module's minimum 1.26 version.

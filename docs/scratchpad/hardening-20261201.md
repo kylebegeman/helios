@@ -372,6 +372,22 @@ All four scans of Helios itself returned 1 before analysis because the
 official database directory was absent. The offline lane cannot establish
 current Go vulnerability reachability. No Go module upgrade was applied.
 
+**CI follow-up.** In CI, the advisory job failed on every push from 6ae3e2a
+to e6a96ef. CI built the scanner with the setup Go (1.26.10). That build
+cannot load the standard library of the module's Go 1.27.3 toolchain, so
+every scan stopped with a scanner error. The job now builds the scanner with
+the module's selected toolchain and checks the binary's Go version. Against
+the official database, the scan then found two reachable advisories on all
+four platforms:
+
+- GO-2026-6859, an HTTP/1 server crash in `net/http`, fixed in Go 1.27.4;
+- GO-2026-6974, in `go.opentelemetry.io/otel/trace` v1.35.0, fixed in v1.47.0.
+
+The toolchain moved to Go 1.27.4 and the OpenTelemetry modules to v1.47.0.
+`go mod tidy` also marked `spf13/pflag` as direct. All four scans then
+returned 0 reachable vulnerabilities, with 3 unreachable in required modules.
+`make check` passed once through the isolated Mac wrapper.
+
 ### Git policies implemented after the first handoff
 
 | Priority and result | Decision and evidence | Commit |
