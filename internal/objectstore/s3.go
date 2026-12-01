@@ -273,6 +273,21 @@ type s3Object struct {
 	LastModified time.Time `xml:"LastModified"`
 }
 
+// ErrMutableS3Object means the provider cannot target the same object the
+// deletion checks examined. In a suspended bucket a new write can replace
+// the literal "null" version, just as it can replace an unversioned key.
+var ErrMutableS3Object = errors.New("the S3 object has no immutable version ID")
+
+func (o s3Object) checkDeleteTarget(check Check) error {
+	if o.VersionID != "" && o.VersionID != "null" {
+		return nil
+	}
+	if check.NotWrittenSince.IsZero() && check.Key == nil && check.Whole == nil {
+		return nil
+	}
+	return fmt.Errorf("%w: %q", ErrMutableS3Object, o.Key)
+}
+
 // The root element of a store's answer says which listing it is: of a
 // bucket's versions, or the plain one of its objects, in either version of
 // that call.
@@ -602,17 +617,27 @@ func (c *s3) examine(ctx context.Context, b Bucket, check Check) ([]s3Upload, er
 			return nil, err
 		}
 	}
+	// Complete the read-only inventory even when an object cannot be
+	// deleted. The watch needs the ownership verdict and whether an
+	// interrupted purge already removed the repository config.
+	var targetErr error
 	if err := c.objects(ctx, b.Name, func(objects []s3Object) error {
 		for _, o := range objects {
 			if err := check.file(o.Key, o.LastModified); err != nil {
 				return err
+			}
+			if targetErr == nil {
+				targetErr = o.checkDeleteTarget(check)
 			}
 		}
 		return nil
 	}); err != nil {
 		return nil, err
 	}
-	return pending, check.whole()
+	if err := check.whole(); err != nil {
+		return nil, err
+	}
+	return pending, targetErr
 }
 
 func (c *s3) Examine(ctx context.Context, b Bucket, check Check) error {
@@ -689,6 +714,9 @@ func (c *s3) DeleteBucket(ctx context.Context, b Bucket, check Check) (Deleted, 
 			// The whole page is checked before any of it is deleted.
 			for _, o := range objects {
 				if err := check.file(o.Key, o.LastModified); err != nil {
+					return err
+				}
+				if err := o.checkDeleteTarget(check); err != nil {
 					return err
 				}
 			}

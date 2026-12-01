@@ -172,6 +172,16 @@ a listing that failed. A store whose listing is a moment behind its deletions
 and still shows a file that was just deleted is asked again a few times
 before the deletion stops there for the next sweep.
 
+S3 cleanup also needs an immutable version ID for each object and delete
+marker. A plain object or a version whose ID is literally `null` can be
+replaced between the listing and the delete request. If the inventory
+contains either, Helios leaves the whole bucket and its unfinished uploads
+for review at the storage provider. If one appears while deletion is in
+progress, Helios stops before deleting anything on that page. Usage and
+ownership checks still read plain objects. An empty bucket can expire on
+an unversioned store. S3 refuses the final bucket deletion if a concurrent
+writer has filled it again.
+
 The sweep makes the same check every night while a bucket waits, so one that
 will not pass says so on the first night and not on the thirtieth.
 
@@ -261,7 +271,7 @@ them than backups do.
 | Store | Needed |
 |---|---|
 | Backblaze B2 | `listBuckets`, `listFiles`, `deleteFiles`, `deleteBuckets`, on a key not restricted to one bucket |
-| S3 | list all buckets, list object versions and multipart uploads, delete object versions, abort multipart uploads, delete bucket; on a store without versions, list and delete objects |
+| S3 | list all buckets, list object versions and multipart uploads, delete object versions, abort multipart uploads, delete bucket. On a store without versions, list objects and delete empty buckets |
 
 A key that may list but not delete still gives the report and the growth
 alert. The sweep then holds each expired bucket and says so in

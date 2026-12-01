@@ -519,6 +519,8 @@ func (s *storageSession) settle(ctx, budget context.Context, t state.StorageTomb
 		switch {
 		case errors.As(err, &theirs):
 			return theirs.why, true
+		case errors.Is(err, objectstore.ErrMutableS3Object):
+			return firstLine(err.Error()) + "; review the bucket at the storage provider", true
 		case errors.Is(err, objectstore.ErrWrittenSince):
 			return fmt.Sprintf("something was uploaded to it after %s was removed, so it is still in use, perhaps by another machine; nothing was deleted (%s)", t.App, firstLine(err.Error())), true
 		}
@@ -557,6 +559,10 @@ func (s *storageSession) settle(ctx, budget context.Context, t state.StorageTomb
 			// reads it again, and what is recorded stands until then.
 			return "", nil
 		}
+		const unfinished = "its deletion was started and did not finish: the repository's config is gone, so nothing left in it can be restored; "
+		if errors.Is(err, objectstore.ErrMutableS3Object) && o.unfinished() {
+			return hold(unfinished + why)
+		}
 		if held && !t.Kept() {
 			return hold(why)
 		}
@@ -568,7 +574,7 @@ func (s *storageSession) settle(ctx, budget context.Context, t state.StorageTomb
 		if o.unfinished() {
 			// A purge stopped part way. What is left is no longer a backup
 			// of anything, whoever's it is.
-			why := "its deletion was started and did not finish: the repository's config is gone, so nothing left in it can be restored; "
+			why := unfinished
 			switch {
 			case held:
 				// A purge would be refused for the same reason.

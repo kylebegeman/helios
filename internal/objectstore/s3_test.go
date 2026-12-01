@@ -473,7 +473,7 @@ func TestS3DeletesNothingFromABucketWrittenSince(t *testing.T) {
 	}
 }
 
-func TestS3WithoutVersionsDeletesItsObjects(t *testing.T) {
+func TestS3WithoutVersionsDeletesItsObjectsWithoutGuards(t *testing.T) {
 	ctx := context.Background()
 	fake, store := s3Fixture(t)
 	fake.versions = false
@@ -485,7 +485,7 @@ func TestS3WithoutVersionsDeletesItsObjects(t *testing.T) {
 	if err != nil || usage.Files != 5 {
 		t.Fatalf("usage: %+v %v", usage, err)
 	}
-	deleted, err := store.DeleteBucket(ctx, Bucket{Name: "helios-site"}, Check{NotWrittenSince: removedAt})
+	deleted, err := store.DeleteBucket(ctx, Bucket{Name: "helios-site"}, Check{})
 	if err != nil || !deleted.Bucket || deleted.Files != 5 {
 		t.Fatalf("deleted: %+v %v", deleted, err)
 	}
@@ -717,11 +717,11 @@ func TestS3ThatAnswersAVersionListingWithAPlainOneIsReadThroughThePlainListing(t
 			t.Fatalf("pages of %d: usage %+v %v", page, usage, err)
 		}
 
-		// Examine reads what the deletion would: every name, once. It is
-		// asked of a client that finds out about the store for itself.
+		// A fresh client reads every name before reporting that the
+		// checked contents cannot be deleted by immutable version ID.
 		store = newClient(t, fake)
 		seen := map[string]int{}
-		if err := store.Examine(ctx, Bucket{Name: "helios-site"}, Check{Key: func(key string) error { seen[key]++; return nil }}); err != nil {
+		if err := store.Examine(ctx, Bucket{Name: "helios-site"}, Check{Key: func(key string) error { seen[key]++; return nil }}); !errors.Is(err, ErrMutableS3Object) {
 			t.Fatalf("pages of %d: examine %v", page, err)
 		}
 		if len(seen) != 5 || seen["config"] != 1 || seen["snapshots/1"] != 1 {
@@ -740,9 +740,9 @@ func TestS3ThatAnswersAVersionListingWithAPlainOneIsReadThroughThePlainListing(t
 			t.Fatalf("pages of %d: error %v, deletes %v", page, err, fake.deletes)
 		}
 
-		// The deletion goes in the order of the names, by name alone.
+		// An unguarded deletion still removes plain objects by name.
 		fake.uploads["helios-site"] = []s3Upload{{Key: "data/cc/half", UploadID: "u1", Initiated: removedAt.Add(-time.Hour)}}
-		deleted, err := store.DeleteBucket(ctx, Bucket{Name: "helios-site"}, Check{NotWrittenSince: removedAt})
+		deleted, err := store.DeleteBucket(ctx, Bucket{Name: "helios-site"}, Check{})
 		if err != nil || !deleted.Bucket || deleted.Files != 5 || deleted.Bytes != 4650 {
 			t.Fatalf("pages of %d: deleted %+v %v", page, deleted, err)
 		}
@@ -765,7 +765,7 @@ func TestS3ThatKnowsOnlyTheFirstPlainListingIsReadToItsEnd(t *testing.T) {
 		if err != nil || usage.Files != 5 || usage.Bytes != 4650 {
 			t.Fatalf("names the next marker %t: usage %+v %v", namesNext, usage, err)
 		}
-		deleted, err := store.DeleteBucket(ctx, Bucket{Name: "helios-site"}, Check{NotWrittenSince: removedAt})
+		deleted, err := store.DeleteBucket(ctx, Bucket{Name: "helios-site"}, Check{})
 		if err != nil || !deleted.Bucket || deleted.Files != 5 {
 			t.Fatalf("names the next marker %t: deleted %+v %v", namesNext, deleted, err)
 		}
@@ -884,7 +884,7 @@ func TestS3ListsUnfinishedUploadsToTheEndOrEndsInAnError(t *testing.T) {
 	fake, store = plainFixture(t)
 	fake.versions = false
 	fake.uploadPage = func(int, string) string { return plain }
-	if deleted, err := store.DeleteBucket(ctx, Bucket{Name: "helios-site"}, Check{NotWrittenSince: removedAt}); err != nil || !deleted.Bucket {
+	if deleted, err := store.DeleteBucket(ctx, Bucket{Name: "helios-site"}, Check{}); err != nil || !deleted.Bucket {
 		t.Fatalf("a store without unfinished uploads: deleted %+v, error %v", deleted, err)
 	}
 
@@ -1017,6 +1017,10 @@ func TestS3PreservesALateForeignSnapshot(t *testing.T) {
 			fake, store := fixture(t)
 			fake.versions = versioned
 			bucket := Bucket{Name: "helios-site"}
+			if !versioned {
+				// A nonempty plain bucket would already be held at inspection.
+				fake.buckets[bucket.Name] = nil
+			}
 			late := fakeObject{key: "snapshots/foreign", version: version, at: removedAt}
 			check := lateSnapshotCheck(late.key, func() {
 				fake.mu.Lock()
