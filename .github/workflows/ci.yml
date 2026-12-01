@@ -84,9 +84,13 @@ jobs:
       - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
         with:
           go-version-file: go.mod
+      - name: Put the module's selected Go toolchain on PATH
+        # setup-go installs the go directive's version. The scanner runs `go` from PATH,
+        # and an older go there makes it type-check the newer standard library at the
+        # older language version, so every scan fails before analysis.
+        run: echo "$(go env GOROOT)/bin" >> "$GITHUB_PATH"
       - name: Install the advisory scanner on the runner
-        # Build the scanner with the module's selected toolchain. A scanner built with
-        # the older setup Go cannot load the newer standard library and fails every scan.
+        # Build the scanner with the same toolchain and confirm it.
         run: |
           toolchain="$(go env GOVERSION)"
           GOTOOLCHAIN="$toolchain" GOBIN="$RUNNER_TEMP" go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
