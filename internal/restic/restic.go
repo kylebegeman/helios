@@ -20,6 +20,8 @@ import (
 	"strings"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/kylebegeman/helios/internal/docker"
 )
 
@@ -354,7 +356,7 @@ func finish(e *docker.Engine, spec docker.Spec, grace time.Duration) ([]string, 
 		return nil, fmt.Errorf("restic helper %s has another owner; refusing cleanup", spec.Name)
 	}
 	var buf bytes.Buffer
-	logErr := e.Logs(ctx, spec.Name, docker.LogOptions{Tail: "all"}, &buf)
+	logErr := e.Logs(ctx, info.ID, docker.LogOptions{Tail: "all"}, &buf)
 	cancel()
 	cleanup, stop := context.WithTimeout(context.Background(), grace+25*time.Second)
 	removeErr := e.Remove(cleanup, info.ID, grace)
@@ -398,7 +400,7 @@ func StopHelpersReading(ctx context.Context, e *docker.Engine, owner, dir string
 			errs = append(errs, fmt.Errorf("inspect restic helper %s: %w", h.Name, err))
 			continue
 		}
-		if !bindsUnder(info.Binds, dir) {
+		if info.Labels[docker.LabelOwner] != docker.OwnerValue || info.Labels[docker.LabelApp] != owner || info.Labels[docker.LabelWorkload] != "backup" || !bindsUnder(info.Binds, dir) {
 			continue
 		}
 		cleanup, stop := context.WithTimeout(ctx, stopGrace+25*time.Second)
@@ -406,9 +408,46 @@ func StopHelpersReading(ctx context.Context, e *docker.Engine, owner, dir string
 		stop()
 		if err != nil {
 			errs = append(errs, fmt.Errorf("remove restic helper %s: %w", info.Name, err))
+			continue
+		}
+		if err := removeStoppedCredentials(owner, info); err != nil {
+			errs = append(errs, fmt.Errorf("remove stopped helper credentials: %w", err))
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// Remove only the private env file named by this helper's exact mount and
+// generated name. Never walk the temporary directory for possible matches.
+func removeStoppedCredentials(owner string, info *docker.Info) error {
+	suffix, ok := strings.CutPrefix(info.Name, "bedrock-"+owner+"-restic-")
+	if !ok || suffix == "" || filepath.Base(suffix) != suffix {
+		return nil
+	}
+	dir := filepath.Join(os.TempDir(), "bedrock-restic-"+suffix)
+	if !slices.Contains(info.Binds, dir+":"+secretsInside+":ro") {
+		return nil
+	}
+	f, err := os.OpenFile(dir, os.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW, 0)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	var stat unix.Stat_t
+	fd := int(f.Fd())
+	if err := unix.Fstat(fd, &stat); err != nil {
+		return err
+	}
+	if int(stat.Uid) != os.Geteuid() || stat.Mode&0077 != 0 {
+		return errors.New("credential directory is not private to the helper owner")
+	}
+	if err := unix.Unlinkat(fd, "env", 0); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return os.Remove(dir)
 }
 
 // bindsUnder says whether any of binds mounts dir or a path under it.

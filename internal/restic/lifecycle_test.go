@@ -5,9 +5,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/kylebegeman/helios/internal/docker"
 	"github.com/kylebegeman/helios/internal/docker/dockertest"
 )
 
@@ -87,5 +89,30 @@ func TestRepositoryCredentialsStayOutOfHelperDiagnostics(t *testing.T) {
 	_, err := r.Ensure(context.Background())
 	if err == nil || strings.Contains(err.Error()+log.String(), fixture) {
 		t.Fatal("repository diagnostic must report failure without the credential")
+	}
+}
+
+func TestRecoveryRemovesOnlyTheStoppedHelpersCredentialFile(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	credentials, err := secretsFile([]string{"RESTIC_PASSWORD=fixture"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	staging := t.TempDir()
+	name := "bedrock-test-restic-" + strings.TrimPrefix(filepath.Base(credentials), "bedrock-restic-")
+	fake := dockertest.New(t)
+	fake.Add(dockertest.Container{Name: name, Labels: map[string]string{docker.LabelOwner: docker.OwnerValue, docker.LabelApp: "test", docker.LabelWorkload: "backup"}, HostConfig: dockertest.HostConfig{Binds: []string{DirMount(staging, true), credentials + ":" + secretsInside + ":ro"}}})
+	other, err := secretsFile([]string{"RESTIC_PASSWORD=another-fixture"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := StopHelpersReading(context.Background(), runner(t).Engine, "test", staging); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(credentials); !os.IsNotExist(err) {
+		t.Fatal("stopped helper's credentials remain")
+	}
+	if _, err := os.Stat(filepath.Join(other, "env")); err != nil {
+		t.Fatal("unrelated credentials changed")
 	}
 }
