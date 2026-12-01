@@ -58,20 +58,10 @@ type Download struct {
 	// Signer is the fingerprint of the release key whose signature on the
 	// release's SHA256SUMS lists this build's checksum.
 	Signer string
-	// Unsigned says why there is no signer, when a pinned checksum vouched
-	// for the build alone.
-	Unsigned string
 }
 
-// Fetch downloads the given version's build for this machine into dir.
-//
-// The build's checksum comes from the SHA256SUMS published beside it, and
-// counts only when SHA256SUMS.sig is a pinned release key's signature of
-// it: anyone who can replace a build can replace the sums beside it, but
-// not sign them. sha256Hex pins the checksum instead, from reviewed
-// source; then a release with no signature, such as one from before
-// releases were signed, still installs, and the Download says why it is
-// unsigned.
+// Fetch downloads a build listed in the pinned key's signed SHA256SUMS.
+// An optional operator checksum must match the signed entry for that platform.
 func Fetch(ctx context.Context, version, dir, sha256Hex string) (Download, error) {
 	return FetchPlatform(ctx, version, dir, sha256Hex, runtime.GOOS, runtime.GOARCH)
 }
@@ -87,54 +77,29 @@ func FetchPlatform(ctx context.Context, version, dir, sha256Hex, goos, goarch st
 	asset := AssetName(version, goos, goarch)
 	legacy := fmt.Sprintf("bedrock_%s_%s_%s", version, goos, goarch)
 	base := fmt.Sprintf("%s/releases/download/v%s", repo, version)
-	want := strings.ToLower(strings.TrimSpace(sha256Hex))
-	sums, signer, sumsErr := signedSums(ctx, base, version)
-	var d Download
-	if want == "" {
-		switch {
-		case errors.Is(sumsErr, errUnsigned):
-			return Download{}, fmt.Errorf("%w; pin its checksum to install it unsigned", sumsErr)
-		case errors.Is(sumsErr, errNotPublished):
-			return Download{}, sumsErr
-		case sumsErr != nil:
-			return Download{}, fmt.Errorf("refusing helios %s: %w", version, sumsErr)
-		}
-		var err error
+	sums, signer, err := signedSums(ctx, base, version)
+	if err != nil {
+		return Download{}, fmt.Errorf("refusing helios %s: %w", version, err)
+	}
+	want, err := sumFor(sums, asset)
+	if err != nil {
+		asset = legacy
 		want, err = sumFor(sums, asset)
 		if err != nil {
-			want, err = sumFor(sums, legacy)
-			if err != nil {
-				return Download{}, err
-			}
-			asset = legacy
+			return Download{}, err
 		}
-		d.Signer = signer
-	} else {
-		// The pin is what counts. A signature is still checked, so the
-		// upgrade can name the release key that vouches for the build too.
-		switch {
-		case sumsErr != nil:
-			d.Unsigned = sumsErr.Error()
-		case lists(sums, asset, want) || lists(sums, legacy, want):
-			d.Signer = signer
-		default:
-			d.Unsigned = "the signed SHA256SUMS doesn't list the pinned checksum"
-		}
+	}
+	if sha256Hex != "" && !strings.EqualFold(strings.TrimSpace(sha256Hex), want) {
+		return Download{}, errors.New("the pinned checksum differs from the signed checksum for this build")
 	}
 	if decoded, err := hex.DecodeString(want); err != nil || len(decoded) != sha256.Size {
 		return Download{}, fmt.Errorf("%q isn't a sha256 checksum", want)
 	}
 	path, err := fetchAsset(ctx, base, asset, dir, want)
-	// Pinned callers need no published checksum file. A 404 for the new name
-	// alone permits trying the historical filename with the identical pin.
-	if sha256Hex != "" && errors.Is(err, errNotPublished) && asset != legacy {
-		path, err = fetchAsset(ctx, base, legacy, dir, want)
-	}
 	if err != nil {
 		return Download{}, err
 	}
-	d.Path = path
-	return d, nil
+	return Download{Path: path, Signer: signer}, nil
 }
 
 // errUnsigned is a release that publishes no signature, as every release
@@ -212,12 +177,6 @@ func sumFor(sums, asset string) (string, error) {
 		}
 	}
 	return "", fmt.Errorf("SHA256SUMS lists no %s; this release may not build for %s/%s", asset, runtime.GOOS, runtime.GOARCH)
-}
-
-// lists reports whether sums gives asset the checksum want.
-func lists(sums, asset, want string) bool {
-	listed, err := sumFor(sums, asset)
-	return err == nil && listed == want
 }
 
 var errNotPublished = errors.New("not published")

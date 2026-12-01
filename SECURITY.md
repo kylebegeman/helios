@@ -30,8 +30,9 @@ another machine's traffic are treated as high priority.
 - Releases are static binaries published with `SHA256SUMS` and
   `SHA256SUMS.sig`, an SSH signature by a release key every build pins.
   `helios upgrade --version` and `scripts/install-release.sh` refuse a
-  release whose sums that key didn't sign. `--sha256` pins a checksum from
-  reviewed source instead, which also installs a release from before 0.7.16.
+  release without a valid signature by default. CLI upgrades and bootstrap downloads
+  require the signature even with an explicit checksum. The standalone installer
+  accepts a separately reviewed checksum as its legacy trust anchor.
 - The daemon listens on `/run/bedrock/bedrock.sock`, mode 0660, owned by
   root and the `bedrock` group that receives pushes. The edge's admin API is
   a Unix socket only the machine reaches.

@@ -1198,11 +1198,10 @@ ssh-keygen -Y verify -f release/allowed_signers -I helios-release \
   -n helios-release -s SHA256SUMS.sig < SHA256SUMS
 ```
 
-A checksum pinned from reviewed source vouches for a build by itself:
-`helios upgrade --version 0.7.15 --sha256 <checksum>`, `HELIOS_SHA256` for
-the install script, or a bootstrap profile. That is how a release from before
-0.7.16, which publishes no signature, still installs, and the upgrade says it
-is unsigned.
+For CLI upgrades and bootstrap downloads, a checksum supplied from reviewed
+source must also match the signed entry for the selected platform. Releases
+before 0.7.16 have no signed sums. The standalone installer has a separate
+legacy path that accepts an operator-supplied `HELIOS_SHA256` for those builds.
 
 **Rotating.** Add the new key to `internal/release/trust.go` and
 `release/allowed_signers` (a test keeps the two equal), and publish that

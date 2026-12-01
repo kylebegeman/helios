@@ -144,10 +144,9 @@ func newUpgrade(a *app) *cobra.Command {
 			"With --version the build is downloaded from the published release and checked\n" +
 			"against the SHA256SUMS beside it, which counts only when a Helios release key\n" +
 			"pinned in this build signed it. A release without that signature is refused.\n" +
-			"Pass --sha256 with a checksum from reviewed source to pin the build instead;\n" +
-			"that also installs a release from before releases were signed.\n\n" +
-			"  helios upgrade --version 0.7.15\n" +
-			"  helios upgrade --version 0.7.14 --sha256 <checksum>\n" +
+			"Pass --sha256 to require an additional checksum from reviewed source.\n\n" +
+			"  helios upgrade --version 0.7.29\n" +
+			"  helios upgrade --version 0.7.29 --sha256 <checksum>\n" +
 			"  helios upgrade /tmp/helios-new",
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -182,12 +181,8 @@ func newUpgrade(a *app) *cobra.Command {
 				if err != nil {
 					return err
 				}
-				if got.Signer != "" {
-					fmt.Fprintf(a.stderr, "signed by Helios release key %s\n", got.Signer)
-				} else {
-					fmt.Fprintf(a.stderr, "unsigned: %s; the pinned checksum vouches for it\n", got.Unsigned)
-				}
-				in = host.UpgradeInput{Path: got.Path, Signer: got.Signer, Unsigned: got.Unsigned}
+				fmt.Fprintf(a.stderr, "signed by Helios release key %s\n", got.Signer)
+				in = host.UpgradeInput{Path: got.Path, Signer: got.Signer}
 			}
 			return a.operate(cmd.Context(), host.UpgradeKind, in, planOnly)
 		},
