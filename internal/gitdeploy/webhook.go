@@ -594,8 +594,13 @@ func (r *Receiver) fetch(ctx context.Context, h state.GitHook, tips map[string]b
 	ref := "refs/heads/" + h.Branch
 	fetch := exec.CommandContext(ctx, "git", "-C", mirror, "fetch", "--quiet", "--force", "--depth", "1", h.Repo, ref+":"+ref)
 	fetch.Env = env
-	if out, err := fetch.CombinedOutput(); err != nil {
-		return "", "", "", fmt.Errorf("git fetch %s %s: %s", h.Repo, h.Branch, strings.TrimSpace(string(out)))
+	// A remote can write arbitrary text to Git's progress and error streams.
+	// Only the process outcome belongs in the hook record, log and alerts.
+	if err := fetch.Run(); err != nil {
+		if ctx.Err() != nil {
+			return "", "", "", ctx.Err()
+		}
+		return "", "", "", fmt.Errorf("git fetch: %w", err)
 	}
 	out, err := exec.CommandContext(ctx, "git", "-C", mirror, "rev-parse", ref).Output()
 	if err != nil {
