@@ -360,7 +360,7 @@ func TestAJournalThatNoLongerFitsItsPlanEndsTheOperation(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
 	input := exercise(t, dir, 3, 0, Resume)
-	plan, view, err := e.plan(ctx, ExerciseKind, input)
+	plan, view, err := e.plan(ctx, ExerciseKind, input, "")
 	if err != nil {
 		t.Fatal(err)
 	}

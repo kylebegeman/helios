@@ -11,9 +11,11 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"path/filepath"
 	"strconv"
 	"time"
 
+	"github.com/kylebegeman/helios/internal/artifactcache"
 	"github.com/kylebegeman/helios/internal/compat"
 	"github.com/kylebegeman/helios/internal/kernel"
 	"github.com/kylebegeman/helios/internal/state"
@@ -65,6 +67,19 @@ func (c *Client) Capabilities(ctx context.Context) (compat.Info, error) {
 	var info compat.Info
 	err := c.getJSON(ctx, "/v1/capabilities", &info)
 	return info, err
+}
+
+// ArtifactJournal returns the daemon's canonical journal path for a target upload.
+func (c *Client) ArtifactJournal(ctx context.Context) (string, error) {
+	var response artifactJournalResponse
+	if err := c.getJSON(ctx, artifactJournalPath, &response); err != nil {
+		return "", err
+	}
+	path := response.Journal
+	if !filepath.IsAbs(path) || filepath.Clean(path) != path || filepath.Base(path) != "state.db" {
+		return "", errors.New("the daemon returned an invalid artifact journal path")
+	}
+	return path, nil
 }
 
 // List implements Runner.
@@ -189,7 +204,13 @@ func (c *Client) stream(ctx context.Context, req RunRequest, each func(kernel.Ev
 	if err != nil {
 		return err
 	}
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, c.base+"/v1/operations", bytes.NewReader(body))
+	path := "/v1/operations"
+	// Old daemons must reject managed inputs even if the socket changed
+	// hands since the target registered the consuming journal.
+	if len(artifactcache.Inputs(req.Kind, req.Input)) > 0 {
+		path = managedOperationsPath
+	}
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, c.base+path, bytes.NewReader(body))
 	if err != nil {
 		return err
 	}

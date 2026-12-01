@@ -27,7 +27,7 @@ func receiveArtifact(t *testing.T, stateDir, kind string, body []byte) (string, 
 	defer func() { os.Stdin = old }()
 	sum := sha256.Sum256(body)
 	var out, stderr bytes.Buffer
-	code := Main([]string{"--state-dir", stateDir, "_remote-artifact", "--kind", kind, "--sha256", hex.EncodeToString(sum[:])}, &out, &stderr)
+	code := Main([]string{"--state-dir", stateDir, "--socket=", "_remote-artifact", "--kind", kind, "--sha256", hex.EncodeToString(sum[:])}, &out, &stderr)
 	return strings.TrimSpace(out.String()), stderr.String(), code
 }
 

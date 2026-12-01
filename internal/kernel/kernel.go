@@ -13,11 +13,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/kylebegeman/helios/internal/artifactcache"
 	"github.com/kylebegeman/helios/internal/state"
 	"github.com/kylebegeman/helios/internal/version"
 )
@@ -181,11 +183,12 @@ var ErrUnknownStep = errors.New("unknown operation step")
 
 // Engine plans and applies operations against one store.
 type Engine struct {
-	store    *state.Store
-	registry Registry
-	owner    string
-	leaseTTL time.Duration
-	now      func() time.Time
+	store         *state.Store
+	artifactOwner artifactcache.Owner
+	registry      Registry
+	owner         string
+	leaseTTL      time.Duration
+	now           func() time.Time
 	// crashAfterStep is a test hook. When it returns true the run stops as
 	// a killed process would: the lease stays, nothing is finished.
 	crashAfterStep func(index int) bool
@@ -208,22 +211,70 @@ const DefaultLeaseTTL = 15 * time.Second
 // leases.
 func New(store *state.Store, registry Registry, owner string, opts ...Option) *Engine {
 	e := &Engine{store: store, registry: registry, owner: owner, leaseTTL: DefaultLeaseTTL, now: func() time.Time { return time.Now().UTC() }}
+	if store != nil {
+		e.artifactOwner, _ = artifactcache.Identify(store.Path())
+	}
 	for _, opt := range opts {
 		opt(e)
 	}
 	return e
 }
 
+// ArtifactJournal identifies the journal opened for this engine. Refuse a path
+// that has been replaced while the daemon still has the previous database open.
+func (e *Engine) ArtifactJournal() (string, error) {
+	if e == nil || e.store == nil {
+		return "", errors.New("operation engine has no journal")
+	}
+	owner, err := artifactcache.Identify(e.store.Path())
+	if err != nil {
+		return "", err
+	}
+	if owner != e.artifactOwner {
+		return "", errors.New("the operation journal changed since the engine opened it")
+	}
+	return owner.Path, nil
+}
+
+func (e *Engine) checkArtifactOwners(kind string, input json.RawMessage, recovering Recovery) error {
+	paths := artifactcache.Inputs(kind, input)
+	if len(paths) == 0 {
+		return nil
+	}
+	journal, err := e.ArtifactJournal()
+	if err != nil {
+		return err
+	}
+	for _, path := range paths {
+		err := artifactcache.CheckOwner(journal, path)
+		if err == nil {
+			continue
+		}
+		// Interrupted rehearsals can rebuild their undo steps from a
+		// reservation even after a temporary source tree was removed.
+		if recovering == Compensate {
+			if _, statErr := os.Lstat(path); errors.Is(statErr, os.ErrNotExist) {
+				continue
+			}
+		}
+		return err
+	}
+	return nil
+}
+
 // PlanOnly builds and shows a plan without recording or applying anything.
 func (e *Engine) PlanOnly(ctx context.Context, kind string, input json.RawMessage) (*PlanView, error) {
-	_, view, err := e.plan(ctx, kind, input)
+	_, view, err := e.plan(ctx, kind, input, "")
 	return view, err
 }
 
-func (e *Engine) plan(ctx context.Context, kind string, input json.RawMessage) (*Plan, *PlanView, error) {
+func (e *Engine) plan(ctx context.Context, kind string, input json.RawMessage, recovering Recovery) (*Plan, *PlanView, error) {
 	def, ok := e.registry[kind]
 	if !ok {
 		return nil, nil, fmt.Errorf("unknown operation kind %q", kind)
+	}
+	if err := e.checkArtifactOwners(kind, input, recovering); err != nil {
+		return nil, nil, fmt.Errorf("plan %s: %w", kind, err)
 	}
 	plan, err := def.Plan(ctx, input)
 	if err != nil {
@@ -271,7 +322,7 @@ var ErrPlanChanged = errors.New("the plan changed since it was read")
 // plan that was approved. The digest is checked here rather than in the
 // caller so that it holds for the daemon's API too, not only the CLI.
 func (e *Engine) RunExpecting(ctx context.Context, kind string, input json.RawMessage, expect string, emit func(Event)) (*Receipt, error) {
-	plan, view, err := e.plan(ctx, kind, input)
+	plan, view, err := e.plan(ctx, kind, input, "")
 	if err != nil {
 		return nil, err
 	}
@@ -343,7 +394,7 @@ func (e *Engine) recoverOperation(ctx context.Context, op *state.Operation, emit
 	defer cancel()
 	stopRenewing := e.keepLease(ctx, op.ID, cancel)
 	defer stopRenewing()
-	plan, view, planErr := e.plan(withOperationID(ctx, op.ID), op.Kind, op.Input)
+	plan, view, planErr := e.plan(withOperationID(ctx, op.ID), op.Kind, op.Input, Recovery(op.Recovery))
 	switch {
 	case planErr != nil:
 		return e.abandon(ctx, op, "interrupted, and the plan can't be rebuilt: "+planErr.Error(), emit)
@@ -365,6 +416,10 @@ func (e *Engine) recoverOperation(ctx context.Context, op *state.Operation, emit
 // recovery. Unchanged legacy plans retain their original journal and receipt
 // digest even when the current encoding gives them a different one.
 func recordedPlanMatches(op *state.Operation, fresh *PlanView) bool {
+	// A recovery allowed to plan without missing inputs may only undo work.
+	if op.Recovery == string(Compensate) && fresh.Recovery != Compensate {
+		return false
+	}
 	var saved PlanView
 	if json.Unmarshal(op.Plan, &saved) != nil || saved.Kind != fresh.Kind || saved.Target != fresh.Target || saved.Recovery != fresh.Recovery || len(saved.Steps) != len(fresh.Steps) {
 		return false

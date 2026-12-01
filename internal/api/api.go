@@ -55,7 +55,16 @@ type Runner interface {
 	Close() error
 }
 
-// RunRequest is the body of POST /v1/operations.
+const (
+	artifactJournalPath   = "/v1/artifact-journal"
+	managedOperationsPath = "/v1/operations/managed"
+)
+
+type artifactJournalResponse struct {
+	Journal string `json:"journal"`
+}
+
+// RunRequest is the body of an operation POST.
 type RunRequest struct {
 	Kind     string          `json:"kind"`
 	Input    json.RawMessage `json:"input"`
@@ -202,6 +211,14 @@ func (s *Server) Handler() http.Handler {
 		}
 		writeJSON(w, http.StatusOK, info)
 	})
+	mux.HandleFunc("GET "+artifactJournalPath, func(w http.ResponseWriter, _ *http.Request) {
+		path, err := s.Engine.ArtifactJournal()
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, artifactJournalResponse{Journal: path})
+	})
 	mux.HandleFunc("GET /v1/operations", s.listOperations)
 	// A distinct route lets filtered clients fail on an older daemon rather
 	// than have unknown query parameters silently ignored.
@@ -232,6 +249,7 @@ func (s *Server) Handler() http.Handler {
 		writeJSON(w, http.StatusOK, receipt)
 	})
 	mux.HandleFunc("POST /v1/operations", s.runOperation)
+	mux.HandleFunc("POST "+managedOperationsPath, s.runOperation)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if s.Authorize == nil || (r.Method != http.MethodPost && !s.Authorize(r, nil)) {
 			writeError(w, http.StatusForbidden, errors.New("socket caller is not authorized"))
