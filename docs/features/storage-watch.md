@@ -3,7 +3,7 @@
 Backups cost money for as long as they are stored, and nothing in a backup
 tool's ordinary work says how much. Helios measures every bucket it owns each
 night, raises an alert when one grows in a way its backups do not explain,
-deletes the bucket of an app removed 30 days ago, and reclaims the space of
+checks removed apps' buckets for expiry at 30 days, and reclaims the space of
 forgotten snapshots in full once a week.
 
 ## The report
@@ -23,7 +23,7 @@ machine's own repository, and every removed app whose bucket has not expired.
 | `NEWEST` | when the newest of them was taken |
 | `7D GROWTH` | `SIZE` now against `SIZE` seven days ago. In a bucket's first week of samples it compares with the first sample and says how many days that covers |
 | `DEAD` | `SIZE` less what `restic stats --mode raw-data` counts |
-| `STATE` | for a removed app: when it was removed and when its bucket is deleted, or that it is kept |
+| `STATE` | for a removed app: its removal date, expiry date and any hold |
 
 `DEAD` is the cheapest honest measure restic offers. `restic stats --mode
 raw-data` adds up the stored size of every blob a snapshot still uses, from
@@ -54,9 +54,8 @@ place in `helios history`. It has two steps.
    file version and read the repository's snapshots and used bytes. For the
    other buckets under the prefix, add up the files only. The samples go to
    the state store and are kept for 35 days.
-2. **Expire.** Delete the bucket of each app removed more than 30 days ago.
-   The plan names every bucket this step deletes, and the step deletes no
-   other.
+2. **Expire.** At 30 days a removed app's bucket is due. The plan names the
+   eligible buckets. Each deletion requires the checks below to pass.
 
 The sample has 20 minutes and the deletions 40, because the sweep holds the
 machine's operation lock. A bucket not read in time is recorded as not read,
@@ -83,7 +82,7 @@ that, by a week of samples. So a new app stays quiet for its first week and
 for the week after, when the only week-old samples are from the days it was
 filling up.
 
-The watch raises four more conditions:
+The watch also reports these conditions.
 
 - `storage:<bucket>` also when the bucket's weekly full prune started three
   times in a row without finishing.
@@ -99,14 +98,14 @@ open: no reading is not a recovery.
 
 `helios remove <app>` records a tombstone in the state store: the app, its
 bucket and the time. The removal's plan says so in its last step, so the plan
-digest covers it. The bucket and every backup in it stay for 30 days, which is
-long enough to notice a mistake and restore, and are then deleted by the
-nightly sweep, every file version and then the bucket.
+digest covers it. The nightly sweep waits 30 days before it can delete an
+owned bucket. When it holds the bucket, the report gives the reason and the
+provider continues to charge for stored data.
 
 ```sh
 helios storage              # shows the bucket with its expiry date
 helios storage keep <app>   # cancel the expiry; the bucket stays
-helios storage purge <app>  # delete it now
+helios storage purge <app>  # apply the deletion checks now
 ```
 
 `purge` shows its plan and digest like every destructive command, and takes
@@ -148,18 +147,27 @@ before this rule cannot tell which runs came with it, so no run on record
 when this release first opens the store that started before that import, or
 within a day after it, counts.
 
-The snapshots are read from the bucket's own listing, not through restic. A
-repository sits at the root of its bucket and keeps one file for each
-snapshot under `snapshots/`, named by the snapshot's id, so the listing
-cannot leave one out. It also still answers for a bucket whose deletion
-stopped part way: unfinished uploads are cancelled first and the files are
-then deleted in the order of their names, which takes the repository's
-`config` first and its snapshots last, so the next attempt finds the same
-snapshots and carries on. Every file is checked a second time as it is
-deleted, and a snapshot that turns up in between stops the deletion there.
-Deletion requires a full snapshot ID recorded on this machine. A short ID
-from an older release can also match another machine's snapshot. When only
-the short ID is on record, the bucket stays for review at the provider.
+**Intact restic repositories require review at the provider.** Restic can
+upload packs and indexes before publishing a snapshot. Two machines that
+share a repository can leave identical-looking files after an interrupted
+backup. A local snapshot receipt identifies a snapshot by its full content
+hash. It gives Helios no evidence of who wrote a pack, index, key, lock or
+repository configuration. The sweep and an explicit purge hold a bucket
+containing any of those files, even if every visible snapshot was captured
+locally. The storage report shows the hold before day 30.
+
+Helios can still delete a genuinely empty tombstoned bucket or finish a
+partial deletion when only locally recorded snapshot files remain. It
+checks the provider's inventory of versions, including historical versions
+that restic itself would omit. A snapshot name must match the full ID of a
+local capture. Older short receipts leave the bucket for review. Within one
+deletion attempt, B2 and S3 delete only immutable file versions present in
+the initial inventory. An added version at the same key stops deletion of
+that page. S3 aborts only uploads inspected by ID and rechecks outstanding
+uploads before requesting bucket deletion. Previously completed deletes
+stand. A retry starts a fresh inventory and applies the ownership rules
+again. Final bucket removal relies on the provider to refuse a bucket that
+has gained new contents since the last listing.
 
 On an S3 store the listing is of every file version. A store that keeps no
 versions is read through its plain listing of files instead, whether it
@@ -197,11 +205,11 @@ kept. When what is left also holds a snapshot that is not on record as this
 machine's, a purge would be refused, and the report says to delete the bucket
 at the storage provider.
 
-Neither the sweep nor `purge` deletes anything, and the sweep raises
-`host:storage-expiry`, when any of these holds:
+The sweep and `purge` hold the bucket for these conditions. The sweep records
+the reason in `host:storage-expiry`.
 
-- the bucket holds a file outside the restic repository layout, including
-  an unrelated file under a directory such as `data/` or `index/`;
+- its inventory includes auxiliary restic files or any other object without
+  evidence of local ownership;
 - the bucket holds a snapshot this machine has no record of making, it holds
   files but no snapshot at all, or this machine has no record of a backup of
   the app. A backup here leaves such a snapshot too when it was killed while
@@ -264,10 +272,11 @@ bucket: that repository needs a prune run by hand with more time.
 
 ## Release checkpoints
 
-A release checkpoint is exempt from retention only while a rollback could
-still restore it: until it is restored, its app is removed, or its release
-finished its jobs and began more than 30 days ago. See
-[release safety](release-safety.md#when-a-checkpoint-expires) for the rule.
+A completed release with a known start time can be rolled back through day
+30. Its local checkpoint stays exempt from ordinary retention through day
+31. After that the policy can keep it or forget it. Restoration or app
+removal can end the exemption earlier. See
+[release safety](release-safety.md#when-a-checkpoint-expires).
 
 ## What the storage key must be allowed to do
 

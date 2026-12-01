@@ -440,16 +440,18 @@ app that is no longer on the machine finds what it left behind (its sealed
 secrets, volumes, database and networks), names each one in the plan and
 removes them.
 
-An app's backups outlive it by 30 days. `helios remove` records the app's
-bucket, the plan says so, and the nightly storage sweep deletes the bucket
-with every backup in it once the 30 days are over. Until then the backups are
-the only way back after `--data`. `helios storage` shows the date,
-`helios storage keep <app>` cancels it, `helios storage purge <app>` deletes
-the bucket now, and deploying the app again clears it. A bucket is only ever
-deleted for an app this machine removed itself and only when every snapshot
-in it is one this machine made, never because nothing here uses it. The
-bucket of an app that left through a move stays, unless the app is deployed
-here and removed again. See [storage watch](docs/features/storage-watch.md).
+Removing an app starts a 30-day waiting period for its backup bucket. After
+`--data`, those backups are the only way to restore the removed data.
+`helios storage` shows the date and any ownership hold. At expiry the sweep
+can delete an empty bucket or a remainder containing only proven local
+snapshots. **An intact restic repository requires review at the storage
+provider.** Helios has no local receipt for its packs, keys, indexes or
+configuration, and another machine can write to the same bucket. A held
+repository stays recoverable while intact and continues to incur storage
+charges. `helios storage keep <app>` cancels expiry. An early
+`helios storage purge <app>` applies the same ownership checks. Redeploying
+the app clears the removal record. A move leaves the bucket with the
+destination. See [storage watch](docs/features/storage-watch.md).
 
 ## Named machines and portable setup
 
@@ -896,9 +898,9 @@ scheduled run goes through.
 | `helios restore <app>` | bring data onto a machine that doesn't run the app yet |
 | `helios backups` | list what happened |
 | `helios storage` | what each bucket holds, how it grew in 7 days and how much of it is dead data |
-| `helios storage sweep` | measure every bucket now and expire the buckets of apps removed over 30 days ago |
+| `helios storage sweep` | measure storage and check removed apps for bucket expiry at 30 days |
 | `helios storage keep <app>` | cancel the expiry of a removed app's bucket |
-| `helios storage purge <app>` | delete a removed app's bucket now |
+| `helios storage purge <app>` | apply the expiry checks to a removed app's bucket now |
 
 What is stored is what is billed, so Helios watches it. Every night at 05:00
 UTC, after the backups, a sweep records each bucket's size, snapshot count and
@@ -911,10 +913,11 @@ data raises a warning. A new repository's first week raises nothing. See
 [storage watch](docs/features/storage-watch.md) for the thresholds, the expiry
 rules and what the storage key must be allowed to do.
 
-A release checkpoint is exempt from retention only while a rollback could
-still restore it. Once it was restored, its app was removed, or its release
-finished its jobs and began more than 30 days ago, ordinary retention
-decides, and a rollback no longer accepts a checkpoint that old. See
+A completed release with a known start time can be rolled back through
+exactly day 30. Its local checkpoint stays protected from routine retention
+through day 31, giving an approved rollback time to finish. After day 31
+the ordinary retention policy can keep or forget the checkpoint. Restoring
+the checkpoint or removing the app can end protection earlier. See
 [release safety](docs/features/release-safety.md#when-a-checkpoint-expires).
 
 `helios drill` uses an internal network with no outbound access, starts all
