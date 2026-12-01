@@ -697,7 +697,7 @@ func TestMoveRehearsalPinsOriginalCredentialsBeforeScratchDatabase(t *testing.T)
 			database = step
 			break
 		}
-		if step.Name == "restore" {
+		if step.Name == "verify-source-keys" || step.Name == "restore" {
 			continue // Transfer is separate; exercise the scratch service boundary.
 		}
 		if err := step.Apply(context.Background(), io.Discard); err != nil {

@@ -14,9 +14,11 @@ import (
 
 	"github.com/kylebegeman/helios/internal/docker"
 	"github.com/kylebegeman/helios/internal/docker/dockertest"
+	"github.com/kylebegeman/helios/internal/integration"
 	"github.com/kylebegeman/helios/internal/manifest"
 	"github.com/kylebegeman/helios/internal/restic"
 	"github.com/kylebegeman/helios/internal/state"
+	"gopkg.in/yaml.v3"
 )
 
 // Capture with the normal backup steps, including its historical revision pin.
@@ -217,4 +219,90 @@ func TestAppRestoreCheckpointChecksKeysBeforeReplacingLiveData(t *testing.T) {
 	if err != nil || boundary == nil || boundary.Status != state.ReleaseFailed {
 		t.Fatal("refused checkpoint began replacing live data", err)
 	}
+}
+
+func TestAppRestoreMoveRehearsalChecksKeysBeforeWritingScratchVolumes(t *testing.T) {
+	ctx := context.Background()
+	store, m, h, dir := safeMoveFixture(t)
+	m.Data = &manifest.Data{Volumes: map[string]manifest.Volume{"files": {}}}
+	w := m.Workloads["web"]
+	w.Secrets = []string{"DATA_KEY"}
+	m.Workloads["web"] = w
+	manifestYAML, err := yaml.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, manifest.FileName), manifestYAML, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.Phase, h.HasData, h.Bucket, h.Snapshot, h.ManifestDigest = "rehearsal", true, "fixture-site", strings.Repeat("d", 64), manifestDigest(m)
+	target, source := newSecrets(t), newSecrets(t)
+	sourceV, err := source.Set(m.App, "DATA_KEY", "source-fixture")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := target.Set(m.App, "DATA_KEY", "target-fixture"); err != nil {
+		t.Fatal(err)
+	}
+	const password = "fixture-backup-password"
+	if _, _, err := integration.Set(target, integration.StorageName, map[string]string{"kind": "s3", "endpoint": "https://storage.example.test", "key_id": "fixture", "key": "fixture", "bucket_prefix": "fixture", "password": password}); err != nil {
+		t.Fatal(err)
+	}
+	rawManifest, _ := json.Marshal(m)
+	rev := state.Revision{App: m.App, ID: "source", Manifest: rawManifest, SecretsVersion: sourceV}
+	fake := dockertest.New(t)
+	var payload bool
+	fake.OnCreate = func(c dockertest.Container) {
+		if len(c.Cmd) == 0 {
+			return
+		}
+		fake.Update(c.Name, func(c *dockertest.Container) {
+			switch c.Cmd[0] {
+			case "snapshots":
+				c.ExitAfter = 1
+				c.Logs = `[{"id":"` + h.Snapshot + `","summary":{"total_bytes_processed":3}}]`
+			case "restore":
+				c.ExitAfter = 1
+				c.Logs = `{"message_type":"summary","files_restored":2}`
+				for _, bind := range c.HostConfig.Binds {
+					if strings.Contains(bind, ":/data/volumes/") {
+						payload = true
+					}
+					if stage, ok := strings.CutSuffix(bind, ":/data"); ok {
+						if err := os.WriteFile(filepath.Join(stage, "manifest.json"), rawManifest, 0o600); err != nil {
+							t.Error(err)
+						}
+						if err := writeAppBackupProvenance(stage, rev, time.Now(), source, password); err != nil {
+							t.Error(err)
+						}
+					}
+				}
+			}
+		})
+	}
+	run := MoveTest{Deploy: Deploy{Store: store, Secrets: target, StateDir: filepath.Dir(store.Path())}, Hostname: func() string { return "target" }}
+	input := MoveStageInput{Source: dir, Revision: "test-" + MoveTargetRevision(h), Handoff: h}
+	raw, _ := json.Marshal(input)
+	plan, err := run.Plan(ctx, raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range plan.Steps {
+		err := step.Apply(ctx, io.Discard)
+		if step.Name == "verify-source-keys" {
+			if err == nil || !strings.Contains(err.Error(), "original secrets") || payload {
+				t.Fatalf("move checked keys after a data write or accepted mismatched keys: payload %v, error %v", payload, err)
+			}
+			for _, call := range fake.Calls() {
+				if strings.Contains(call, "/volumes/create") {
+					t.Fatal("move created a scratch volume before verifying its source keys")
+				}
+			}
+			return
+		}
+		if err != nil {
+			t.Fatalf("%s: %v", step.Name, err)
+		}
+	}
+	t.Fatal("move rehearsal omitted restore")
 }
