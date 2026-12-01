@@ -24,18 +24,19 @@ type fakeB2File struct {
 // fakeB2 answers the native API calls the client makes, with the field
 // names and the error shape Backblaze documents for v4.
 type fakeB2 struct {
-	answers  map[string]string // raw replies for a particular API call
-	t        *testing.T
-	mu       sync.Mutex
-	server   *httptest.Server
-	buckets  map[string]string // id -> name
-	files    map[string][]fakeB2File
-	page     int
-	tokens   int
-	expire   bool
-	busy     int
-	deletes  []string
-	refuseAt string
+	deleteRequests int
+	answers        map[string]string // raw replies for a particular API call
+	t              *testing.T
+	mu             sync.Mutex
+	server         *httptest.Server
+	buckets        map[string]string // id -> name
+	files          map[string][]fakeB2File
+	page           int
+	tokens         int
+	expire         bool
+	busy           int
+	deletes        []string
+	refuseAt       string
 }
 
 func (f *fakeB2) fail(w http.ResponseWriter, status int, code string) {
@@ -91,6 +92,9 @@ func (f *fakeB2) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.fail(w, http.StatusBadRequest, "bad_request")
 		return
 	}
+	if call == "b2_delete_file_version" || call == "b2_delete_bucket" {
+		f.deleteRequests++
+	}
 	if body, ok := f.answers[call]; ok {
 		fmt.Fprint(w, body)
 		return
@@ -125,7 +129,7 @@ func (f *fakeB2) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		end := min(start+f.page, len(sorted))
-		var out []map[string]any
+		out := make([]map[string]any, 0, end-start)
 		for _, file := range sorted[start:end] {
 			// Backblaze's own examples quote these integers; the schema
 			// says they are numbers. The client reads both.
@@ -384,5 +388,53 @@ func TestB2BucketListingRequiresABucketArray(t *testing.T) {
 	clear(fake.buckets)
 	if buckets, err := store.Buckets(t.Context()); err != nil || len(buckets) != 0 {
 		t.Fatalf("empty account: buckets %v, error %v", buckets, err)
+	}
+}
+
+func TestB2CleanupRequiresACompleteVersionListing(t *testing.T) {
+	for name, body := range map[string]string{
+		"missing files":               `{}`,
+		"null response":               `null`,
+		"null files":                  `{"files":null}`,
+		"wrong field":                 `{"buckets":[]}`,
+		"orphan cursor id":            `{"files":[],"nextFileName":null,"nextFileId":"f3"}`,
+		"upload without id":           `{"files":[{"fileName":"config","action":"upload"}]}`,
+		"hide without id":             `{"files":[{"fileName":"config","action":"hide","fileId":null}]}`,
+		"start without id":            `{"files":[{"fileName":"config","action":"start","fileId":" "}]}`,
+		"missing name":                `{"files":[{"action":"upload","fileId":"f1"}]}`,
+		"missing action":              `{"files":[{"fileName":"config","fileId":"f1"}]}`,
+		"unknown action":              `{"files":[{"fileName":"config","fileId":"f1","action":"other"}]}`,
+		"folder in recursive listing": `{"files":[{"fileName":"dir/","action":"folder","fileId":null}]}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			fake, store := b2Fixture(t)
+			fake.answers = map[string]string{"b2_list_file_versions": body}
+			b := Bucket{Name: "helios-site", ID: "b-site"}
+			if err := store.Examine(t.Context(), b, Check{}); err == nil {
+				t.Error("incomplete listing passed examination")
+			}
+			done, err := store.DeleteBucket(t.Context(), b, Check{})
+			if err == nil || done != (Deleted{}) || fake.deleteRequests != 0 {
+				t.Fatalf("deleted %+v, error %v, delete requests %d", done, err, fake.deleteRequests)
+			}
+		})
+	}
+	fake, store := b2Fixture(t)
+	b := Bucket{Name: "helios-site", ID: "b-site"}
+	fake.files[b.ID] = nil
+	done, err := store.DeleteBucket(t.Context(), b, Check{})
+	if err != nil || !done.Bucket || done.Files != 0 || fake.deleteRequests != 1 {
+		t.Fatalf("empty bucket: deleted %+v, error %v, delete requests %d", done, err, fake.deleteRequests)
+	}
+}
+
+func TestB2ChecksLaterVersionIdentitiesBeforeDeleting(t *testing.T) {
+	fake, store := b2Fixture(t)
+	b := Bucket{Name: "helios-site", ID: "b-site"}
+	files := fake.files[b.ID]
+	files[len(files)-1].id = ""
+	done, err := store.DeleteBucket(t.Context(), b, Check{})
+	if err == nil || done != (Deleted{}) || fake.deleteRequests != 0 {
+		t.Fatalf("deleted %+v, error %v, delete requests %d", done, err, fake.deleteRequests)
 	}
 }

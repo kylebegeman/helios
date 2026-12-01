@@ -227,6 +227,27 @@ func (c *b2) versions(ctx context.Context, b Bucket, each func([]b2File) error) 
 		if err := c.call(ctx, "b2_list_file_versions", in, &out); err != nil {
 			return err
 		}
+		if out.Files == nil {
+			return errors.New("b2_list_file_versions: the answer has no files array")
+		}
+		if out.NextFileID != nil && (out.NextFileName == nil || strings.TrimSpace(*out.NextFileID) == "") {
+			return errors.New("b2_list_file_versions: incomplete continuation for the next file version")
+		}
+		if out.NextFileName != nil && *out.NextFileName == "" {
+			return errors.New("b2_list_file_versions: empty next file name")
+		}
+		for _, f := range out.Files {
+			switch f.Action {
+			case "upload", "hide", "start":
+				if f.Name == "" || strings.TrimSpace(f.ID) == "" {
+					return fmt.Errorf("b2_list_file_versions: %s entry without a file name or id", f.Action)
+				}
+			default:
+				// A folder is only meaningful in a listing with a delimiter.
+				// This listing needs every individual version.
+				return fmt.Errorf("b2_list_file_versions: unexpected action %q", f.Action)
+			}
+		}
 		if err := each(out.Files); err != nil {
 			return err
 		}
@@ -288,9 +309,6 @@ func (c *b2) DeleteBucket(ctx context.Context, b Bucket, check Check) (Deleted, 
 			return err
 		}
 		for _, f := range files {
-			if f.ID == "" {
-				continue // a folder entry, which a listing without a delimiter never returns
-			}
 			err := c.call(ctx, "b2_delete_file_version", map[string]any{"fileName": f.Name, "fileId": f.ID}, nil)
 			var refusal *APIError
 			if errors.As(err, &refusal) && refusal.Code == "file_not_present" {
