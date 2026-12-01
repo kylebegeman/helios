@@ -45,6 +45,10 @@ var ErrWrittenSince = errors.New("the bucket was written to after it was given u
 // Check is what a bucket's contents must pass before any of it is deleted.
 // Every part is optional.
 type Check struct {
+	// RequireCompletedUploads requires a complete inventory of unfinished
+	// uploads and refuses any that remain. Use it when only completed
+	// captures can establish ownership.
+	RequireCompletedUploads bool
 	// NotWrittenSince refuses, with ErrWrittenSince, a bucket that holds a
 	// file uploaded after it. Zero skips the check.
 	NotWrittenSince time.Time

@@ -38,3 +38,34 @@ func TestB2GuardedDeletionPreservesVersionsAbsentFromInspection(t *testing.T) {
 		})
 	}
 }
+
+func TestB2CompletedSnapshotCannotAuthorizeAnUnfinishedUploadAtItsName(t *testing.T) {
+	snapshot := "snapshots/" + strings.Repeat("a", 64)
+	completed := fakeB2File{id: "completed", name: snapshot, action: "upload", size: 20, at: removedAt}
+	pending := fakeB2File{id: "unfinished", name: snapshot, action: "start", at: removedAt}
+	for _, tc := range []struct {
+		name  string
+		files []fakeB2File
+	}{
+		{"completed and unfinished", []fakeB2File{completed, pending}},
+		{"only completed", []fakeB2File{completed}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fake, store := b2Fixture(t)
+			bucket := Bucket{ID: "b-site", Name: "helios-site"}
+			fake.page = 1 // The unfinished upload follows the completed version on a later page.
+			fake.files[bucket.ID] = slices.Clone(tc.files)
+			check := Check{RequireCompletedUploads: true}
+			examErr := store.Examine(t.Context(), bucket, check)
+			done, err := store.DeleteBucket(t.Context(), bucket, check)
+			if slices.Contains(tc.files, pending) {
+				if examErr == nil || err == nil || done != (Deleted{}) || fake.deleteRequests != 0 || !slices.Equal(fake.files[bucket.ID], tc.files) {
+					t.Fatalf("exam error %v, deleted %+v, error %v, deletion requests %d, remaining %v",
+						examErr, done, err, fake.deleteRequests, fake.files[bucket.ID])
+				}
+			} else if examErr != nil || err != nil || !done.Bucket || done.Files != 1 || done.Bytes != completed.size {
+				t.Fatalf("completed snapshot: exam error %v, deleted %+v, error %v", examErr, done, err)
+			}
+		})
+	}
+}
