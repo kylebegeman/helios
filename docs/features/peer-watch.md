@@ -43,9 +43,11 @@ an authenticated, encrypted private mesh between the two endpoints. A server als
 - With `--mesh` and `--public`, this machine watches the peer. `--mesh` is
   where the peer answers on the mesh: its mesh name or mesh IP address, and
   the port it listens on.
-- With `--key`, the peer may read this machine’s summary and submit observations. A server pair needs both
-  directions; the Mac only reads, so each server registers its key and the
-  Mac watches without `--key`.
+- With `--key`, the peer may read this machine’s summary and submit observations.
+  Two servers that watch each other each register the other’s fingerprint.
+  In the example, the Mac reads each server’s summary and sends its
+  observations back. Each server registers the Mac’s fingerprint. The Mac
+  has no listener, so its own `peer add` commands need only `--mesh` and `--public`.
 
 Adding a name again updates it. `helios peer rm <name>` stops watching a peer
 and stops letting it read this machine; an alert open about it resolves
