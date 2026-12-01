@@ -109,7 +109,7 @@ func (x *restoring) id() string {
 type restoreManifest struct {
 	*manifest.Manifest
 	names        []string
-	proof        *appSnapshotMetadata
+	proof        *appBackupProvenance
 	manifestHash string
 }
 
@@ -157,7 +157,7 @@ func (x *restoring) readManifest() (*restoreManifest, error) {
 			return nil, errors.New("snapshot secret proof belongs to another source revision")
 		}
 	}
-	if x.checkpoint != nil && p != nil && validateAppBackupProvenance(*x.checkpoint, p.appBackupProvenance) != nil {
+	if x.checkpoint != nil && p != nil && validateAppBackupProvenance(*x.checkpoint, *p) != nil {
 		return nil, errors.New("snapshot secret proof differs from the checkpoint revision")
 	}
 	return result, nil
@@ -200,7 +200,14 @@ func (x *restoring) inputs(ctx context.Context) (*manifest.Manifest, map[string]
 		values, err = m.verifiedValues(x.r.Secrets, current)
 	}
 	if err == nil && len(m.names) > 0 && (m.proof == nil || m.proof.SecretMAC == "") {
-		err = x.verifyLegacyKeys(ctx, m, values)
+		history := localRestoreHistory{db: x.r.Store, sealed: x.r.Secrets, checkpoint: x.checkpoint}
+		if x.checkpoint != nil {
+			if x.snapshot == nil || x.asked != x.snapshot.ID || x.originalStore == nil {
+				return nil, nil, errors.New("cannot verify the original checkpoint snapshot")
+			}
+			history.sealed = x.originalStore
+		}
+		err = history.verify(ctx, x.snapshot, m, values)
 	}
 	return m.Manifest, values, err
 }

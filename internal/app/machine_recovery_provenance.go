@@ -27,6 +27,7 @@ type appBackupProvenance struct {
 	Revision       string    `json:"revision"`
 	SecretsVersion int       `json:"secrets_version"`
 	ManifestSHA256 string    `json:"manifest_sha256"`
+	SecretMAC      string    `json:"restore_keys_mac,omitempty"`
 	CapturedAt     time.Time `json:"captured_at"`
 }
 
@@ -93,13 +94,8 @@ func writeAppBackupProvenance(dir string, rev state.Revision, captured time.Time
 	if err := json.Unmarshal(raw, &m); err != nil {
 		return err
 	}
-	metadata := appSnapshotMetadata{appBackupProvenance: p}
 	if names := snapshotSecretNames(&m); len(names) != 0 {
-		values, err := store.Load(rev.App, rev.SecretsVersion)
-		if err != nil {
-			return err
-		}
-		values, err = restoreSecretValues(&m, values)
+		values, err := pinnedRestoreValues(store, rev, &m)
 		if err != nil {
 			return err
 		}
@@ -107,7 +103,7 @@ func writeAppBackupProvenance(dir string, rev state.Revision, captured time.Time
 		if err != nil {
 			return err
 		}
-		metadata.SecretMAC = hex.EncodeToString(mac)
+		p.SecretMAC = hex.EncodeToString(mac)
 	}
-	return writeRecoveryJSON(filepath.Join(dir, appBackupProvenanceFile), metadata)
+	return writeRecoveryJSON(filepath.Join(dir, appBackupProvenanceFile), p)
 }

@@ -21,11 +21,12 @@ func TestPortableRestoreProofV1(t *testing.T) {
 		t.Errorf("writer produced a different portable proof: %v", err)
 	}
 	var wire map[string]json.RawMessage
-	data, err := json.Marshal(appSnapshotMetadata{appBackupProvenance: p, SecretMAC: encoded})
+	p.SecretMAC = encoded
+	data, err := json.Marshal(p)
 	if err != nil || json.Unmarshal(data, &wire) != nil || string(wire["restore_keys_mac"]) != `"`+encoded+`"` || len(wire) != 7 {
 		t.Error("writer must publish exactly the v1 metadata fields")
 	}
-	var read appSnapshotMetadata
+	var read appBackupProvenance
 	if err := json.Unmarshal([]byte(`{"restore_keys_mac":"`+encoded+`"}`), &read); err != nil || read.SecretMAC != encoded {
 		t.Error("reader did not recognize the v1 proof field")
 	}

@@ -429,6 +429,19 @@ func (x *machineRecovering) reseal(ctx context.Context, out io.Writer) error {
 		if rev.SecretsVersion > 0 && rec.SecretVersions[rev.App][rev.SecretsVersion] != rev.SecretsVersion {
 			return fmt.Errorf("%s's recorded secret version %d is missing from the snapshot", rev.App, rev.SecretsVersion)
 		}
+		if proof := rec.Catalog.AppData[rev.App]; proof.SecretMAC != "" {
+			var m manifest.Manifest
+			if err := json.Unmarshal(rev.Manifest, &m); err != nil {
+				return err
+			}
+			values, err := pinnedRestoreValues(x.stagedSecrets(), rev, &m)
+			if err != nil {
+				return err
+			}
+			if err := proof.verify(x.stagedSecrets(), snapshotSecretNames(&m), values); err != nil {
+				return err
+			}
+		}
 	}
 	rec.SecretsReady = true
 	if err := x.save(rec); err != nil {

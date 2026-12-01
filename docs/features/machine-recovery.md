@@ -12,8 +12,16 @@ creates its volumes and database empty, as its first deploy did. Each app
 snapshot records its exact revision, secret version, manifest digest and
 capture time. Machine backup refuses missing provenance, older revisions and
 changed secret versions, even when the volume layout and service versions are
-identical. The recorded app
-recovery points can be older than the machine snapshot;
+identical.
+
+When building a machine snapshot, Helios checks each app capture against the
+revision's credentials in the archived secret store. During recovery it checks
+the portable proof against the same version after resealing it to the target.
+Older machine snapshots use the source history and revision provenance
+recorded together at capture. The private catalog carries the portable
+proof when available. Operator reports show the pinned snapshot IDs.
+
+The recorded app recovery points can be older than the machine snapshot;
 inspect the app backup history when choosing how much data loss is acceptable.
 Before losing the source, record its machine snapshot IDs with
 `helios backups bedrock --json` on that source machine and keep the inventory

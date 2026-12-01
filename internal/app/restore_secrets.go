@@ -15,14 +15,8 @@ import (
 	"github.com/kylebegeman/helios/internal/integration"
 	"github.com/kylebegeman/helios/internal/manifest"
 	"github.com/kylebegeman/helios/internal/secrets"
+	"github.com/kylebegeman/helios/internal/state"
 )
-
-// Only the encrypted app snapshot carries the MAC. The machine catalog and
-// public move handoff retain their existing revision metadata.
-type appSnapshotMetadata struct {
-	appBackupProvenance
-	SecretMAC string `json:"restore_keys_mac,omitempty"`
-}
 
 // Include the values that can reach app data, including overrides of generated
 // literals and the implicit database URL. An unrelated secret can rotate.
@@ -72,6 +66,7 @@ func snapshotSecretMAC(p appBackupProvenance, names []string, values map[string]
 	if err := json.NewEncoder(mac).Encode(selected); err != nil {
 		return nil, err
 	}
+	p.SecretMAC = "" // The evidence cannot be part of its own salt.
 	metadata, err := json.Marshal(p)
 	if err != nil {
 		return nil, err
@@ -119,9 +114,19 @@ func restoreSecretValues(m *manifest.Manifest, current map[string]string) (map[s
 	return values, nil
 }
 
-func readSnapshotSecretProof(dir string, m *manifest.Manifest, raw []byte) (*appSnapshotMetadata, error) {
+// Use the immutable revision pin both when making a snapshot and when
+// checking an archived or re-sealed copy of that revision's credentials.
+func pinnedRestoreValues(store *secrets.Store, rev state.Revision, m *manifest.Manifest) (map[string]string, error) {
+	values, err := store.Load(rev.App, rev.SecretsVersion)
+	if err != nil {
+		return nil, err
+	}
+	return restoreSecretValues(m, values)
+}
+
+func readSnapshotSecretProof(dir string, m *manifest.Manifest, raw []byte) (*appBackupProvenance, error) {
 	path := filepath.Join(dir, appBackupProvenanceFile)
-	var metadata appSnapshotMetadata
+	var metadata appBackupProvenance
 	if err := recoveryPlainFile(path); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil, nil
@@ -140,12 +145,12 @@ func readSnapshotSecretProof(dir string, m *manifest.Manifest, raw []byte) (*app
 	return &metadata, nil
 }
 
-func (p *appSnapshotMetadata) verify(store *secrets.Store, names []string, values map[string]string) error {
+func (p *appBackupProvenance) verify(store *secrets.Store, names []string, values map[string]string) error {
 	storage, err := integration.LoadStorage(store)
 	if err != nil {
 		return err
 	}
-	got, err := snapshotSecretMAC(p.appBackupProvenance, names, values, storage.Password)
+	got, err := snapshotSecretMAC(*p, names, values, storage.Password)
 	if err != nil {
 		return err
 	}

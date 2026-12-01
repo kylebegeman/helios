@@ -19,6 +19,7 @@ import (
 	"github.com/kylebegeman/helios/internal/docker"
 	"github.com/kylebegeman/helios/internal/manifest"
 	"github.com/kylebegeman/helios/internal/restic"
+	"github.com/kylebegeman/helios/internal/secrets"
 	"github.com/kylebegeman/helios/internal/state"
 	"github.com/kylebegeman/helios/internal/version"
 )
@@ -523,6 +524,24 @@ func (b Backup) prepareMachineRecoveryCatalog(ctx context.Context, hostname, sta
 		provenance, err := readAppBackupProvenance(appData, *rev)
 		if err != nil {
 			return err
+		}
+		names := snapshotSecretNames(&backed)
+		if len(names) > 0 || provenance.SecretMAC != "" {
+			archived := &secrets.Store{Dir: filepath.Join(staging, "secrets"), KeyPath: b.Secrets.KeyPath}
+			values, err := pinnedRestoreValues(archived, *rev, &backed)
+			if err != nil {
+				return err
+			}
+			if provenance.SecretMAC != "" {
+				err = provenance.verify(archived, names, values)
+			} else {
+				history := localRestoreHistory{db: source, sealed: b.Secrets}
+				capture := restoreManifest{Manifest: &backed, names: names, proof: &provenance, manifestHash: backupManifestHash(data)}
+				err = history.verify(ctx, pin.snap, &capture, values)
+			}
+			if err != nil {
+				return fmt.Errorf("verify %s's archived secret history: %w", rev.App, err)
+			}
 		}
 		c.AppData[rev.App] = provenance
 		fmt.Fprintf(out, "%s's pinned app snapshot embedded in the machine backup\n", rev.App)

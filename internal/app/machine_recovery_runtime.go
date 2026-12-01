@@ -202,7 +202,7 @@ func (x *machineRecovering) data(ctx context.Context, out io.Writer) error {
 		if err != nil {
 			return err
 		}
-		if recorded := rec.Catalog.AppData[rev.App]; provenance.Revision != recorded.Revision || provenance.SecretsVersion != recorded.SecretsVersion || provenance.ManifestSHA256 != recorded.ManifestSHA256 || !provenance.CapturedAt.Equal(recorded.CapturedAt) {
+		if recorded := rec.Catalog.AppData[rev.App]; provenance.Revision != recorded.Revision || provenance.SecretsVersion != recorded.SecretsVersion || provenance.ManifestSHA256 != recorded.ManifestSHA256 || provenance.SecretMAC != recorded.SecretMAC || !provenance.CapturedAt.Equal(recorded.CapturedAt) {
 			return errors.New("restored app data provenance differs from its machine recovery catalog")
 		}
 		rec.DataReady[rev.App] = true

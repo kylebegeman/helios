@@ -5,39 +5,43 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/kylebegeman/helios/internal/restic"
+	"github.com/kylebegeman/helios/internal/secrets"
 	"github.com/kylebegeman/helios/internal/state"
 )
+
+type localRestoreHistory struct {
+	db         *state.Store
+	sealed     *secrets.Store
+	checkpoint *state.Revision
+}
 
 // A capture without portable evidence can use this machine's full writer
 // receipt and the original revision's authenticated sealed history. A different
 // machine, or a store re-created after capture, cannot supply either by name.
-func (x *restoring) verifyLegacyKeys(ctx context.Context, m *restoreManifest, values map[string]string) error {
-	unproven := fmt.Errorf("cannot verify %s's original secrets from local capture and sealed history; use a verified whole-machine recovery point or take a fresh app backup", x.app)
-	if x.snapshot == nil || !fullSnapshotID.MatchString(x.snapshot.ID) {
+func (h localRestoreHistory) verify(ctx context.Context, snapshot *restic.Snapshot, m *restoreManifest, values map[string]string) error {
+	unproven := fmt.Errorf("cannot verify %s's original secrets from local capture and sealed history; use a verified whole-machine recovery point or take a fresh app backup", m.App)
+	if snapshot == nil || !fullSnapshotID.MatchString(snapshot.ID) {
 		return unproven
 	}
-	sealed := x.r.Secrets
 	kind := state.BackupRunBackup
 	var revision string
-	if x.checkpoint != nil {
-		if x.asked != x.snapshot.ID || x.originalStore == nil {
-			return unproven
-		}
-		sealed, kind, revision = x.originalStore, releaseCheckpointRun, x.checkpoint.ID
+	if h.checkpoint != nil {
+		kind, revision = releaseCheckpointRun, h.checkpoint.ID
 	} else if m.proof != nil {
 		revision = m.proof.Revision
 	}
 	if revision == "" {
 		return unproven
 	}
-	made, err := x.r.Store.SnapshotsMade(ctx, x.app, kind)
+	made, err := h.db.SnapshotsMade(ctx, m.App, kind)
 	if err != nil {
 		return err
 	}
-	if !made[x.snapshot.ID] {
+	if !made[snapshot.ID] {
 		return unproven
 	}
-	rev, err := x.r.Store.GetRevision(ctx, x.app, revision)
+	rev, err := h.db.GetRevision(ctx, m.App, revision)
 	if errors.Is(err, state.ErrNotFound) {
 		return unproven
 	}
@@ -47,9 +51,9 @@ func (x *restoring) verifyLegacyKeys(ctx context.Context, m *restoreManifest, va
 	if rev.SecretsVersion <= 0 || m.manifestHash != backupManifestHash(rev.Manifest) {
 		return unproven
 	}
-	captured := x.snapshot.Time
+	captured := snapshot.Time
 	if m.proof != nil {
-		if validateAppBackupProvenance(*rev, m.proof.appBackupProvenance) != nil {
+		if validateAppBackupProvenance(*rev, *m.proof) != nil {
 			return unproven
 		}
 		captured = m.proof.CapturedAt
@@ -57,14 +61,14 @@ func (x *restoring) verifyLegacyKeys(ctx context.Context, m *restoreManifest, va
 	if captured.IsZero() || captured.Before(rev.CreatedAt) {
 		return unproven
 	}
-	original, written, err := sealed.LoadWithTimestamp(x.app, rev.SecretsVersion)
+	original, written, err := h.sealed.LoadWithTimestamp(m.App, rev.SecretsVersion)
 	if err != nil {
 		return fmt.Errorf("%w: %w", unproven, err)
 	}
 	if written.IsZero() || written.After(captured) {
 		return unproven
 	}
-	if x.checkpoint == nil {
+	if h.checkpoint == nil {
 		original, err = restoreSecretValues(m.Manifest, original)
 		if err != nil {
 			return err
