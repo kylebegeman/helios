@@ -338,3 +338,14 @@ func TestAppRestoreHoldsWriterLockDuringPinnedDataStep(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// Freeze the representation read by other hosts and future releases. This
+// capture was calculated independently from the JSON and PBKDF2 inputs.
+func TestAppRestoreReadsV1KeyEvidence(t *testing.T) {
+	p := appBackupProvenance{Format: 1, App: "site", Revision: "revision", SecretsVersion: 3, ManifestSHA256: strings.Repeat("a", 64), CapturedAt: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)}
+	const want = "a3ebedfba22e336ce336f0fda787e63d72007cf77f8d6855302376fb18f9246a"
+	got, err := p.keyMAC("fixture-password", map[string]string{"DATA_KEY": "fixture-value"})
+	if err != nil || got != want {
+		t.Fatalf("v1 restore evidence changed: %v", err)
+	}
+}
