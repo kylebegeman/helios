@@ -6,6 +6,7 @@ package restic
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -64,6 +65,8 @@ type Runner struct {
 	// localMounts are added to every run. A bucket needs none; the test
 	// against a real repository in a directory mounts it here.
 	localMounts []string
+	// cacheVolume selects a private cache for a disposable repository proof.
+	cacheVolume string
 }
 
 // Default deadlines for the repository calls a backup makes while it holds
@@ -214,7 +217,7 @@ func (r Runner) run(ctx context.Context, mounts []string, args ...string) ([]str
 		Cmd:         args,
 		Env:         []string{"RESTIC_REPOSITORY=" + r.Repo.Repository, "RESTIC_CACHE_DIR=/cache"},
 		Labels:      map[string]string{docker.LabelApp: r.Owner, docker.LabelWorkload: "backup"},
-		Mounts:      append(slices.Concat(mounts, r.localMounts), CacheVolume+":/cache", secrets+":"+secretsInside+":ro"),
+		Mounts:      append(slices.Concat(mounts, r.localMounts), cmp.Or(r.cacheVolume, CacheVolume)+":/cache", secrets+":"+secretsInside+":ro"),
 		HostNetwork: true,
 	}
 	e := r.Engine

@@ -3,7 +3,6 @@ package restic
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -29,32 +28,59 @@ func TestResticRunsAgainstARealRepository(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
+	host := os.Getenv("DOCKER_HOST")
+	if host == "" {
+		host = "unix:///var/run/docker.sock"
+	}
+	if !strings.HasPrefix(host, "unix:///") {
+		t.Fatal("the real-repository proof needs a local Docker socket")
+	}
+	// Pin both clients to this socket, independent of any saved CLI context.
+	t.Setenv("DOCKER_HOST", host)
+	t.Setenv("DOCKER_CONTEXT", "")
+	t.Setenv("TMPDIR", t.TempDir())
 	e, err := docker.Connect(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer e.Close()
-	if exec.Command("docker", "volume", "inspect", CacheVolume).Run() != nil {
-		t.Cleanup(func() { _ = exec.Command("docker", "volume", "rm", CacheVolume).Run() })
-	}
 
-	// The data sits in a volume, as an app's does. (Docker Desktop on a
-	// Mac answers restic's reads of a bind-mounted file with an I/O error;
-	// a Linux machine does not, but a volume works on both.)
-	const volume = "bedrock-restic-test-data"
-	for _, args := range [][]string{
-		{"volume", "create", volume},
-		{"run", "--rm", "-v", volume + ":/v", "alpine:3", "sh", "-c", "echo kept > /v/note.txt"},
-	} {
-		if out, err := exec.Command("docker", args...).CombinedOutput(); err != nil {
-			t.Fatalf("docker %v: %v %s", args, err, out)
+	// Docker chooses new anonymous volume names. Register each cleanup as
+	// soon as creation succeeds, including when setup of the next one fails.
+	createVolume := func() string {
+		t.Helper()
+		cmd := exec.CommandContext(ctx, "docker", "--host", host, "volume", "create")
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatalf("create fixture volume: %v", err)
 		}
+		name := strings.TrimSpace(string(out))
+		if name == "" {
+			t.Fatal("Docker did not return a volume name")
+		}
+		t.Cleanup(func() {
+			cleanup, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			if out, err := exec.CommandContext(cleanup, "docker", "--host", host, "volume", "rm", name).CombinedOutput(); err != nil {
+				t.Errorf("remove fixture volume %s: %s: %v", name, out, err)
+			}
+		})
+		return name
 	}
-	t.Cleanup(func() { _ = exec.Command("docker", "volume", "rm", volume).Run() })
+	volume := createVolume()
+	cache := createVolume()
+	owner := "restic-test-" + volume
+	// Docker Desktop can give I/O errors when restic backs up a bind mount.
+	// Seed the private data volume with the same pinned image as the backup.
+	cmd := exec.CommandContext(ctx, "docker", "--host", host, "run", "--rm", "--network", "none",
+		"-v", volume+":/v", "--entrypoint", "/bin/sh", Image, "-c", "echo kept > /v/note.txt")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("seed fixture volume: %s: %v", out, err)
+	}
 	repo, restored := t.TempDir(), t.TempDir()
 	password := `it's a "pass" $HOME ` + "`word`" + ` \ ; & | end`
 	runner := func(password string) Runner {
-		return Runner{Engine: e, Owner: "restic-test", Repo: Repo{
+		return Runner{Engine: e, Owner: owner, cacheVolume: cache, Repo: Repo{
 			Repository: "/repo", Password: password,
 			// Unused by a local repository, but carried the same way.
 			Env: []string{"AWS_ACCESS_KEY_ID=id", "AWS_SECRET_ACCESS_KEY=s'e\"c r$et"},
@@ -93,8 +119,9 @@ func TestResticRunsAgainstARealRepository(t *testing.T) {
 	local := r
 	local.localMounts = repoMount
 	ids := map[string]string{}
+	firstDay := time.Now().UTC().AddDate(0, 0, -7)
 	for day, name := range []string{"old", "live-checkpoint", "expired-checkpoint", "plain", "kept-checkpoint", "yesterday"} {
-		args := []string{"backup", "--json", "--host", "box", "--tag", Tag, "--time", fmt.Sprintf("2026-10-%02d 03:30:00", day+1)}
+		args := []string{"backup", "--json", "--host", "box", "--tag", Tag, "--time", firstDay.AddDate(0, 0, day).Format("2006-01-02 15:04:05")}
 		if strings.HasSuffix(name, "checkpoint") {
 			args = append(args, "--tag", ReleaseCheckpointTag)
 		}
@@ -188,11 +215,14 @@ func TestResticRunsAgainstARealRepository(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, c := range infos {
-		if c.Labels[docker.LabelApp] == "restic-test" {
+		if c.Labels[docker.LabelApp] == owner {
 			t.Fatalf("container %s left behind", c.Name)
 		}
 	}
-	leftovers, _ := filepath.Glob(filepath.Join(os.TempDir(), "bedrock-restic-*"))
+	leftovers, err := os.ReadDir(os.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	if len(leftovers) > 0 {
 		t.Fatalf("secrets left on disk: %v", leftovers)
 	}
