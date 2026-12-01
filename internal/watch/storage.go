@@ -110,7 +110,11 @@ func (p *Prober) storage(ctx context.Context) []Condition {
 		conditions = append(conditions, Condition{Key: storageExpiryKey, Subject: "removed apps' buckets", Severity: state.SeverityWarning,
 			Message: strings.Join(held, "; ") + advice})
 	}
-	if why := p.sweepProblem(ctx, newest, now); why != "" {
+	last, err := p.Store.LastOfKind(ctx, app.StorageSweepKind)
+	if err != nil {
+		return append(conditions, Condition{Key: storageSweepKey, Unknown: true})
+	}
+	if why := p.sweepProblem(last, newest, now); why != "" {
 		conditions = append(conditions, Condition{Key: storageSweepKey, Subject: "the storage sweep", Severity: state.SeverityWarning, Message: why})
 	}
 	return conditions
@@ -118,11 +122,7 @@ func (p *Prober) storage(ctx context.Context) []Condition {
 
 // sweepProblem says why the nightly sweep is not doing its work. newest is
 // when the last sample was taken.
-func (p *Prober) sweepProblem(ctx context.Context, newest, now time.Time) string {
-	last, err := p.Store.LastOfKind(ctx, app.StorageSweepKind)
-	if err != nil {
-		return ""
-	}
+func (p *Prober) sweepProblem(last *state.Operation, newest, now time.Time) string {
 	if last != nil && last.Status.Final() && last.Status != state.Succeeded {
 		return fmt.Sprintf("the last storage sweep failed %s ago, so no bucket was measured and none of a removed app expired: %s (helios operations show %s)", ago(last.CreatedAt, now), firstLine(last.Error), last.ID)
 	}
