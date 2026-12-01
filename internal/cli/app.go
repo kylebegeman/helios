@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -214,21 +216,15 @@ func newPsql(a *app) *cobra.Command {
 		Args:  cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			appName := args[0]
-			dockerBin, err := exec.LookPath("docker")
+			ctx := cmd.Context()
+			unlock, err := a.acquireDataAccess(ctx, appName)
 			if err != nil {
 				return err
 			}
-			store, err := a.openState()
+			defer unlock()
+			rev, err := a.activeRevision(ctx, appName)
 			if err != nil {
 				return err
-			}
-			rev, err := store.RevisionWithStatus(cmd.Context(), appName, state.RevisionActive)
-			store.Close()
-			if err != nil {
-				return err
-			}
-			if rev == nil {
-				return fmt.Errorf("%s isn't deployed", appName)
 			}
 			var m manifest.Manifest
 			if err := json.Unmarshal(rev.Manifest, &m); err != nil {
@@ -236,6 +232,16 @@ func newPsql(a *app) *cobra.Command {
 			}
 			if m.PostgresVersion() == "" {
 				return fmt.Errorf("%s has no database", appName)
+			}
+			dockerBin, err := exec.LookPath("docker")
+			if err != nil {
+				return err
+			}
+			// The app's database outlives revisions and has no revision label.
+			ref := workloadContainer{name: apps.PostgresContainer(appName), app: appName, workload: "postgres"}
+			id, err := ref.inspectID(ctx, dockerBin)
+			if err != nil {
+				return err
 			}
 			values, _, err := a.secretsStore().LoadCurrent(appName)
 			if err != nil {
@@ -247,13 +253,13 @@ func newPsql(a *app) *cobra.Command {
 			// never an argument anyone on the machine could read. A
 			// terminal only when someone is typing: docker refuses -t
 			// for a dump redirected in.
-			argv := []string{"docker", "exec", "-i", "-e", "PGPASSWORD"}
+			argv := []string{"exec", "-i", "-e", "PGPASSWORD"}
 			if a.tty && stdinIsTerminal() {
 				argv = append(argv, "-t")
 			}
-			argv = append(argv, apps.PostgresContainer(appName), "psql", "-h", "127.0.0.1", "-U", user, "-d", database)
+			argv = append(argv, id, "psql", "-h", "127.0.0.1", "-U", user, "-d", database)
 			argv = append(argv, args[1:]...)
-			return a.runDataCommand(cmd.Context(), appName, dockerBin, argv[1:], append(os.Environ(), "PGPASSWORD="+password), os.Stdin)
+			return a.runDataCommand(ctx, dockerBin, argv, append(os.Environ(), "PGPASSWORD="+password), os.Stdin)
 		},
 	}
 }
@@ -390,7 +396,7 @@ func newLogs(a *app) *cobra.Command {
 			if revision != "" || job != "" {
 				return a.pastLogs(ctx, pastLogs{appName: args[0], workload: optional(args, 1), revision: revision, job: job, follow: follow, tail: tail})
 			}
-			container, err := a.resolveContainer(ctx, args[0], optional(args, 1))
+			ref, err := a.resolveContainer(ctx, args[0], optional(args, 1))
 			if err != nil {
 				return err
 			}
@@ -399,7 +405,15 @@ func newLogs(a *app) *cobra.Command {
 				return err
 			}
 			defer engine.Close()
-			return engine.Logs(ctx, container, docker.LogOptions{Follow: follow, Tail: tail}, a.stdout)
+			info, err := engine.Inspect(ctx, ref.name)
+			if err != nil {
+				return err
+			}
+			id, err := ref.verifiedID(info.ID, info.Labels)
+			if err != nil {
+				return err
+			}
+			return engine.Logs(ctx, id, docker.LogOptions{Follow: follow, Tail: tail}, a.stdout)
 		},
 	}
 	cmd.Flags().BoolVarP(&follow, "follow", "f", false, "keep streaming")
@@ -416,37 +430,36 @@ func optional(args []string, i int) string {
 	return ""
 }
 
-// resolveContainer finds the active container for an app's workload.
-func (a *app) resolveContainer(ctx context.Context, appName, workload string) (string, error) {
+func (a *app) activeRevision(ctx context.Context, appName string) (*state.Revision, error) {
 	store, err := a.openState()
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	defer store.Close()
 	rev, err := store.RevisionWithStatus(ctx, appName, state.RevisionActive)
-	if err != nil {
-		return "", err
+	if err == nil && rev == nil {
+		return nil, fmt.Errorf("%s isn't deployed", appName)
 	}
-	if rev == nil {
-		return "", fmt.Errorf("%s isn't deployed", appName)
+	return rev, err
+}
+
+func (a *app) resolveContainer(ctx context.Context, appName, workload string) (workloadContainer, error) {
+	rev, err := a.activeRevision(ctx, appName)
+	if err != nil {
+		return workloadContainer{}, err
 	}
 	if workload == "" {
-		if len(rev.Containers) != 1 {
-			names := make([]string, 0, len(rev.Containers))
-			for n := range rev.Containers {
-				names = append(names, n)
-			}
-			return "", fmt.Errorf("%s has several workloads; name one of %v", appName, names)
+		names := slices.Sorted(maps.Keys(rev.Containers))
+		if len(names) != 1 {
+			return workloadContainer{}, fmt.Errorf("%s has several workloads; name one of %v", appName, names)
 		}
-		for _, c := range rev.Containers {
-			return c, nil
-		}
+		workload = names[0]
 	}
-	container, ok := rev.Containers[workload]
-	if !ok {
-		return "", fmt.Errorf("%s has no workload named %s", appName, workload)
+	container := rev.Containers[workload]
+	if workload == "" || container == "" || rev.ID == "" {
+		return workloadContainer{}, fmt.Errorf("%s has no active container for workload %q", appName, workload)
 	}
-	return container, nil
+	return workloadContainer{name: container, app: appName, workload: workload, revision: rev.ID}, nil
 }
 
 func newRemove(a *app) *cobra.Command {
