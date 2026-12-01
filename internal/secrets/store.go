@@ -172,40 +172,47 @@ func (s *Store) Current(app string) (int, error) {
 
 // Load decrypts one version's values. Version 0 is empty.
 func (s *Store) Load(app string, version int) (map[string]string, error) {
+	values, _, err := s.LoadWithTimestamp(app, version)
+	return values, err
+}
+
+// LoadWithTimestamp returns the creation time authenticated inside the sealed
+// bundle. A restored capture can use it to distinguish a reused version number.
+func (s *Store) LoadWithTimestamp(app string, version int) (map[string]string, time.Time, error) {
 	if !appPattern.MatchString(app) || version < 0 {
-		return nil, errors.New("invalid secrets app name or version")
+		return nil, time.Time{}, errors.New("invalid secrets app name or version")
 	}
 	if version == 0 {
-		return map[string]string{}, nil
+		return map[string]string{}, time.Time{}, nil
 	}
 	id, err := s.identity()
 	if err != nil {
-		return nil, err
+		return nil, time.Time{}, err
 	}
 	f, err := os.Open(filepath.Join(s.appDir(app), fmt.Sprintf("v%d.age", version)))
 	if err != nil {
-		return nil, fmt.Errorf("secrets version %d of %s: %w", version, app, err)
+		return nil, time.Time{}, fmt.Errorf("secrets version %d of %s: %w", version, app, err)
 	}
 	defer f.Close()
 	r, err := age.Decrypt(f, id)
 	if err != nil {
-		return nil, fmt.Errorf("secrets version %d of %s: %w", version, app, err)
+		return nil, time.Time{}, fmt.Errorf("secrets version %d of %s: %w", version, app, err)
 	}
 	data, err := io.ReadAll(r)
 	if err != nil {
-		return nil, err
+		return nil, time.Time{}, err
 	}
 	var b bundle
 	if err := json.Unmarshal(data, &b); err != nil {
-		return nil, errors.New("invalid sealed secret version")
+		return nil, time.Time{}, errors.New("invalid sealed secret version")
 	}
 	if b.Version != version {
-		return nil, errors.New("sealed secret version does not match the requested version")
+		return nil, time.Time{}, errors.New("sealed secret version does not match the requested version")
 	}
 	if b.Values == nil {
 		b.Values = map[string]string{}
 	}
-	return b.Values, nil
+	return b.Values, b.At, nil
 }
 
 // LoadCurrent decrypts the current version.

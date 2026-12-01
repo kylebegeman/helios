@@ -122,15 +122,22 @@ func restoreSecretValues(m *manifest.Manifest, current map[string]string) (map[s
 func readSnapshotSecretProof(dir string, m *manifest.Manifest, raw []byte) (*appSnapshotMetadata, error) {
 	path := filepath.Join(dir, appBackupProvenanceFile)
 	var metadata appSnapshotMetadata
-	if err := recoveryPlainFile(path); err == nil {
-		data, err := os.ReadFile(path)
-		if err == nil && json.Unmarshal(data, &metadata) == nil && metadata.Format == appBackupProvenanceFormat &&
-			metadata.App == m.App && metadata.Revision != "" && metadata.SecretsVersion > 0 && !metadata.CapturedAt.IsZero() &&
-			metadata.ManifestSHA256 == backupManifestHash(raw) && len(metadata.SecretMAC) == 2*sha256.Size {
-			return &metadata, nil
+	if err := recoveryPlainFile(path); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil
 		}
+		return nil, err
 	}
-	return nil, fmt.Errorf("snapshot has no valid original secret proof for %s; take a fresh app backup on the source or use a verified whole-machine recovery point", m.App)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	if json.Unmarshal(data, &metadata) != nil || metadata.Format != appBackupProvenanceFormat ||
+		metadata.App != m.App || metadata.Revision == "" || metadata.SecretsVersion < 0 || metadata.CapturedAt.IsZero() ||
+		metadata.ManifestSHA256 != backupManifestHash(raw) || (metadata.SecretMAC != "" && (metadata.SecretsVersion == 0 || len(metadata.SecretMAC) != 2*sha256.Size)) {
+		return nil, fmt.Errorf("snapshot has invalid key provenance for %s", m.App)
+	}
+	return &metadata, nil
 }
 
 func (p *appSnapshotMetadata) verify(store *secrets.Store, names []string, values map[string]string) error {

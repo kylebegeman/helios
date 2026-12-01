@@ -442,7 +442,7 @@ func rollbackCheckpointStep(d Deploy, target *state.Revision, b state.ReleaseBou
 		if err != nil {
 			return err
 		}
-		x := &restoring{r: RestoreDef{Store: store, Secrets: pinned, StateDir: stateDir}, app: b.App, asked: b.Snapshot, checkpoint: target, staging: filepath.Join(workspace, "restore"), run: &backupRun{store: store, app: b.App, kind: "rollback-restore"}}
+		x := &restoring{r: RestoreDef{Store: store, Secrets: pinned, StateDir: stateDir}, app: b.App, asked: b.Snapshot, checkpoint: target, originalStore: d.Secrets, staging: filepath.Join(workspace, "restore"), run: &backupRun{store: store, app: b.App, kind: "rollback-restore"}}
 		e, err := docker.Connect(ctx)
 		if err != nil {
 			return err
@@ -469,7 +469,7 @@ func rollbackCheckpointStep(d Deploy, target *state.Revision, b state.ReleaseBou
 		if err := x.fetchStep().Apply(ctx, out); err != nil {
 			return err
 		}
-		m, err := x.manifest()
+		m, err := x.manifest(ctx)
 		if err != nil {
 			return err
 		}

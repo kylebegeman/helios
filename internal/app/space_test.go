@@ -302,7 +302,7 @@ func restoreFixture(t *testing.T, snapshot *restic.Snapshot) (*restoring, *docke
 
 func stagedFixtureManifest(t *testing.T, x *restoring) *manifest.Manifest {
 	t.Helper()
-	m, err := x.manifest()
+	m, err := x.manifest(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1001,18 +1001,20 @@ snapshot. Restore checks the destination values before restoring volumes or a
 database and checks again on resume. Someone with the encrypted snapshot's
 metadata and backup password can test guesses about weak application secrets.
 Each guess costs 600,000 PBKDF2-HMAC-SHA256 iterations. Both hosts need the
-updated reader and writer for this verification. The destination can use a different
-local secret version number. Helios can rebuild manifest literals, derived
+updated reader and writer for this verification. The destination can use a
+different local secret version number. Helios can rebuild manifest literals, derived
 values and the conventional database URL from matching inputs.
 
-For an app that uses these credentials, ordinary restore needs a snapshot
-made with this check and the storage backup password used at capture. After
-upgrading, take a fresh backup on the source before relying on ordinary app
-restore. Keep the capture password with the recovery materials if you change
-repository passwords. Older snapshots of apps without secret dependencies
-remain usable. For older key-dependent data, whole-machine recovery uses the
-catalog and sealed history from its machine backup. Release rollback uses
-the exact checkpoint recorded for its previous revision.
+For a portable app restore, the configured backup password must both open
+the repository and verify the capture. When rotating it, retain repository
+access with the old password for the snapshots you still need, and take
+fresh backups with the new one. Older snapshots of apps without secret
+dependencies remain usable. An older key-dependent app snapshot can also be restored on its
+original host if the journal identifies the full snapshot as a local capture,
+the captured revision matches, and its original sealed key history remains.
+Release rollback uses the same local evidence for its exact checkpoint. On
+another host, whole-machine recovery uses the catalog and sealed history
+from its machine backup.
 
 > [!IMPORTANT]
 > The pause journal survives daemon restarts: the daemon restores paused

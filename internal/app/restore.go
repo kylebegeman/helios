@@ -43,14 +43,15 @@ func (RestoreDef) Kind() string { return RestoreKind }
 // restoring is one restore being planned: what its steps share, and each
 // step as a method.
 type restoring struct {
-	r          RestoreDef
-	app        string
-	asked      string // the snapshot asked for: an id, or latest
-	staging    string
-	run        *backupRun
-	checkpoint *state.Revision // exact release boundary, with its separate pinned secret store
-	move       *Handoff
-	snapshot   *restic.Snapshot
+	r             RestoreDef
+	app           string
+	asked         string // the snapshot asked for: an id, or latest
+	staging       string
+	run           *backupRun
+	originalStore *secrets.Store  // release rollback reads history from its live store
+	checkpoint    *state.Revision // exact release boundary, with its separate pinned secret store
+	move          *Handoff
+	snapshot      *restic.Snapshot
 }
 
 // Plan implements kernel.Definition.
@@ -107,8 +108,9 @@ func (x *restoring) id() string {
 
 type restoreManifest struct {
 	*manifest.Manifest
-	names []string
-	proof *appSnapshotMetadata
+	names        []string
+	proof        *appSnapshotMetadata
+	manifestHash string
 }
 
 // Read the staged inputs again on every step. A successful fetch is not proof
@@ -135,21 +137,28 @@ func (x *restoring) readManifest() (*restoreManifest, error) {
 	if x.move != nil && manifestDigest(&m) != x.move.ManifestDigest {
 		return nil, errors.New("snapshot manifest differs from the captured source revision")
 	}
-	result := &restoreManifest{Manifest: &m, names: snapshotSecretNames(&m)}
-	if x.checkpoint != nil {
-		// Rollback has already selected the exact snapshot recorded on the
-		// release boundary and copied that revision's original sealed version.
-		if manifestDigest(&m) != manifestDigestFromRaw(x.checkpoint.Manifest) {
-			return nil, errors.New("checkpoint manifest does not match the requested rollback revision")
+	result := &restoreManifest{Manifest: &m, names: snapshotSecretNames(&m), manifestHash: backupManifestHash(data)}
+	if x.checkpoint != nil && manifestDigest(&m) != manifestDigestFromRaw(x.checkpoint.Manifest) {
+		return nil, errors.New("checkpoint manifest does not match the requested rollback revision")
+	}
+	result.proof, err = readSnapshotSecretProof(x.staging, &m, data)
+	if err != nil {
+		return nil, err
+	}
+	p := result.proof
+	if len(result.names) == 0 && p != nil && p.SecretMAC != "" {
+		return nil, errors.New("snapshot key evidence conflicts with a manifest without secret dependencies")
+	}
+	if x.move != nil {
+		if len(result.names) != 0 && (p == nil || p.SecretMAC == "") {
+			return nil, errors.New("snapshot has no original secret proof for this move's source revision")
 		}
-	} else if len(result.names) != 0 {
-		result.proof, err = readSnapshotSecretProof(x.staging, &m, data)
-		if err != nil {
-			return nil, err
-		}
-		if x.move != nil && result.proof.Revision != x.move.Revision {
+		if p != nil && p.Revision != x.move.Revision {
 			return nil, errors.New("snapshot secret proof belongs to another source revision")
 		}
+	}
+	if x.checkpoint != nil && p != nil && validateAppBackupProvenance(*x.checkpoint, p.appBackupProvenance) != nil {
+		return nil, errors.New("snapshot secret proof differs from the checkpoint revision")
 	}
 	return result, nil
 }
@@ -162,7 +171,7 @@ func (m *restoreManifest) verifiedValues(store *secrets.Store, current map[strin
 	if err := requireRestoreSecretValues(values, m.Manifest); err != nil {
 		return nil, err
 	}
-	if m.proof != nil {
+	if m.proof != nil && m.proof.SecretMAC != "" {
 		if err := m.proof.verify(store, m.names, values); err != nil {
 			return nil, err
 		}
@@ -170,7 +179,7 @@ func (m *restoreManifest) verifiedValues(store *secrets.Store, current map[strin
 	return values, nil
 }
 
-func (x *restoring) inputs() (*manifest.Manifest, map[string]string, error) {
+func (x *restoring) inputs(ctx context.Context) (*manifest.Manifest, map[string]string, error) {
 	m, err := x.readManifest()
 	if err != nil {
 		return nil, nil, err
@@ -179,12 +188,25 @@ func (x *restoring) inputs() (*manifest.Manifest, map[string]string, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	values, err := m.verifiedValues(x.r.Secrets, current)
+	values := current
+	if x.checkpoint != nil {
+		// The isolated store is a copy of the exact historical revision.
+		// Use its actual service inputs, including past derived values.
+		err = requireRestoreSecretValues(values, m.Manifest)
+		if err == nil && m.proof != nil && m.proof.SecretMAC != "" {
+			err = m.proof.verify(x.r.Secrets, m.names, values)
+		}
+	} else {
+		values, err = m.verifiedValues(x.r.Secrets, current)
+	}
+	if err == nil && len(m.names) > 0 && (m.proof == nil || m.proof.SecretMAC == "") {
+		err = x.verifyLegacyKeys(ctx, m, values)
+	}
 	return m.Manifest, values, err
 }
 
-func (x *restoring) manifest() (*manifest.Manifest, error) {
-	m, _, err := x.inputs()
+func (x *restoring) manifest(ctx context.Context) (*manifest.Manifest, error) {
+	m, _, err := x.inputs(ctx)
 	return m, err
 }
 
@@ -258,7 +280,7 @@ func (x *restoring) fetchStep() kernel.Step {
 			if _, err := rs.Restore(ctx, id, x.app, []string{restic.DirMount(x.staging, false)}, restic.DataRoot+"/manifest.json", restic.DataRoot+"/"+appBackupProvenanceFile, restic.DataRoot+"/postgres.dump", restic.DataRoot+"/"+initSnapshotDir); err != nil {
 				return x.run.fail(err)
 			}
-			mf, err := x.manifest()
+			mf, err := x.manifest(ctx)
 			if err != nil {
 				return x.run.fail(err)
 			}
@@ -279,7 +301,7 @@ func (x *restoring) volumesStep() kernel.Step {
 	return kernel.Step{
 		Name: "volumes", Change: "restore the volumes the snapshot holds into empty volumes",
 		Apply: func(ctx context.Context, out io.Writer) error {
-			mf, err := x.manifest()
+			mf, err := x.manifest(ctx)
 			if err != nil {
 				return x.run.fail(err)
 			}
@@ -430,7 +452,7 @@ func (x *restoring) databaseStep() kernel.Step {
 	return kernel.Step{
 		Name: "database", Change: "start the app's database and load the dump, when the snapshot holds one",
 		Apply: func(ctx context.Context, out io.Writer) error {
-			mf, values, err := x.inputs()
+			mf, values, err := x.inputs(ctx)
 			if err != nil {
 				return x.run.fail(err)
 			}
@@ -469,7 +491,7 @@ func (x *restoring) doneStep() kernel.Step {
 	return kernel.Step{
 		Name: "done", Change: "record the restore; the app is ready to deploy",
 		Apply: func(ctx context.Context, out io.Writer) error {
-			mf, err := x.manifest()
+			mf, err := x.manifest(ctx)
 			if err != nil {
 				return err
 			}

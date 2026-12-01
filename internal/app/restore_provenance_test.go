@@ -51,7 +51,7 @@ func TestRestoreRejectsLegacySnapshotBeforeCompletingResumedRestore(t *testing.T
 	if err := writeRestoreSnapshot(x.staging, &restic.Snapshot{ID: strings.Repeat("a", 64)}, ""); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := x.manifest(); err == nil {
+	if _, err := x.manifest(context.Background()); err == nil {
 		t.Error("secret names and the source version number admitted a legacy snapshot")
 	}
 	err := x.pinned(x.doneStep()).Apply(context.Background(), io.Discard)
@@ -86,7 +86,7 @@ func TestRestoreChecksOriginalPinnedValuesAcrossMachinesAndOnReplay(t *testing.T
 	if v, err := target.Secrets.Set(x.app, "ENCRYPTION_KEY", "fixture-rotation"); err != nil || v != rev.SecretsVersion {
 		t.Fatalf("fixture needs equal source and destination version numbers: %v", err)
 	}
-	if _, err := x.manifest(); err == nil || strings.Contains(err.Error(), "fixture-rotation") || strings.Contains(err.Error(), string(data)) {
+	if _, err := x.manifest(context.Background()); err == nil || strings.Contains(err.Error(), "fixture-rotation") || strings.Contains(err.Error(), string(data)) {
 		t.Fatal("equal version numbers and a rotated value must fail privately")
 	}
 	if _, err := target.Secrets.Set(x.app, "ENCRYPTION_KEY", "fixture-original"); err != nil {
@@ -96,7 +96,7 @@ func TestRestoreChecksOriginalPinnedValuesAcrossMachinesAndOnReplay(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := x.manifest(); err != nil {
+	if _, err := x.manifest(context.Background()); err != nil {
 		t.Fatal("matching original value at a different local version:", err)
 	}
 	if _, err := target.Secrets.Remove(x.app, "ENCRYPTION_KEY"); err != nil {
@@ -159,7 +159,7 @@ func TestRestoreComparesServiceCredentialsAndRebuiltDerivedValues(t *testing.T) 
 			t.Fatal(err)
 		}
 	}
-	_, values, err := x.inputs()
+	_, values, err := x.inputs(context.Background())
 	if err != nil || values["DSN"] != sourceValues["DSN"] || values["ENCRYPTION_KEY"] != sourceValues["ENCRYPTION_KEY"] {
 		t.Fatalf("database initialization did not receive verified derived values: %v", err)
 	}
@@ -167,7 +167,7 @@ func TestRestoreComparesServiceCredentialsAndRebuiltDerivedValues(t *testing.T) 
 		if _, err := x.r.Secrets.Set(m.App, name, "other-fixture"); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := x.manifest(); err == nil {
+		if _, err := x.manifest(context.Background()); err == nil {
 			t.Errorf("accepted changed %s", name)
 		}
 		if value, ok := base[name]; ok {
@@ -242,5 +242,25 @@ func TestRestoreFetchChecksPrivateSnapshotMetadataBeforeVolumeCreation(t *testin
 		if strings.Contains(out.String()+run.Error, secret) {
 			t.Fatal("restore disclosed a credential")
 		}
+	}
+}
+
+func TestRestoreRechecksSnapshotManifestWhenSecretDeclarationsChange(t *testing.T) {
+	x, rev := restoreProvenanceFixture(t)
+	if err := writeAppBackupProvenance(x.staging, rev, time.Now(), x.r.Secrets, "same-backup-password"); err != nil {
+		t.Fatal(err)
+	}
+	m, err := x.manifest(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	web := m.Workloads["web"]
+	web.Secrets = nil
+	m.Workloads["web"] = web
+	if err := writeRecoveryJSON(filepath.Join(x.staging, "manifest.json"), m); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := x.manifest(context.Background()); err == nil {
+		t.Fatal("a changed staged manifest dropped the original secret check")
 	}
 }
