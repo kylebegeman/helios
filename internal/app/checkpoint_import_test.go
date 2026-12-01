@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kylebegeman/helios/internal/manifest"
 	"github.com/kylebegeman/helios/internal/restic"
 	"github.com/kylebegeman/helios/internal/state"
 )
@@ -30,16 +31,27 @@ func TestRetentionPreservesCheckpointsFromImportedBackupHistory(t *testing.T) {
 
 	source := releaseTestStore(t)
 	capture(source, checkpointA)
+	capture(source, checkpointC)
+	// The imported database may also contain the boundary. Its status
+	// can change here independently of the source machine.
+	const importedRevision = "source-release"
+	boundary := state.ReleaseBoundary{App: in.App, Revision: importedRevision, PreviousRevision: "prior", Compatibility: manifest.DataRestoreRequired, Snapshot: checkpointA, StartedAt: at.Add(-time.Hour)}
+	if err := source.BeginReleaseBoundary(t.Context(), boundary); err != nil {
+		t.Fatal(err)
+	}
 	if err := b.Store.ImportMachineRecovery(t.Context(), source.Path(), "recovery-test", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Store.FinishReleaseBoundary(t.Context(), in.App, importedRevision, state.ReleaseRestored, "", at); err != nil {
 		t.Fatal(err)
 	}
 	capture(b.Store, checkpointB)
 	history, err := b.Store.BackupRuns(t.Context(), in.App, releaseCheckpointRun, 10)
-	if err != nil || len(history) != 2 || history[0].Snapshot != checkpointB || history[1].Snapshot != checkpointA {
+	if err != nil || len(history) != 3 || history[0].Snapshot != checkpointB {
 		t.Fatalf("recovered and local checkpoint history: %+v, error %v", history, err)
 	}
-	dryRun := `[{"remove":[{"id":"` + checkpointA + `","tags":["bedrock","bedrock-release-checkpoint"]},{"id":"` + checkpointB + `","tags":["bedrock","bedrock-release-checkpoint"]}]}]`
-	summary := restic.Summary{SnapshotID: checkpointC, BackupStart: at, BackupEnd: at.Add(time.Second), TotalFiles: 1}
+	dryRun := `[{"remove":[{"id":"` + checkpointA + `","tags":["bedrock","bedrock-release-checkpoint"]},{"id":"` + checkpointC + `","tags":["bedrock","bedrock-release-checkpoint"]},{"id":"` + checkpointB + `","tags":["bedrock","bedrock-release-checkpoint"]}]}]`
+	summary := restic.Summary{SnapshotID: "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd", BackupStart: at, BackupEnd: at.Add(time.Second), TotalFiles: 1}
 	commands := resticRuns(t, summary, dryRun, nil)
 	runBackup(t, b, raw)
 	forgets := commandsNamed(*commands, "forget")
