@@ -146,7 +146,11 @@ func TestResticRunsAgainstARealRepository(t *testing.T) {
 	if err != nil || len(before) != 7 {
 		t.Fatalf("snapshots before retention: %d %v", len(before), err)
 	}
-	forgotten, err := local.Forget(ctx, "box", Keep{Daily: 3}, func(s Snapshot) bool {
+	made := map[string]bool{summary.SnapshotID: true}
+	for _, id := range ids {
+		made[id] = true
+	}
+	forgotten, err := local.Forget(ctx, "box", Keep{Daily: 3}, made, func(s Snapshot) bool {
 		return s.ID == ids["expired-checkpoint"] || s.ID == ids["kept-checkpoint"]
 	})
 	if err != nil {
@@ -173,7 +177,7 @@ func TestResticRunsAgainstARealRepository(t *testing.T) {
 		t.Fatalf("snapshots after retention: %v, want %v", left, want)
 	}
 	// A second application finds only the protected checkpoint to drop.
-	if again, err := local.Forget(ctx, "box", Keep{Daily: 3}, nil); err != nil || again != (Forgotten{CheckpointsKept: 1}) {
+	if again, err := local.Forget(ctx, "box", Keep{Daily: 3}, made, nil); err != nil || again != (Forgotten{CheckpointsKept: 1}) {
 		t.Fatalf("second forget: %+v %v", again, err)
 	}
 	if err := local.Prune(ctx, false); err != nil {

@@ -40,8 +40,8 @@ func TestRetentionPreservesCheckpointsFromImportedBackupHistory(t *testing.T) {
 	if err != nil || len(history) != 3 || history[0].Snapshot != checkpointB {
 		t.Fatalf("recovered and local checkpoint history: %+v, error %v", history, err)
 	}
-	dryRun := `[{"remove":[{"id":"` + checkpointA + `","tags":["bedrock","bedrock-release-checkpoint"]},{"id":"` + checkpointC + `","tags":["bedrock","bedrock-release-checkpoint"]},{"id":"` + checkpointB + `","tags":["bedrock","bedrock-release-checkpoint"]}]}]`
 	summary := restic.Summary{SnapshotID: strings.Repeat("d", 64), BackupStart: at, BackupEnd: at.Add(time.Second), TotalFiles: 1}
+	dryRun := `[{"keep":[{"id":"` + summary.SnapshotID + `"}],"remove":[{"id":"` + checkpointA + `","tags":["bedrock","bedrock-release-checkpoint"]},{"id":"` + checkpointC + `","tags":["bedrock","bedrock-release-checkpoint"]},{"id":"` + checkpointB + `","tags":["bedrock","bedrock-release-checkpoint"]}]}]`
 	commands := resticRuns(t, summary, dryRun, nil)
 	runBackup(t, b, raw)
 	forgets := commandsNamed(*commands, "forget")

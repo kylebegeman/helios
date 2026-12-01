@@ -20,12 +20,22 @@ import (
 	"github.com/kylebegeman/helios/internal/state"
 )
 
+func seedRetentionCapture(t *testing.T, b backupIdentityDefinition, raw json.RawMessage) {
+	t.Helper()
+	var in BackupInput
+	if err := json.Unmarshal(raw, &in); err != nil {
+		t.Fatal(err)
+	}
+	recordRetentionCapture(t, b.Store, in.App, strings.Repeat("0", 64))
+}
+
 // retentionRepository answers restic as an existing repository would, with
 // retention behaving as the test says: "hang" is a forget that never exits,
 // "fail" a forget that exits with restic's error, "prune hang" a forget
 // that succeeds and a prune that never exits; anything else succeeds.
 func retentionRepository(t *testing.T, summary restic.Summary, forget *string) (*dockertest.Server, *[]string) {
 	t.Helper()
+	expired := strings.Repeat("0", 64)
 	fake := dockertest.New(t)
 	var commands []string
 	fake.OnCreate = func(c dockertest.Container) {
@@ -58,7 +68,7 @@ func retentionRepository(t *testing.T, summary restic.Summary, forget *string) (
 					// The dry run names what the policy drops; the forget
 					// that follows names it by id and prints nothing.
 					if slices.Contains(c.Cmd, "--dry-run") {
-						c.Logs = `[{"remove":[{"id":"` + strings.Repeat("0", 64) + `","tags":["bedrock"]}]}]`
+						c.Logs = `[{"keep":[{"id":"` + summary.SnapshotID + `"}],"remove":[{"id":"` + expired + `","tags":["bedrock"]}]}]`
 					}
 				}
 			}
@@ -83,6 +93,7 @@ func TestBackupDefersRetentionThatFailsOrRunsOutOfTime(t *testing.T) {
 				at := time.Now().UTC().Truncate(time.Second)
 				summary := restic.Summary{SnapshotID: strings.Repeat("c", 64), BackupStart: at, BackupEnd: at.Add(time.Second), TotalFiles: 3, TotalBytes: 300}
 				behavior := forget
+				seedRetentionCapture(t, b, raw)
 				fake, commands := retentionRepository(t, summary, &behavior)
 				reg := kernel.Registry{}
 				reg.Add(b)
@@ -110,7 +121,7 @@ func TestBackupDefersRetentionThatFailsOrRunsOutOfTime(t *testing.T) {
 					t.Fatalf("stale locks must be cleared before the capture: %v, want %v", *commands, want)
 				}
 				runs, err := b.Store.BackupRuns(context.Background(), "", state.BackupRunBackup, 10)
-				if err != nil || len(runs) != 1 {
+				if err != nil || len(runs) != 2 {
 					t.Fatalf("runs: %+v %v", runs, err)
 				}
 				run := runs[0]
@@ -162,6 +173,7 @@ func TestBackupRetentionInterruptedByTheOperationIsNotDeferred(t *testing.T) {
 			at := time.Now().UTC().Truncate(time.Second)
 			summary := restic.Summary{SnapshotID: strings.Repeat("d", 64), BackupStart: at, TotalFiles: 1, TotalBytes: 1}
 			behavior := "succeed"
+			seedRetentionCapture(t, b, raw)
 			fake, commands := retentionRepository(t, summary, &behavior)
 			bg := context.Background()
 			ctx, cancel := context.WithCancel(bg)
@@ -206,7 +218,7 @@ func TestBackupRetentionInterruptedByTheOperationIsNotDeferred(t *testing.T) {
 				t.Fatalf("resumed retention ran %v, want %v", *commands, want)
 			}
 			runs, err := b.Store.BackupRuns(bg, manifest.ReservedApp, state.BackupRunBackup, 10)
-			if err != nil || len(runs) != 1 || runs[0].ID != last.ID || !runs[0].Finished() || !runs[0].OK || runs[0].Snapshot != summary.SnapshotID || strings.Contains(runs[0].Detail, RetentionDeferred) {
+			if err != nil || len(runs) != 2 || runs[0].ID != last.ID || !runs[0].Finished() || !runs[0].OK || runs[0].Snapshot != summary.SnapshotID || strings.Contains(runs[0].Detail, RetentionDeferred) {
 				t.Fatalf("resumed retention lost the captured snapshot: %+v, %v", runs, err)
 			}
 		})

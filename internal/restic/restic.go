@@ -562,8 +562,12 @@ const forgetBatch = 100
 // restic's own --keep-tag can only keep every checkpoint for ever, so the
 // policy is applied in two calls: a dry run that says what the policy would
 // drop, then a forget of exactly the snapshots that may go, by full id.
-// Nothing is removed unless the dry run was read completely.
-func (r Runner) Forget(ctx context.Context, host string, keep Keep, checkpointExpired func(Snapshot) bool) (Forgotten, error) {
+// made is the set of full IDs recorded by local capture runs. A foreign
+// snapshot in a keep slot can displace the only local backup for that
+// period, so the whole policy is deferred. Foreign removal candidates
+// stay in place and defer the repository prune. All groups are inspected
+// before issuing a forget by ID.
+func (r Runner) Forget(ctx context.Context, host string, keep Keep, made map[string]bool, checkpointExpired func(Snapshot) bool) (Forgotten, error) {
 	var done Forgotten
 	if keep.Daily <= 0 && keep.Weekly <= 0 && keep.Monthly <= 0 {
 		// A policy that keeps nothing is no policy, not "remove everything".
@@ -585,21 +589,37 @@ func (r Runner) Forget(ctx context.Context, host string, keep Keep, checkpointEx
 		return done, err
 	}
 	var ids []string
+	var foreign string
+	found := false
 	checkpoint := map[string]bool{}
 	for _, l := range lines {
 		if !strings.HasPrefix(l, "[") {
 			continue
 		}
+		found = true
 		var groups []struct {
+			Keep   []Snapshot `json:"keep"`
 			Remove []Snapshot `json:"remove"`
 		}
 		if err := json.Unmarshal([]byte(l), &groups); err != nil {
 			return done, fmt.Errorf("restic forget: cannot read what the policy would remove: %w", err)
 		}
 		for _, g := range groups {
+			for _, snap := range g.Keep {
+				if !snapshotID.MatchString(snap.ID) || !made[snap.ID] {
+					return done, fmt.Errorf("restic forget: the policy kept snapshot %q without a full local capture record; it may have displaced a local backup", snap.ID)
+				}
+			}
 			for _, snap := range g.Remove {
 				if !snapshotID.MatchString(snap.ID) {
 					return done, fmt.Errorf("restic forget: the policy names a snapshot without a full id (%q)", snap.ID)
+				}
+				if !made[snap.ID] {
+					foreign = snap.ID
+					if snap.IsCheckpoint() {
+						done.CheckpointsKept++
+					}
+					continue
 				}
 				if snap.IsCheckpoint() {
 					if checkpointExpired == nil || !checkpointExpired(snap) {
@@ -610,7 +630,13 @@ func (r Runner) Forget(ctx context.Context, host string, keep Keep, checkpointEx
 				}
 				ids = append(ids, snap.ID)
 			}
+			if len(g.Remove) != 0 && len(g.Keep) == 0 {
+				return done, errors.New("restic forget: the policy would remove snapshots without naming any it keeps")
+			}
 		}
+	}
+	if !found {
+		return done, errors.New("restic forget: no policy result in the output")
 	}
 	for len(ids) > 0 {
 		n := min(len(ids), forgetBatch)
@@ -625,6 +651,9 @@ func (r Runner) Forget(ctx context.Context, host string, keep Keep, checkpointEx
 			}
 		}
 		ids = ids[n:]
+	}
+	if foreign != "" {
+		return done, fmt.Errorf("restic forget: left snapshot %s without a local capture record in place; prune deferred", foreign)
 	}
 	return done, nil
 }

@@ -42,7 +42,7 @@ func TestRepositoryCallsReturnTheirOwnDeadline(t *testing.T) {
 			return err
 		}},
 		{"forget", d.Forget, func(ctx context.Context, r Runner) error {
-			_, err := r.Forget(ctx, "site", Keep{Daily: 7}, nil)
+			_, err := r.Forget(ctx, "site", Keep{Daily: 7}, nil, nil)
 			return err
 		}},
 		{"prune", d.Prune, func(ctx context.Context, r Runner) error { return r.Prune(ctx, false) }},
@@ -99,7 +99,7 @@ func TestTheCallersCancellationIsNotReportedAsADeadline(t *testing.T) {
 	fake.OnCreate = func(dockertest.Container) { cancel() }
 	r := runner(t)
 	r.Deadlines.Forget = time.Hour
-	_, err := r.Forget(ctx, "site", Keep{Daily: 7}, nil)
+	_, err := r.Forget(ctx, "site", Keep{Daily: 7}, nil, nil)
 	var deadline *DeadlineError
 	if !errors.Is(err, context.Canceled) || errors.As(err, &deadline) {
 		t.Fatalf("cancellation must stay cancellation: %v", err)

@@ -1037,29 +1037,34 @@ func fullPruneDue(last state.StoragePrune, now time.Time) bool {
 // forget applies the retention policy to this backup's repository, then
 // prunes it: in full when the weekly prune is due, capped otherwise.
 func (x *backingUp) forget(ctx context.Context, out io.Writer) (restic.Forgotten, error) {
+	store := x.b.Store
+	if store == nil {
+		return restic.Forgotten{}, errors.New("retention needs local snapshot capture records")
+	}
+	made, err := store.SnapshotsMade(ctx, x.owner, snapshotRunKinds...)
+	if err != nil {
+		return restic.Forgotten{}, fmt.Errorf("read local snapshot capture records: %w", err)
+	}
 	e, r, err := x.repo(ctx)
 	if err != nil {
 		return restic.Forgotten{}, err
 	}
 	defer e.Close()
-	// A rule that cannot be read protects every checkpoint. It is still an
-	// error, so the run says retention was deferred.
+	// An unreadable expiry rule protects every checkpoint.
 	expired, ruleErr := x.checkpointRule(ctx)
-	done, err := r.Forget(ctx, x.target, x.keep, expired)
+	done, err := r.Forget(ctx, x.target, x.keep, made, expired)
 	if err != nil {
 		return done, err
 	}
 	full := false
-	store, now := x.b.Store, time.Now().UTC()
-	if store != nil {
-		last, err := store.StoragePruneOf(ctx, x.bucket)
-		// The attempt is recorded before it starts. If it cannot be read or
-		// recorded, the capped prune runs instead: a full prune nobody
-		// remembers would run again every night.
-		if err == nil && fullPruneDue(last, now) && store.StoragePruneAttempted(ctx, x.bucket, now) == nil {
-			full = true
-			fmt.Fprintln(out, "weekly full prune: rewriting every pack worth rewriting")
-		}
+	now := time.Now().UTC()
+	last, err := store.StoragePruneOf(ctx, x.bucket)
+	// The attempt is recorded before it starts. If it cannot be read or
+	// recorded, the capped prune runs instead: a full prune nobody
+	// remembers would run again every night.
+	if err == nil && fullPruneDue(last, now) && store.StoragePruneAttempted(ctx, x.bucket, now) == nil {
+		full = true
+		fmt.Fprintln(out, "weekly full prune: rewriting every pack worth rewriting")
 	}
 	if err := r.Prune(ctx, full); err != nil {
 		return done, err

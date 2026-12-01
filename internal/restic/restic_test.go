@@ -314,7 +314,9 @@ func forgetting(t *testing.T, dryRun string) *[][]string {
 
 func TestForgetKeepsEveryCheckpointThatHasNotExpired(t *testing.T) {
 	ordinary, live, expired := strings.Repeat("a", 64), strings.Repeat("b", 64), strings.Repeat("c", 64)
-	dryRun := `[{"host":"site","keep":[{"id":"` + strings.Repeat("9", 64) + `","tags":["bedrock"]}],"remove":[` +
+	keeper := strings.Repeat("9", 64)
+	made := map[string]bool{ordinary: true, live: true, expired: true, keeper: true}
+	dryRun := `[{"host":"site","keep":[{"id":"` + keeper + `","tags":["bedrock"]}],"remove":[` +
 		`{"id":"` + ordinary + `","tags":["bedrock"]},` +
 		`{"id":"` + live + `","tags":["bedrock","bedrock-release-checkpoint"]},` +
 		`{"id":"` + expired + `","tags":["bedrock","bedrock-release-checkpoint"]}]}]`
@@ -330,7 +332,7 @@ func TestForgetKeepsEveryCheckpointThatHasNotExpired(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			commands := forgetting(t, dryRun)
-			got, err := runner(t).Forget(context.Background(), "site", Keep{Daily: 7, Weekly: 4, Monthly: 2}, tc.expired)
+			got, err := runner(t).Forget(context.Background(), "site", Keep{Daily: 7, Weekly: 4, Monthly: 2}, made, tc.expired)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -355,7 +357,7 @@ func TestForgetRemovesNothingItCouldNotRead(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			commands := forgetting(t, tc.dryRun)
-			got, err := runner(t).Forget(context.Background(), "site", Keep{Daily: 7}, func(Snapshot) bool { return true })
+			got, err := runner(t).Forget(context.Background(), "site", Keep{Daily: 7}, map[string]bool{id: true}, func(Snapshot) bool { return true })
 			if err == nil || !strings.Contains(err.Error(), tc.wantError) {
 				t.Fatalf("got %+v, %v; want an error with %q", got, err, tc.wantError)
 			}
@@ -368,13 +370,13 @@ func TestForgetRemovesNothingItCouldNotRead(t *testing.T) {
 
 func TestForgetWithNothingToRemoveOrNoPolicyRunsNoRemoval(t *testing.T) {
 	commands := forgetting(t, `[{"keep":[{"id":"`+strings.Repeat("a", 64)+`"}],"remove":null}]`)
-	got, err := runner(t).Forget(context.Background(), "site", Keep{Monthly: 6}, nil)
+	got, err := runner(t).Forget(context.Background(), "site", Keep{Monthly: 6}, map[string]bool{strings.Repeat("a", 64): true}, nil)
 	if err != nil || got != (Forgotten{}) || len(*commands) != 1 {
 		t.Fatalf("nothing to remove: %+v %v %v", got, err, *commands)
 	}
 	// A policy that keeps nothing must not read as "remove everything".
 	commands = forgetting(t, `[]`)
-	got, err = runner(t).Forget(context.Background(), "site", Keep{}, func(Snapshot) bool { return true })
+	got, err = runner(t).Forget(context.Background(), "site", Keep{}, nil, func(Snapshot) bool { return true })
 	if err != nil || got != (Forgotten{}) || len(*commands) != 0 {
 		t.Fatalf("no policy: %+v %v %v", got, err, *commands)
 	}
@@ -382,16 +384,20 @@ func TestForgetWithNothingToRemoveOrNoPolicyRunsNoRemoval(t *testing.T) {
 
 func TestForgetNamesManySnapshotsInBatches(t *testing.T) {
 	var b strings.Builder
-	b.WriteString(`[{"remove":[`)
+	keeper := strings.Repeat("f", 64)
+	fmt.Fprintf(&b, `[{"keep":[{"id":"%s"}],"remove":[`, keeper)
+	made := map[string]bool{keeper: true}
 	for i := 0; i < forgetBatch+5; i++ {
 		if i > 0 {
 			b.WriteString(",")
 		}
-		fmt.Fprintf(&b, `{"id":"%064x"}`, i)
+		id := fmt.Sprintf("%064x", i)
+		made[id] = true
+		fmt.Fprintf(&b, `{"id":"%s"}`, id)
 	}
 	b.WriteString(`]}]`)
 	commands := forgetting(t, b.String())
-	got, err := runner(t).Forget(context.Background(), "site", Keep{Daily: 1}, nil)
+	got, err := runner(t).Forget(context.Background(), "site", Keep{Daily: 1}, made, nil)
 	if err != nil || got.Snapshots != forgetBatch+5 {
 		t.Fatalf("forgotten %+v, %v", got, err)
 	}

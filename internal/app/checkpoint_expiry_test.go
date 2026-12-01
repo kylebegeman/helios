@@ -371,7 +371,7 @@ func TestCompletedCheckpointAgeBoundaries(t *testing.T) {
 
 			// The ordinary snapshot makes every dry run lead to a real forget.
 			// Inspect the IDs the fake restic backend actually receives.
-			dryRun := `[{"remove":[{"id":"` + checkpointB + `","tags":["bedrock"]},{"id":"` + checkpointA + `","tags":["bedrock","bedrock-release-checkpoint"]}]}]`
+			dryRun := `[{"keep":[{"id":"` + checkpointC + `"}],"remove":[{"id":"` + checkpointB + `","tags":["bedrock"]},{"id":"` + checkpointA + `","tags":["bedrock","bedrock-release-checkpoint"]}]}]`
 			commands := resticRuns(t, restic.Summary{}, dryRun, nil)
 			engine, err := docker.Connect(t.Context())
 			if err != nil {
@@ -379,7 +379,7 @@ func TestCompletedCheckpointAgeBoundaries(t *testing.T) {
 			}
 			defer engine.Close()
 			repo := restic.Runner{Engine: engine, Owner: "site"}
-			if _, err := repo.Forget(t.Context(), "site", restic.Keep{Daily: 1}, rule); err != nil {
+			if _, err := repo.Forget(t.Context(), "site", restic.Keep{Daily: 1}, map[string]bool{checkpointA: true, checkpointB: true, checkpointC: true}, rule); err != nil {
 				t.Fatal(err)
 			}
 			want := []string{"forget", "--json", checkpointB}
@@ -591,6 +591,7 @@ func TestBackupRetentionForgetsOnlyExpiredCheckpoints(t *testing.T) {
 	ctx := context.Background()
 	at := time.Now().UTC().Truncate(time.Second)
 	ordinary, live, restored, unknown := strings.Repeat("1", 64), strings.Repeat("2", 64), strings.Repeat("3", 64), strings.Repeat("4", 64)
+	recordRetentionCapture(t, b.Store, in.App, ordinary)
 	for revision, c := range map[string]struct{ snapshot, status string }{"rel-live": {live, state.ReleaseCompleted}, "rel-restored": {restored, state.ReleaseRestored}} {
 		recordCheckpointCapture(t, b.Store, in.App, c.snapshot, at)
 		boundary := state.ReleaseBoundary{App: in.App, Revision: revision, PreviousRevision: "active-code", Compatibility: manifest.DataRestoreRequired, Snapshot: c.snapshot, StartedAt: at.Add(-time.Hour)}
@@ -602,8 +603,8 @@ func TestBackupRetentionForgetsOnlyExpiredCheckpoints(t *testing.T) {
 		}
 	}
 	checkpoint := `"tags":["bedrock","bedrock-release-checkpoint"]`
-	dryRun := `[{"remove":[{"id":"` + ordinary + `","tags":["bedrock"]},{"id":"` + live + `",` + checkpoint + `},{"id":"` + restored + `",` + checkpoint + `},{"id":"` + unknown + `",` + checkpoint + `}]}]`
 	summary := restic.Summary{SnapshotID: strings.Repeat("c", 64), BackupStart: at, BackupEnd: at.Add(time.Second), TotalFiles: 3, TotalBytes: 300}
+	dryRun := `[{"keep":[{"id":"` + summary.SnapshotID + `"}],"remove":[{"id":"` + ordinary + `","tags":["bedrock"]},{"id":"` + live + `",` + checkpoint + `},{"id":"` + restored + `",` + checkpoint + `},{"id":"` + unknown + `",` + checkpoint + `}]}]`
 	commands := resticRuns(t, summary, dryRun, nil)
 	output := runBackup(t, b, raw)
 
