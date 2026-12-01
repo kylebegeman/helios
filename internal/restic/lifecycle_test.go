@@ -70,3 +70,22 @@ func TestResticRejectsMalformedShellAssignments(t *testing.T) {
 		}
 	}
 }
+
+func TestRepositoryCredentialsStayOutOfHelperDiagnostics(t *testing.T) {
+	fake := dockertest.New(t)
+	r := runner(t)
+	const fixture = "fixture-repository-credential"
+	r.Repo.Password = fixture
+	fake.OnCreate = func(c dockertest.Container) {
+		fake.Update(c.Name, func(c *dockertest.Container) {
+			c.ExitAfter, c.ExitCode = 1, 1
+			c.Logs = "repository rejected " + fixture
+		})
+	}
+	var log strings.Builder
+	r.Log = func(line string) { log.WriteString(line) }
+	_, err := r.Ensure(context.Background())
+	if err == nil || strings.Contains(err.Error()+log.String(), fixture) {
+		t.Fatal("repository diagnostic must report failure without the credential")
+	}
+}

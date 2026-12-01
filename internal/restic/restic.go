@@ -7,9 +7,11 @@ package restic
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -46,6 +48,32 @@ type Repo struct {
 	Password string
 	// Env carries the storage credentials, as restic reads them.
 	Env []string
+}
+
+// safeDiagnostic keeps repository credentials and their common wire forms
+// out of text handed to operators. Raw output stays internal for parsing.
+func (r Repo) safeDiagnostic(message string) string {
+	values := []string{r.Password}
+	for _, pair := range r.Env {
+		_, value, ok := strings.Cut(pair, "=")
+		if ok {
+			values = append(values, value)
+		}
+	}
+	for _, value := range values {
+		if value == "" {
+			continue
+		}
+		quoted, _ := json.Marshal(value)
+		forms := []string{value, string(quoted[1 : len(quoted)-1]), url.QueryEscape(value), base64.StdEncoding.EncodeToString([]byte(value))}
+		forms = append(forms, strings.FieldsFunc(value, func(c rune) bool { return c == '\n' || c == '\r' })...)
+		for _, form := range forms {
+			if form != "" && strings.Contains(message, form) {
+				return "repository diagnostic withheld because it contains credentials"
+			}
+		}
+	}
+	return message
 }
 
 // Runner runs restic for one app.
@@ -238,12 +266,12 @@ func (r Runner) run(ctx context.Context, mounts []string, args ...string) ([]str
 	if r.Log != nil {
 		for _, l := range lines {
 			if l != "" && !strings.Contains(l, `"message_type":"status"`) {
-				r.Log(l)
+				r.Log(r.Repo.safeDiagnostic(l))
 			}
 		}
 	}
 	if code != 0 {
-		failure := &commandError{action: args[0], reason: explain(lines)}
+		failure := &commandError{action: args[0], reason: r.Repo.safeDiagnostic(explain(lines))}
 		if cleanupErr != nil {
 			return lines, errors.Join(failure, cleanupErr)
 		}
@@ -478,7 +506,7 @@ func (r Runner) Snapshots(ctx context.Context, host string) ([]Snapshot, error) 
 	defer cancel()
 	lines, err := r.run(ctx, nil, "snapshots", "--json", "--host", host, "--tag", Tag)
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		return nil, fmt.Errorf("restic snapshots: no answer from the repository within %s (does the bucket exist, and do the credentials reach it?): %s", ListTimeout, explain(lines))
+		return nil, fmt.Errorf("restic snapshots: no answer from the repository within %s (does the bucket exist, and do the credentials reach it?): %s", ListTimeout, r.Repo.safeDiagnostic(explain(lines)))
 	}
 	if err != nil {
 		return nil, err
