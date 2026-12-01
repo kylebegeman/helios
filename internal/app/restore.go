@@ -75,6 +75,8 @@ func (r RestoreDef) Plan(ctx context.Context, raw json.RawMessage) (*kernel.Plan
 	}
 	if in.Snapshot == "" {
 		in.Snapshot = "latest"
+	} else if in.Snapshot != "latest" && !snapshotPrefix.MatchString(in.Snapshot) {
+		return nil, errors.New("restore needs latest or a snapshot ID of 8 to 64 lowercase hexadecimal characters")
 	}
 	if rev, err := r.Store.RevisionWithStatus(ctx, in.App, state.RevisionActive); err != nil {
 		return nil, err
@@ -144,6 +146,9 @@ func (x *restoring) pinned(step kernel.Step) kernel.Step {
 		if err != nil {
 			return x.run.fail(err)
 		}
+		if x.asked != "latest" && !strings.HasPrefix(x.snapshot.ID, x.asked) {
+			return x.run.fail(errors.New("the pinned snapshot does not match the requested restore"))
+		}
 		if err := apply(ctx, out); err != nil {
 			return x.run.fail(err)
 		}
@@ -168,14 +173,28 @@ func (x *restoring) fetchStep() kernel.Step {
 			if err != nil {
 				return x.run.fail(err)
 			}
-			if x.asked == "latest" {
-				x.snapshot, err = rs.Latest(ctx, x.app)
+			// A checkpoint rollback already resolved its exact ID. All other
+			// selections must resolve in this app's inventory before even
+			// replacing staging. Every restore reads the same immutable ID.
+			if x.snapshot == nil {
+				if x.asked == "latest" {
+					x.snapshot, err = rs.Latest(ctx, x.app)
+				} else {
+					var snaps []restic.Snapshot
+					snaps, err = rs.Snapshots(ctx, x.app)
+					if err == nil {
+						x.snapshot, err = resolveRecoverySnapshot(snaps, x.asked)
+					}
+				}
 				if errors.Is(err, restic.ErrNoRepository) {
 					return x.run.fail(fmt.Errorf("no backups of %s in the storage this machine is set up with", x.app))
 				}
 				if err != nil {
 					return x.run.fail(err)
 				}
+			}
+			if !fullSnapshotID.MatchString(x.snapshot.ID) {
+				return x.run.fail(errors.New("the repository returned an invalid snapshot ID"))
 			}
 			if err := resetDir(x.staging); err != nil {
 				return x.run.fail(err)
@@ -187,9 +206,6 @@ func (x *restoring) fetchStep() kernel.Step {
 			mf, err := x.manifest()
 			if err != nil {
 				return x.run.fail(err)
-			}
-			if x.snapshot == nil {
-				x.snapshot = x.resolve(ctx, rs, id)
 			}
 			if err := writeRestoreSnapshot(x.staging, x.snapshot); err != nil {
 				return x.run.fail(err)
@@ -275,18 +291,6 @@ func createdEmptyNote(m *manifest.Manifest) string {
 		note += "; volume " + v + " created empty"
 	}
 	return note
-}
-
-// resolve finds the snapshot fetched by id with the summary its backup
-// recorded, which sizes the restore without restic walking its tree. A
-// snapshot it can't find that way is known by its id alone.
-func (x *restoring) resolve(ctx context.Context, rs restic.Runner, id string) *restic.Snapshot {
-	if snaps, err := rs.Snapshots(ctx, x.app); err == nil {
-		if found, err := resolveRecoverySnapshot(snaps, id); err == nil {
-			return found
-		}
-	}
-	return &restic.Snapshot{ID: id, ShortID: short(id)}
 }
 
 // checkVolumesSpace refuses a restore of the snapshot's volumes that can't
@@ -437,11 +441,7 @@ func (x *restoring) doneStep() kernel.Step {
 }
 
 func writeRestoreSnapshot(staging string, snapshot *restic.Snapshot) error {
-	data, err := json.Marshal(snapshot)
-	if err != nil {
-		return err
-	}
-	return os.WriteFile(filepath.Join(staging, "restore-snapshot.json"), data, 0o600)
+	return writeRecoveryJSON(filepath.Join(staging, "restore-snapshot.json"), snapshot)
 }
 
 func readRestoreSnapshot(staging string) (*restic.Snapshot, error) {
@@ -453,8 +453,8 @@ func readRestoreSnapshot(staging string) (*restic.Snapshot, error) {
 	if err := json.Unmarshal(data, &snapshot); err != nil {
 		return nil, err
 	}
-	if snapshot.ID == "" || snapshot.ID == "latest" {
-		return nil, errors.New("restore needs a pinned snapshot identity")
+	if !fullSnapshotID.MatchString(snapshot.ID) {
+		return nil, errors.New("restore needs a full pinned snapshot identity; fetch the snapshot again")
 	}
 	return &snapshot, nil
 }
