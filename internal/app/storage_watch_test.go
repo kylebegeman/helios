@@ -219,6 +219,28 @@ func (f *storageFixture) holds(bucket string, snapshots ...string) {
 	b.keys = repository(snapshots...)
 }
 
+// snapshotRemainder sets what remains after the provider has removed the
+// repository metadata and packs. Repeated names are distinct object versions.
+func (f *storageFixture) snapshotRemainder(bucket string, snapshots ...string) {
+	f.t.Helper()
+	b := f.account.buckets[bucket]
+	if b == nil {
+		f.t.Fatalf("no bucket %s", bucket)
+	}
+	b.keys = nil
+	for _, id := range snapshots {
+		b.keys = append(b.keys, "snapshots/"+id)
+	}
+	b.files = int64(len(b.keys))
+	b.bytes = b.files * 256
+}
+
+// Five versions let tests stop two deletions partway, then resume.
+func (f *storageFixture) localRemainder(app string) {
+	id := snapshotOf("vps", app)
+	f.snapshotRemainder("helios-"+app, id, id, id, id, id)
+}
+
 // removed is an app this machine backed up once and then removed: the run
 // that made its snapshot, that snapshot in its bucket, and its tombstone.
 func (f *storageFixture) removed(app string, at time.Time) {
@@ -297,13 +319,14 @@ func TestARemovedAppsBucketIsDeletedOnlyAfterThirtyDays(t *testing.T) {
 	f := newStorageFixture(t)
 	removedAt := storageDay
 	f.removed("blog", removedAt)
+	f.localRemainder("blog")
 
 	// The first sweep binds the tombstone to the account and deletes nothing.
 	f.now = removedAt.Add(time.Hour)
 	if out, err := f.sweep(); err != nil {
 		t.Fatal(err, out)
 	}
-	if got := f.tombstone("blog"); got == nil || got.Account != "b2:acct" || got.Problem != "" {
+	if got := f.tombstone("blog"); got == nil || got.Account != "b2:acct" || !strings.Contains(got.Problem, "its deletion was started and did not finish") {
 		t.Fatalf("after the first sweep: %+v", got)
 	}
 
@@ -334,7 +357,7 @@ func TestARemovedAppsBucketIsDeletedOnlyAfterThirtyDays(t *testing.T) {
 	if samples, _ := f.store.StorageSamples(context.Background(), time.Time{}); len(samples) != 0 {
 		t.Fatalf("samples of a deleted bucket stay: %+v", samples)
 	}
-	if !strings.Contains(out, "deleted bucket helios-blog: 12 file(s), 4.0 GB") {
+	if !strings.Contains(out, "deleted bucket helios-blog: 5 file(s)") {
 		t.Fatalf("output: %s", out)
 	}
 }
@@ -344,6 +367,7 @@ func TestARemovedAppsBucketIsDeletedOnlyAfterThirtyDays(t *testing.T) {
 func TestTheSweepsPlanNamesWhatItDeletes(t *testing.T) {
 	f := newStorageFixture(t)
 	f.removed("blog", storageDay)
+	f.localRemainder("blog")
 	f.removed("shop", storageDay.Add(10*24*time.Hour))
 	plan := func() string {
 		t.Helper()
@@ -447,7 +471,12 @@ func TestAKeptBucketNeverExpiresAndCanStillBePurged(t *testing.T) {
 	if got := f.tombstone("blog"); got == nil || got.Problem != "" {
 		t.Fatalf("a kept bucket is reported as a problem: %+v", got)
 	}
-	// Keeping cancels the expiry; it does not take away the way to delete.
+	// A keep never authorizes deletion of an intact repository. If only
+	// recorded snapshots remain, an explicit purge can finish the cleanup.
+	if _, err := f.run(StoragePurgeKind, StorageAppInput{App: "blog"}); err == nil {
+		t.Fatal("purge accepted repository files with no local capture record")
+	}
+	f.localRemainder("blog")
 	if out, err := f.run(StoragePurgeKind, StorageAppInput{App: "blog"}); err != nil {
 		t.Fatal(err, out)
 	}
@@ -459,6 +488,7 @@ func TestAKeptBucketNeverExpiresAndCanStillBePurged(t *testing.T) {
 func TestPurgeDeletesARemovedAppsBucketNow(t *testing.T) {
 	f := newStorageFixture(t)
 	f.removed("blog", storageDay)
+	f.localRemainder("blog")
 	f.now = storageDay.Add(2 * time.Hour)
 	plan, err := StoragePurge{f.watch}.Plan(context.Background(), json.RawMessage(`{"app":"blog"}`))
 	if err != nil {
@@ -520,6 +550,7 @@ func TestAnyDoubtHoldsTheBucket(t *testing.T) {
 			f.bucket("other-blog", 1<<30, storageDay.Add(-time.Hour))
 		}, "the storage prefix changed since blog was removed"},
 		{"a deletion that fails part way", func(f *storageFixture) {
+			f.localRemainder("blog")
 			f.account.deleteErr = map[string]error{"helios-blog": errors.New("storage answered HTTP 503")}
 		}, "deleting it did not finish after 2 file(s)"},
 		// Another machine shares the account and the prefix and runs a blog
@@ -605,7 +636,7 @@ func TestABucketHoldingTheSnapshotOfARunThatFailedAfterWritingItStillExpires(t *
 	f.removed("blog", storageDay)
 	failedRun(f, state.BackupRunBackup, abandoned)
 	failedRun(f, releaseCheckpointRun, checkpoint)
-	f.holds("helios-blog", snapshotOf("vps", "blog"), abandoned, checkpoint)
+	f.snapshotRemainder("helios-blog", snapshotOf("vps", "blog"), abandoned, checkpoint)
 	f.now = due
 	if out, err := f.sweep(); err != nil || f.tombstone("blog") != nil {
 		t.Fatalf("the sweep: %v, tombstone %+v\n%s", err, f.tombstone("blog"), out)
@@ -619,7 +650,7 @@ func TestABucketHoldingTheSnapshotOfARunThatFailedAfterWritingItStillExpires(t *
 	f.removed("blog", storageDay)
 	failedRun(f, state.BackupRunBackup, "")
 	failedRun(f, releaseCheckpointRun, "")
-	f.holds("helios-blog", snapshotOf("vps", "blog"), abandoned, checkpoint)
+	f.snapshotRemainder("helios-blog", snapshotOf("vps", "blog"), abandoned, checkpoint)
 	f.now = due
 	out, err := f.sweep()
 	if got := f.tombstone("blog"); err != nil || len(f.account.deleted) != 0 || got == nil || !strings.Contains(got.Problem, "2 of its 3 snapshot(s) are not on record as made by this machine") {
@@ -666,26 +697,27 @@ func TestPurgeRightAfterARemovalLeavesAnotherMachinesBackups(t *testing.T) {
 	if len(f.account.deleted) != 0 || f.account.buckets["helios-blog"] == nil {
 		t.Fatalf("purge deleted a bucket another machine backs up to: %v", f.account.deleted)
 	}
-	// Once the other machine's snapshot is gone, the same purge goes through.
-	f.holds("helios-blog", snapshotOf("vps", "blog"))
+	// After the provider removes the foreign snapshot and unverified files,
+	// only the local capture remains.
+	f.snapshotRemainder("helios-blog", snapshotOf("vps", "blog"))
 	if out, err := f.run(StoragePurgeKind, StorageAppInput{App: "blog"}); err != nil || f.account.buckets["helios-blog"] != nil {
 		t.Fatalf("purge of this machine's own bucket: %v\n%s", err, out)
 	}
 }
 
-// A deletion that stops part way has already deleted the repository's
-// config, so restic could no longer open it. The bucket's own listing still
-// says whose snapshots are left, and the next night finishes the job.
+// A deletion of locally recorded snapshot versions can stop part way. The
+// next night reads the remaining versions before continuing.
 func TestAnInterruptedDeletionCarriesOn(t *testing.T) {
 	f := newStorageFixture(t)
 	f.removed("blog", storageDay)
+	f.localRemainder("blog")
 	f.account.deleteErr = map[string]error{"helios-blog": errors.New("storage answered HTTP 503")}
 	f.now = storageDay.Add(BucketExpiry)
 	if out, err := f.sweep(); err != nil || !strings.Contains(f.tombstone("blog").Problem, "the next sweep carries on") {
 		t.Fatal(err, out)
 	}
 	if left := f.account.buckets["helios-blog"].keys; slices.Contains(left, "config") || !slices.Contains(left, "snapshots/"+snapshotOf("vps", "blog")) {
-		t.Fatalf("the fixture did not stop after the config: %v", left)
+		t.Fatalf("the interrupted deletion lost the remaining local snapshot: %v", left)
 	}
 	// While it waits, another machine initialises a repository in what is
 	// left and backs up into it. That stops the deletion for good.
@@ -710,6 +742,7 @@ func TestAnInterruptedDeletionCarriesOn(t *testing.T) {
 func TestASnapshotThatArrivesDuringTheDeletionStopsIt(t *testing.T) {
 	f := newStorageFixture(t)
 	f.removed("blog", storageDay)
+	f.localRemainder("blog")
 	f.account.buckets["helios-blog"].arrives = "snapshots/" + snapshotOf("other", "blog")
 	f.now = storageDay.Add(BucketExpiry)
 	out, err := f.sweep()
@@ -730,13 +763,13 @@ func TestBucketExpiryRequiresAFullLocalSnapshotID(t *testing.T) {
 	id := snapshotOf("vps", app)
 	f.ran(app, state.BackupRunBackup, id[:8])
 	f.tombstoned(app, storageDay)
-	f.holds(bucket, id)
+	f.snapshotRemainder(bucket, id)
 	f.now = storageDay.Add(30 * 24 * time.Hour)
 	if out, err := f.sweep(); err != nil {
 		t.Fatal(err, out)
 	}
 	left := f.account.buckets[bucket]
-	if left == nil || !slices.Equal(left.keys, repository(id)) || f.tombstone(app) == nil {
+	if left == nil || !slices.Equal(left.keys, []string{"snapshots/" + id}) || f.tombstone(app) == nil {
 		t.Fatalf("short record authorized expiry: bucket %+v, tombstone %+v", left, f.tombstone(app))
 	}
 	f.ran(app, state.BackupRunBackup, id)
@@ -762,10 +795,10 @@ func TestPurgePreservesSnapshotsSharingAHistoricalShortID(t *testing.T) {
 			f.ran(app, state.BackupRunBackup, mine)
 			f.tombstoned(app, storageDay)
 			if tc.late {
-				f.holds(bucket, mine)
+				f.snapshotRemainder(bucket, mine)
 				f.account.buckets[bucket].arrives = "snapshots/" + tc.foreign
 			} else {
-				f.holds(bucket, mine, tc.foreign)
+				f.snapshotRemainder(bucket, mine, tc.foreign)
 			}
 			// After an interrupted purge only the foreign snapshot may remain.
 			// The same short record must not authorize a retry either.
@@ -775,7 +808,7 @@ func TestPurgePreservesSnapshotsSharingAHistoricalShortID(t *testing.T) {
 				if err == nil || left == nil || !slices.Contains(left.keys, "snapshots/"+tc.foreign) || f.tombstone(app) == nil {
 					t.Fatalf("purge %d: bucket %+v, tombstone %+v, error %v", attempt, left, f.tombstone(app), err)
 				}
-				if !tc.late && !slices.Equal(left.keys, repository(mine, tc.foreign)) {
+				if !tc.late && !slices.Equal(left.keys, []string{"snapshots/" + mine, "snapshots/" + tc.foreign}) {
 					t.Fatalf("initial listing contained a foreign snapshot yet files were deleted: %v", left.keys)
 				}
 			}
@@ -799,12 +832,12 @@ func TestABucketThatWillNotExpireSaysSoBeforeItsDay(t *testing.T) {
 	if out, err := f.sweep(); err != nil || f.tombstone("blog").Problem == "" {
 		t.Fatalf("an unread night cleared the hold: %v\n%s", err, out)
 	}
-	// The other machine's snapshot goes, and so does the hold.
+	// The foreign snapshot is gone, but the other repository files still need review.
 	f.account.usageErr = nil
 	f.holds("helios-blog", snapshotOf("vps", "blog"))
 	f.now = f.now.Add(24 * time.Hour)
-	if out, err := f.sweep(); err != nil || f.tombstone("blog").Problem != "" || len(f.account.deleted) != 0 {
-		t.Fatalf("the hold outlived its cause, or the bucket went early: %v\n%s", err, out)
+	if out, err := f.sweep(); err != nil || !strings.Contains(f.tombstone("blog").Problem, "storage provider") || strings.Contains(f.tombstone("blog").Problem, "are not on record as made by this machine") || len(f.account.deleted) != 0 {
+		t.Fatalf("the hold did not reflect the remaining files: %v\n%s", err, out)
 	}
 	// A kept bucket is never examined: it is not going anywhere.
 	f.holds("helios-blog", snapshotOf("other", "blog"))
@@ -820,6 +853,7 @@ func TestABucketThatWillNotExpireSaysSoBeforeItsDay(t *testing.T) {
 func TestAHeldBucketIsReleasedOrKept(t *testing.T) {
 	f := newStorageFixture(t)
 	f.removed("blog", storageDay)
+	f.localRemainder("blog")
 	f.account.deleteErr = map[string]error{"helios-blog": errors.New("storage answered HTTP 503")}
 	f.now = storageDay.Add(BucketExpiry)
 	if out, err := f.sweep(); err != nil || f.tombstone("blog").Problem == "" {
@@ -1110,13 +1144,13 @@ func TestARecoveredMachinesBackupsAreNotThisMachinesToDelete(t *testing.T) {
 	}
 }
 
-// A purge ahead of the 30 days that stops part way has already deleted the
-// repository's config. The sweep is not due to finish it, and must not take
+// A purge of snapshot-only remains ahead of the 30 days may stop part way. The sweep is not due to finish it, and must not take
 // what is left for healthy backups with a date.
 func TestAPurgeThatStoppedIsNotForgotten(t *testing.T) {
 	for _, kept := range []bool{false, true} {
 		f := newStorageFixture(t)
 		f.removed("blog", storageDay)
+		f.localRemainder("blog")
 		if kept {
 			if out, err := f.run(StorageKeepKind, StorageAppInput{App: "blog"}); err != nil {
 				t.Fatal(err, out)
@@ -1193,6 +1227,7 @@ func TestASnapshotIsCountedOnceHoweverManyVersionsOfItThereAre(t *testing.T) {
 func TestKeepingAHalfDeletedBucketDoesNotHideIt(t *testing.T) {
 	f := newStorageFixture(t)
 	f.removed("blog", storageDay)
+	f.localRemainder("blog")
 	f.account.deleteErr = map[string]error{"helios-blog": errors.New("storage answered HTTP 503")}
 	f.now = storageDay.Add(2 * time.Hour)
 	if out, err := f.run(StoragePurgeKind, StorageAppInput{App: "blog"}); err == nil {
@@ -1258,6 +1293,7 @@ func TestAKeptBucketsRecordIsOnlyEverAnUnfinishedDeletion(t *testing.T) {
 		t.Helper()
 		f := newStorageFixture(t)
 		f.removed("blog", storageDay)
+		f.localRemainder("blog")
 		f.account.deleteErr = map[string]error{"helios-blog": errors.New("storage answered HTTP 503")}
 		f.now = storageDay.Add(2 * time.Hour)
 		if out, err := f.run(StoragePurgeKind, StorageAppInput{App: "blog"}); err == nil {
@@ -1339,7 +1375,7 @@ func TestTheStorageWatchUsesTheWholeBucketAndAccountIdentity(t *testing.T) {
 				t.Fatal(err)
 			}
 			f.bucket(bucket, 100, storageDay)
-			f.holds(bucket, snapshot)
+			f.snapshotRemainder(bucket, snapshot)
 			f.now = storageDay.Add(31 * 24 * time.Hour)
 			if out, err := f.sweep(); err != nil {
 				t.Fatal(err, out)
@@ -1348,7 +1384,7 @@ func TestTheStorageWatchUsesTheWholeBucketAndAccountIdentity(t *testing.T) {
 				t.Helper()
 				left := f.account.buckets[bucket]
 				hold := f.tombstone(app)
-				if left == nil || !slices.Equal(left.keys, repository(snapshot)) || hold == nil || hold.Problem == "" {
+				if left == nil || !slices.Equal(left.keys, []string{"snapshots/" + snapshot}) || hold == nil || hold.Problem == "" {
 					t.Fatalf("bucket %s after ownership check: %+v, tombstone %+v", bucket, left, hold)
 				}
 			}

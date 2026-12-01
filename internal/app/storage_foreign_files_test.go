@@ -17,6 +17,7 @@ func TestPurgePreservesFilesOutsideTheResticLayout(t *testing.T) {
 			t.Run(key+"/"+arrival, func(t *testing.T) {
 				f := newStorageFixture(t)
 				f.removed(app, storageDay)
+				f.localRemainder(app)
 				b := f.account.buckets[bucket]
 				if arrival == "in inventory" {
 					b.keys = append(b.keys, key)

@@ -28,8 +28,7 @@ import (
 // so. The watch is three operations over the same records:
 //
 //   - StorageSweepKind runs every night after the backups. It records how
-//     large each bucket is and deletes the buckets of removed apps whose 30
-//     days are up.
+//     large each bucket is and checks for eligible buckets at 30 days.
 //   - StorageKeepKind cancels one bucket's expiry.
 //   - StoragePurgeKind deletes one removed app's bucket now.
 //
@@ -39,11 +38,9 @@ import (
 // buckets nobody uses. So "no app here uses it" is never a reason to delete
 // anything. A bucket is deleted only when this machine holds a tombstone
 // for it, which `helios remove` alone records, only while every check in
-// tombstoneVerdict still holds, and only when every snapshot in it is one
-// this machine recorded making (see ownership). A tombstone says this
-// machine gave the app up; the snapshots say whose backups the bucket
-// holds, and only that makes the bucket this machine's to delete. Anything
-// this machine cannot read or does not recognise stays, and says why.
+// tombstoneVerdict still holds, and only when every object is a snapshot
+// this machine recorded making (see ownership). The store records no
+// writer for repository packs or metadata. Those require provider review.
 const (
 	// StorageSweepKind is the nightly pass: sample every bucket, then expire
 	// the buckets of removed apps.
@@ -55,18 +52,16 @@ const (
 )
 
 // BucketExpiry is how long the bucket of a removed app stays before the
-// nightly sweep deletes it. A month is long enough to notice that an app
-// was removed by mistake and bring it back from its backups, and short
-// enough that a removed app stops costing anything by the second bill.
+// nightly sweep may delete it. A month gives the operator time to notice
+// an accidental removal and restore the app.
 const BucketExpiry = 30 * 24 * time.Hour
 
 // bucketWriteSlack is how long after a removal an upload still counts as
 // the removed app's own. The removal is recorded when its last step ends,
 // after anything of the app could write; an hour covers a clock that
 // differs between this machine and the object store. Any upload later than
-// that came from somewhere else, and the bucket is then in use. This only
-// catches a writer that is still writing; whose the contents are is settled
-// before it, by the snapshots.
+// that indicates the bucket is still in use. Earlier timestamps do not
+// establish ownership. The separate capture-receipt check still applies.
 const bucketWriteSlack = time.Hour
 
 // snapshotRunKinds are the backup run kinds that write a snapshot into an
@@ -435,9 +430,8 @@ type tombstoneFacts struct {
 //  5. The 30 days are not up, or the expiry was cancelled.
 //
 // Two more checks need the bucket's contents, and the deletion makes them
-// itself as it reads the bucket: every snapshot in it must be one this
-// machine made (ownership), and nothing may have been uploaded after the
-// removal.
+// itself as it reads the bucket: the only objects allowed are snapshots
+// this machine recorded making, and every upload must pass the cutoff.
 func tombstoneVerdict(t state.StorageTombstone, f tombstoneFacts) (int, string) {
 	switch {
 	case t.Moved:
@@ -618,7 +612,7 @@ func (s *storageSession) settle(ctx, budget context.Context, t state.StorageTomb
 const snapshotKeys = "snapshots/"
 
 // repositoryConfig is the file a restic repository cannot be opened
-// without. It is the first to go when a bucket is deleted.
+// without. Its absence exposes a deletion that stopped partway.
 const repositoryConfig = "config"
 
 // notThisMachines is why a bucket's contents are not this machine's to
@@ -679,6 +673,8 @@ func resticRepositoryFile(key string) bool {
 	return false
 }
 
+const unprovenRepositoryFiles = "this machine records its snapshot IDs but cannot verify who wrote the remaining repository files; intact repositories need review at the storage provider"
+
 func (o *owned) key(key string) error {
 	id, snapshot := strings.CutPrefix(key, snapshotKeys)
 	switch {
@@ -689,10 +685,11 @@ func (o *owned) key(key string) error {
 			}
 			o.foreignFile = true
 		}
-		if !o.read {
-			o.others++
-			o.config = o.config || key == repositoryConfig
+		if o.read {
+			return &notThisMachines{unprovenRepositoryFiles}
 		}
+		o.others++
+		o.config = o.config || key == repositoryConfig
 	case o.made[id]:
 		if !o.read {
 			o.seen[id] = false
@@ -722,7 +719,11 @@ func (o *owned) whole() error {
 		// A deletion that was interrupted cannot look like this: unfinished
 		// uploads go first, then the files in the order of their names, of
 		// which the snapshots are the last.
-		return &notThisMachines{"it holds files but no snapshot, so nothing in it can be told to be this machine's"}
+		return &notThisMachines{"it holds files but no snapshot, so nothing in it can be told to be this machine's; review the bucket at the storage provider"}
+	case o.others > 0:
+		// Another writer can upload a pack without ever committing a
+		// snapshot. Its name and age cannot identify who wrote it.
+		return &notThisMachines{unprovenRepositoryFiles}
 	}
 	return nil
 }
@@ -735,9 +736,9 @@ func shortID(id string) string {
 }
 
 // ownership returns what decides whether a bucket's contents are this
-// machine's to delete: every snapshot in it must be one a backup, a move's
-// capture or a release checkpoint on this machine recorded making, which a
-// run does the moment restic returns the snapshot's id, whether or not it
+// machine's to delete. Every object must be the snapshot of a backup, a move's
+// capture or a release checkpoint on this machine. Each
+// run records the snapshot ID as soon as restic returns it, whether or not it
 // then succeeds. A run a machine recovery copied from another machine's
 // state is not such a record. The runs of a removed app are kept, so the
 // record outlives the app. With no such record at all it returns why the
