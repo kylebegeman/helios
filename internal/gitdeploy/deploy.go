@@ -45,8 +45,8 @@ func ThroughDaemon(socket string) Deployer {
 // shows them without a terminal. signer is who signed commit, for an app
 // that deploys only signed commits. It reports whether the deploy
 // succeeded.
-func Deploy(ctx context.Context, d Deployer, source, commit, signer string, out io.Writer) (bool, error) {
-	in := app.DeployInput{Source: source, Revision: app.NewRevision(time.Now()), Commit: commit, Signer: signer}
+func Deploy(ctx context.Context, d Deployer, appName, source, commit, signer string, out io.Writer) (bool, error) {
+	in := app.DeployInput{ExpectedApp: appName, Source: source, Revision: app.NewRevision(time.Now()), Commit: commit, Signer: signer}
 	r := ui.New(out, false, false)
 	receipt, err := d(ctx, in, r.Event)
 	if err != nil {
@@ -163,7 +163,7 @@ func deployTree(ctx context.Context, appName, dir, commit, signer string, out io
 		fmt.Fprintf(out, "helios: %v\n", err)
 		return 1
 	}
-	ok, err := Deploy(ctx, d, dir, commit, signer, out)
+	ok, err := Deploy(ctx, d, appName, dir, commit, signer, out)
 	if errors.Is(err, api.ErrDisconnected) {
 		fmt.Fprintf(out, "helios: %v; the daemon finishes the deploy on its own\n", err)
 		return 1

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -57,5 +58,17 @@ func TestExecAndRunRejectExtraWorkloadArguments(t *testing.T) {
 				t.Fatalf("extra workload argument was not rejected: %d %s", code, stderr)
 			}
 		})
+	}
+}
+
+func TestLocalDeployShowsElevatedWorkloadsForReview(t *testing.T) {
+	source := t.TempDir()
+	m := "app: site\nworkloads: {worker: {kind: worker, image: fixture, capabilities: [NET_BIND_SERVICE]}}\n"
+	if err := os.WriteFile(filepath.Join(source, "helios.yaml"), []byte(m), 0600); err != nil {
+		t.Fatal(err)
+	}
+	out, stderr, code := run(t, t.TempDir(), "deploy", source, "--plan")
+	if code != 0 || !strings.Contains(out, "worker (NET_BIND_SERVICE)") || !strings.Contains(out, "plan digest") {
+		t.Fatalf("operator plan: %d %s %s", code, out, stderr)
 	}
 }

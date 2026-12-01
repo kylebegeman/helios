@@ -454,6 +454,14 @@ func deployCapturePlan(ctx context.Context, d Deploy, in DeployInput, m *manifes
 		selected = manifest.FileName
 	}
 	change := fmt.Sprintf("capture approved source %s for %s, manifest %q (%s), commit %q, signer %q", hash, m.App, selected, manifestDigest(m), commit, in.Signer)
+	// Bind the positive grant to the plan as well as the journal input.
+	// Recovery must not infer it from a field an older planner ignored.
+	if in.AllowElevated {
+		change += ", host operator authority"
+		if elevated := elevatedWorkloads(m); elevated != "" {
+			change += " for elevated workloads " + elevated
+		}
+	}
 	for _, role := range sortedKeys(pins) {
 		pin := pins[role]
 		change += fmt.Sprintf(", restore %s from %q (%d bytes, sha256 %s)", role, pin.Path, pin.Size, pin.SHA256)
