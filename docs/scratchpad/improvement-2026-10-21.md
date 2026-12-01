@@ -374,7 +374,7 @@ repairs.
 
 ## Opportunities
 
-These remain unimplemented proposals. Existing schema, targets/bootstrap,
+These were proposals at the October review. Existing schema, targets/bootstrap,
 previews, rehearsals, safe moves and machine recovery were verified as existing
 capabilities. A fleet dashboard remains tabled for the current two-machine
 estate. The cron-admission proposal was implemented and is not a backlog item.
@@ -396,6 +396,27 @@ estate. The cron-admission proposal was implemented and is not a backlog item.
 | **APP-RESTORE-PROGRESS: Durable ordinary-restore retries** | Ordinary restore already pins its snapshot, uses `kernel.Resume` and skips completed journal steps. The gap is replaying an unfinished step that already wrote data, or starting another restore against partial data. Operation-owned per-volume progress could explain and safely resume those cases. | Large / High | Ownership markers, compatibility design and real PostgreSQL/storage proof. Must distinguish prior user data from this operation's partial data. Strong long-term reliability investment. |
 | **GD-O04: Durable webhook delivery identity** | Per-app running/pending state is in memory; no delivery ID is tracked. Pushes coalesce and execution fetches the newest branch commit. Link authenticated delivery IDs durably to existing deployment receipts so restarts/redelivery can report the attempt, while preserving that coalescing policy. | Medium / High | Schema authorization, dedupe-retention and retry policy. Must preserve explicit retry after genuine failure. Unlocks clearer delivery diagnostics. |
 | **OPS-RECOVERY: Scheduled whole-machine recovery proof** | Recovery, private rehearsal and disposable targets already exist but production-provider acceptance remains separate. An opt-in isolated proof could restore a selected snapshot, run checks, retain a receipt and tear down the target. The operator would know the age of the last successful recovery, not only the last backup. | Large / High | Explicit infrastructure/cost/credential policy and representative storage/images. Strongest long-term operational investment; connects existing capabilities without a fleet dashboard. |
+
+### December follow-up
+
+OBS-02 now saves local evidence when every incident opens. BOOT-O1 verifies
+the staged binary before publication. See [incident review](../operations/incident-review.md)
+and [named targets and bootstrap](../features/targets-and-bootstrap.md).
+
+**CORE-O1 needs a legacy-cache ownership decision.** An upload can land under
+one `--state-dir` while the daemon selected by `--socket` records its operation
+in another journal. The cache stores only the bytes and checksum-derived name.
+In a two-directory fixture, a dry run that scanned the upload directory marked
+an interrupted upgrade's binary for removal. The owning daemon can be offline,
+and a new upload of identical bytes returns the same path.
+
+For new uploads, give the cache a separate namespace and durably register the
+consuming journal before handing off a path. Cleanup can then check registered
+journals, recovery reservations and upgrade checkpoints under lock. An
+unavailable owner holds the object. Show sizes and reasons in a default dry
+run, with a seven-day grace period after last use. For existing objects, either
+retain them indefinitely or authorize a migration that inventories every
+consuming journal and checkpoint before enabling deletion for that cache.
 
 Remaining quick wins are acceptance-corpus additions as new manifest options
 land. Keeping the existing recovery path proven has greater immediate return
