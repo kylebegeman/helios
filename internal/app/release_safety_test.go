@@ -252,6 +252,9 @@ func TestCheckpointRestoreRetainsAuthorityHistoryAndReplaysPartialDataUnderFence
 	ctx := context.Background()
 	store := releaseTestStore(t)
 	m := releaseTestManifest()
+	w := m.Workloads["web"]
+	w.Secrets = []string{"TOKEN"}
+	m.Workloads["web"] = w
 	now := time.Now().UTC().Truncate(time.Millisecond)
 	sec := newSecrets(t)
 	original, err := sec.Set(m.App, "TOKEN", "original-value")
@@ -269,6 +272,7 @@ func TestCheckpointRestoreRetainsAuthorityHistoryAndReplaysPartialDataUnderFence
 	store.Activate(ctx, m.App, current.ID, now.Add(time.Minute))
 	sec.Set(m.App, "TOKEN", "candidate-value")
 	snapshot := strings.Repeat("a", 64)
+	recordLocalCapture(t, store, m.App, releaseCheckpointRun, snapshot, now.Add(time.Minute))
 	boundary := state.ReleaseBoundary{App: m.App, Revision: current.ID, PreviousRevision: target.ID, Compatibility: manifest.DataRestoreRequired, Snapshot: snapshot, StartedAt: now.Add(time.Minute)}
 	store.BeginReleaseBoundary(ctx, boundary)
 	store.FinishReleaseBoundary(ctx, m.App, current.ID, state.ReleaseFailed, "partial writes", now.Add(2*time.Minute))
@@ -294,7 +298,7 @@ func TestCheckpointRestoreRetainsAuthorityHistoryAndReplaysPartialDataUnderFence
 			c.ExitAfter = 1
 			switch c.Cmd[0] {
 			case "snapshots":
-				c.Logs = `[{"id":"` + snapshot + `","short_id":"aaaaaaaa","time":"2026-10-10T00:00:00Z","summary":{"total_files_processed":1,"total_bytes_processed":12}}]`
+				c.Logs = `[{"id":"` + snapshot + `","short_id":"aaaaaaaa","time":"` + now.Add(time.Minute).Format(time.RFC3339Nano) + `","summary":{"total_files_processed":1,"total_bytes_processed":12}}]`
 			case "stats":
 				counted = true
 			case "restore":
