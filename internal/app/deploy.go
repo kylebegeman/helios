@@ -29,6 +29,7 @@ import (
 	"github.com/kylebegeman/helios/internal/integration"
 	"github.com/kylebegeman/helios/internal/kernel"
 	"github.com/kylebegeman/helios/internal/manifest"
+	"github.com/kylebegeman/helios/internal/publicwatch"
 	"github.com/kylebegeman/helios/internal/secrets"
 	"github.com/kylebegeman/helios/internal/state"
 )
@@ -117,6 +118,9 @@ func (d Deploy) Plan(ctx context.Context, raw json.RawMessage) (*kernel.Plan, er
 	}
 	var m *manifest.Manifest
 	if cached != nil {
+		if op := kernel.OperationID(ctx); op != "" && cached.Operation != op {
+			return nil, errors.New("captured deploy source belongs to another operation")
+		}
 		m = &cached.Manifest
 	} else {
 		m, err = manifest.LoadFile(in.Source, name)
@@ -156,6 +160,10 @@ func (d Deploy) Plan(ctx context.Context, raw json.RawMessage) (*kernel.Plan, er
 	if err := CheckDeploySecretsFrom(m, d.Secrets, in.SecretsFrom); err != nil {
 		return nil, err
 	}
+	pins, err := planDeployRestores(ctx, in.Restore, m, cached)
+	if err != nil {
+		return nil, err
+	}
 	commit := in.Commit
 	var sourceHash string
 	if cached != nil {
@@ -170,6 +178,9 @@ func (d Deploy) Plan(ctx context.Context, raw json.RawMessage) (*kernel.Plan, er
 				if got != sourceHash {
 					return nil, errors.New("captured deploy source changed; refusing operation recovery")
 				}
+				if _, err := pins.inputs(ctx, filepath.Join(filepath.Dir(captured), "restore")); err != nil {
+					return nil, err
+				}
 			} else if !errors.Is(err, os.ErrNotExist) {
 				return nil, err
 			}
@@ -183,7 +194,7 @@ func (d Deploy) Plan(ctx context.Context, raw json.RawMessage) (*kernel.Plan, er
 			return nil, err
 		}
 	}
-	return deployCapturePlan(ctx, d, in, m, commit, sourceHash)
+	return deployCapturePlan(ctx, d, in, m, commit, sourceHash, pins)
 }
 
 // buildFrom says images come from a source directory; nil means they are
@@ -192,7 +203,8 @@ type buildFrom struct {
 	source      string
 	commit      string
 	signer      string
-	restore     Restore
+	restore     Restore // Original paths for the plan note.
+	restorePins deployRestorePins
 	secretsFrom string
 }
 
@@ -813,20 +825,59 @@ func checkTimeout(c manifest.Check) time.Duration {
 	return 10 * time.Second
 }
 
-// RunCheck performs one manifest check against the live URL, through the
-// edge, the way the watcher does between deploys.
-func RunCheck(ctx context.Context, c manifest.Check) error { return runCheck(ctx, c) }
+// RunCheck probes an operator-configured peer URL.
+func RunCheck(ctx context.Context, c manifest.Check) error {
+	return runCheckWithTransport(ctx, c, publicTransport(c.URL))
+}
+
+// PublicWatchProblem checks a registered watch and returns a diagnostic safe
+// to persist and deliver. Redirects must also name public watch URLs.
+func PublicWatchProblem(ctx context.Context, raw string) string {
+	if publicwatch.Validate(raw) != nil {
+		return publicwatch.Disabled
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, raw, nil)
+	if err != nil {
+		return publicwatch.Failed
+	}
+	transport := publicTransport(raw)
+	defer transport.CloseIdleConnections()
+	c := manifest.Check{URL: raw}
+	within := checkTimeout(c)
+	client := &http.Client{Timeout: within, Transport: transport, CheckRedirect: publicWatchRedirect}
+	err = evaluateCheck(c, client, req, within)
+	switch {
+	case err == nil:
+		return ""
+	case errors.Is(err, context.DeadlineExceeded):
+		return publicwatch.TimedOut
+	}
+	var status checkStatus
+	if errors.As(err, &status) {
+		return publicwatch.Status(status.code)
+	}
+	return publicwatch.Failed
+}
+
+type checkStatus struct{ code, want int }
+
+func (s checkStatus) Error() string {
+	return fmt.Sprintf("answered %d %s, want %d", s.code, http.StatusText(s.code), s.want)
+}
 
 // runCheck performs one manifest check against the live URL, through the
 // edge, resolving the name the way the world does.
 func runCheck(ctx context.Context, c manifest.Check) error {
+	return runCheckWithTransport(ctx, c, publicTransport(""))
+}
+
+func runCheckWithTransport(ctx context.Context, c manifest.Check, transport *http.Transport) error {
+	defer transport.CloseIdleConnections()
 	within := checkTimeout(c)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.URL, nil)
 	if err != nil {
 		return err
 	}
-	transport := publicTransport()
-	defer transport.CloseIdleConnections()
 	return evaluateCheck(c, &http.Client{Timeout: within, Transport: transport}, req, within)
 }
 
@@ -885,7 +936,7 @@ func evaluateCheck(c manifest.Check, client *http.Client, req *http.Request, wit
 		want = http.StatusOK
 	}
 	if resp.StatusCode != want {
-		return fmt.Errorf("check %s: answered %s, want %d", c.URL, resp.Status, want)
+		return fmt.Errorf("check %s: %w", c.URL, checkStatus{resp.StatusCode, want})
 	}
 	if c.Contains != "" && !strings.Contains(string(body), c.Contains) {
 		return fmt.Errorf("check %s: the page doesn't contain %q", c.URL, c.Contains)
@@ -962,7 +1013,7 @@ func revertSwitch(ctx context.Context, store *state.Store, sec *secrets.Store, c
 
 // sourceCommit reads the source's git commit, when it is a checkout.
 func sourceCommit(ctx context.Context, source string) string {
-	out, err := exec.CommandContext(ctx, "git", "-C", source, "rev-parse", "--short=12", "HEAD").Output()
+	out, err := exec.CommandContext(ctx, "git", "-C", source, "rev-parse", "--verify", "HEAD^{commit}").Output()
 	if err != nil {
 		return ""
 	}
@@ -1118,13 +1169,6 @@ func (r Rollback) Plan(ctx context.Context, raw json.RawMessage) (*kernel.Plan, 
 		plan.Steps = append([]kernel.Step{rollbackCheckpointStep(r.Deploy, rev, *checkpoint)}, plan.Steps...)
 	}
 	return plan, nil
-}
-
-// publicTransport resolves names the way the world does, through a public
-// resolver, so a check isn't fooled by the machine's own cache.
-func publicTransport() *http.Transport {
-	dialer := &net.Dialer{Timeout: 10 * time.Second, Resolver: edge.PublicResolver}
-	return &http.Transport{DialContext: dialer.DialContext, TLSHandshakeTimeout: 10 * time.Second}
 }
 
 // secretsFor returns the values a revision runs with: the current version

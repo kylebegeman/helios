@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/kylebegeman/helios/internal/incident"
 	"github.com/kylebegeman/helios/internal/state"
 )
 
@@ -48,7 +49,8 @@ type Leg struct {
 // Fanout sends each notice to every leg that carries its severity, all
 // at once, so a slow or broken leg never holds back another.
 type Fanout struct {
-	Legs []Leg
+	Legs    []Leg
+	sources *incident.Sources
 	// Ledger remembers which legs have had an incident's notice, so a
 	// retry goes only to the ones that missed it. Nil remembers nothing.
 	Ledger *Ledger
@@ -86,6 +88,9 @@ func (e *DeliveryError) Partial() bool { return len(e.Delivered) > 0 }
 // Notify implements Notifier. It returns nil once every leg that carries
 // the notice has it, and a *DeliveryError otherwise.
 func (f *Fanout) Notify(ctx context.Context, n Notice) error {
+	if f.sources != nil {
+		n = prepareNotice(ctx, *f.sources, n)
+	}
 	now := time.Now().UTC()
 	if f.Now != nil {
 		now = f.Now()

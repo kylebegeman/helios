@@ -21,6 +21,7 @@ import (
 	"github.com/kylebegeman/helios/internal/docker"
 	"github.com/kylebegeman/helios/internal/edge"
 	"github.com/kylebegeman/helios/internal/manifest"
+	"github.com/kylebegeman/helios/internal/publicwatch"
 	"github.com/kylebegeman/helios/internal/state"
 )
 
@@ -459,7 +460,7 @@ func (p *Prober) app(ctx context.Context, e *docker.Engine, rev state.Revision) 
 	}
 	// An app's checks can't pass while its writers are paused.
 	if pause == nil {
-		for _, err := range app.RunAppChecks(ctx, e, &m, rev.Containers, values) {
+		for _, err := range app.RunAppChecks(ctx, e, p.Store, &m, rev.Containers, values) {
 			problems = append(problems, strings.TrimPrefix(err.Error(), "check "))
 			worse(state.SeverityCritical)
 		}
@@ -727,11 +728,15 @@ func (p *Prober) watches(ctx context.Context) []Condition {
 	conditions := make([]Condition, len(watches))
 	var wg sync.WaitGroup
 	for i, w := range watches {
+		if w.Disabled {
+			conditions[i] = Condition{Key: "watch:" + w.URL, Subject: w.URL, Severity: state.SeverityWarning, Message: publicwatch.Disabled}
+			continue
+		}
 		wg.Add(1)
 		go func(i int, url string) {
 			defer wg.Done()
-			if err := app.RunCheck(ctx, manifest.Check{URL: url}); err != nil {
-				conditions[i] = Condition{Key: "watch:" + url, Subject: url, Severity: state.SeverityCritical, Message: strings.TrimPrefix(err.Error(), "check ")}
+			if problem := app.PublicWatchProblem(ctx, url); problem != "" {
+				conditions[i] = Condition{Key: "watch:" + url, Subject: url, Severity: state.SeverityCritical, Message: problem}
 			}
 		}(i, w.URL)
 	}

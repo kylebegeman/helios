@@ -276,7 +276,7 @@ func TrustOriginPull(ctx context.Context, store *state.Store, sec *secrets.Store
 	if !manifest.ValidHost(host) {
 		return false, fmt.Errorf("%q is not a host name", host)
 	}
-	cert, err := edge.ParseOriginPullCA(caPEM)
+	cert, err := edge.ParseOriginPullCAForHost(host, caPEM)
 	if err != nil {
 		return false, err
 	}

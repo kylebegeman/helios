@@ -16,6 +16,8 @@ import (
 
 	"github.com/kylebegeman/helios/internal/integration"
 	"github.com/kylebegeman/helios/internal/state"
+
+	"github.com/kylebegeman/helios/internal/httpclient"
 )
 
 // PushoverAPI is where Pushover takes messages.
@@ -76,7 +78,7 @@ func (p *PushoverNotifier) Notify(ctx context.Context, n Notice) error {
 		return err
 	}
 	if p.Store != nil {
-		_ = p.Store.RecordIntegrationUse(ctx, integration.PushoverName, "alert: "+n.Subject, time.Now().UTC())
+		_ = p.Store.RecordIntegrationUse(ctx, integration.PushoverName, n.purpose(), time.Now().UTC())
 	}
 	return nil
 }
@@ -85,7 +87,10 @@ func (p *PushoverNotifier) Notify(ctx context.Context, n Notice) error {
 // it. It is made from the machine and the incident's key, which can hold
 // a URL, so it is always safe in a path.
 func pushoverTag(n Notice) string {
-	sum := sha256.Sum256([]byte(n.Host + "\n" + n.Key))
+	sum := n.legacyWatchDigest
+	if sum == ([32]byte{}) {
+		sum = sha256.Sum256([]byte(n.Host + "\n" + n.Key))
+	}
 	return "helios-" + hex.EncodeToString(sum[:])[:20]
 }
 
@@ -145,7 +150,7 @@ const phoneTimeout = 30 * time.Second
 
 func client(c *http.Client) *http.Client {
 	if c != nil {
-		return c
+		return &http.Client{Transport: c.Transport, Jar: c.Jar, Timeout: c.Timeout, CheckRedirect: httpclient.StopAtEndpoint}
 	}
-	return &http.Client{Timeout: phoneTimeout}
+	return &http.Client{Timeout: phoneTimeout, CheckRedirect: httpclient.StopAtEndpoint}
 }

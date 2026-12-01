@@ -68,7 +68,7 @@ or integration values.
 
 ```sh
 helios host profile write staging.json \
-  --hostname staging --version 0.7.5 \
+  --hostname staging --version 0.7.29 \
   --checksum linux_arm64=<reviewed-sha256> \
   --integration storage,email
 helios host profile check staging.json
@@ -76,8 +76,11 @@ bedrock --target staging host bootstrap --profile staging.json --plan
 bedrock --target staging host bootstrap --profile staging.json --yes
 ```
 
-Use the checksum published with the selected release. Bootstrap probes the
-machine architecture and downloads the matching Linux build. For a local
+Use the checksum for the target architecture from the release’s signed
+`SHA256SUMS`. Bootstrap probes the machine architecture, verifies the
+signature with its pinned release key, and checks that the profile’s checksum
+matches the signed entry before downloading the Linux build. Download-based
+bootstrap requires a release with signed sums (0.7.16 or newer). For a local
 Linux build, use `--binary ./bin/helios-linux-arm64`; its version and bytes must
 match the profile. A development build may pin its reported development
 version and a locally reviewed checksum.

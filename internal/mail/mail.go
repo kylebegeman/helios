@@ -7,9 +7,12 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	stdmail "net/mail"
 	"net/smtp"
+	"net/textproto"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -36,14 +39,18 @@ type Message struct {
 // Send delivers a message. Port 465 speaks TLS from the start; other ports
 // start plain and upgrade with STARTTLS, which is required unless the
 // server is on this machine.
-func Send(ctx context.Context, s Server, m Message) (err error) {
+func Send(ctx context.Context, s Server, m Message) error {
+	return sendTo(ctx, s, m, net.JoinHostPort(s.Host, strconv.Itoa(s.Port)))
+}
+
+// sendTo keeps the SMTP identity used for TLS separate from the dial address.
+func sendTo(ctx context.Context, s Server, m Message, addr string) (err error) {
 	if s.Host == "" || s.Port == 0 {
 		return errors.New("no mail server configured")
 	}
 	if len(m.To) == 0 {
 		return errors.New("no recipients")
 	}
-	addr := net.JoinHostPort(s.Host, strconv.Itoa(s.Port))
 	dialer := &net.Dialer{Timeout: 15 * time.Second}
 	var conn net.Conn
 	tlsConfig := &tls.Config{ServerName: s.Host, MinVersion: tls.VersionTLS12}
@@ -53,7 +60,7 @@ func Send(ctx context.Context, s Server, m Message) (err error) {
 		conn, err = dialer.DialContext(ctx, "tcp", addr)
 	}
 	if err != nil {
-		return fmt.Errorf("mail server %s: %w", addr, err)
+		return fmt.Errorf("connect to mail server %s: %w", addr, smtpError(err))
 	}
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
 	defer stop()
@@ -70,16 +77,16 @@ func Send(ctx context.Context, s Server, m Message) (err error) {
 	c, err := smtp.NewClient(conn, s.Host)
 	if err != nil {
 		conn.Close()
-		return fmt.Errorf("mail server %s: %w", addr, err)
+		return fmt.Errorf("mail server %s greeting: %w", addr, smtpError(err))
 	}
 	defer c.Close()
 	if err := c.Hello(clientName()); err != nil {
-		return fmt.Errorf("mail server %s: %w", addr, err)
+		return fmt.Errorf("mail server %s hello: %w", addr, smtpError(err))
 	}
 	if s.Port != 465 {
 		if ok, _ := c.Extension("STARTTLS"); ok {
 			if err := c.StartTLS(tlsConfig); err != nil {
-				return fmt.Errorf("mail server %s: STARTTLS: %w", addr, err)
+				return fmt.Errorf("mail server %s: STARTTLS: %w", addr, smtpError(err))
 			}
 		} else if !loopback(s.Host) {
 			return fmt.Errorf("mail server %s doesn't offer STARTTLS; refusing to send in the clear", addr)
@@ -87,31 +94,57 @@ func Send(ctx context.Context, s Server, m Message) (err error) {
 	}
 	if s.User != "" {
 		if err := c.Auth(auth(s)); err != nil {
-			return fmt.Errorf("mail server %s rejected the login: %w", addr, err)
+			return fmt.Errorf("mail server %s rejected the login: %w", addr, smtpError(err))
 		}
 	}
 	if err := c.Mail(m.From); err != nil {
-		return fmt.Errorf("mail server %s rejected the sender %s: %w", addr, m.From, err)
+		return fmt.Errorf("mail server %s rejected the sender: %w", addr, smtpError(err))
 	}
 	for _, to := range m.To {
 		if err := c.Rcpt(to); err != nil {
-			return fmt.Errorf("mail server %s rejected the recipient %s: %w", addr, to, err)
+			return fmt.Errorf("mail server %s rejected the recipient: %w", addr, smtpError(err))
 		}
 	}
 	w, err := c.Data()
 	if err != nil {
-		return err
+		return fmt.Errorf("mail server %s refused DATA: %w", addr, smtpError(err))
 	}
 	if _, err := w.Write([]byte(m.render())); err != nil {
-		return err
+		return fmt.Errorf("write to mail server %s: %w", addr, smtpError(err))
 	}
 	if err := w.Close(); err != nil {
-		return fmt.Errorf("mail server %s didn't accept the message: %w", addr, err)
+		return fmt.Errorf("mail server %s didn't accept the message: %w", addr, smtpError(err))
 	}
 	// DATA's successful final reply accepts responsibility for delivery.
 	// A failed session teardown must not send the same alert through a fallback.
 	_ = c.Quit()
 	return nil
+}
+
+// SMTP replies, malformed lines and certificate errors can quote peer data.
+// Keep refusal codes and local connection failures useful to callers.
+func smtpError(err error) error {
+	var reply *textproto.Error
+	var certificate *tls.CertificateVerificationError
+	var op *net.OpError
+	switch {
+	case errors.As(err, &reply):
+		return &textproto.Error{Code: reply.Code, Msg: "SMTP request refused"}
+	case errors.Is(err, context.Canceled):
+		return context.Canceled
+	case errors.Is(err, context.DeadlineExceeded):
+		return context.DeadlineExceeded
+	case errors.Is(err, os.ErrDeadlineExceeded):
+		return os.ErrDeadlineExceeded
+	case errors.Is(err, io.EOF):
+		return io.EOF
+	case errors.As(err, &certificate):
+		return errors.New("TLS certificate verification failed")
+	case errors.As(err, &op) && op.Op == "dial":
+		return op
+	default:
+		return errors.New("SMTP exchange failed")
+	}
 }
 
 // auth picks PLAIN, which net/smtp only allows over TLS or to localhost,
@@ -158,7 +191,7 @@ func (a *plainOrLogin) Next(fromServer []byte, more bool) ([]byte, error) {
 	case "password:":
 		return []byte(a.password), nil
 	}
-	return nil, fmt.Errorf("unexpected server challenge %q", fromServer)
+	return nil, errors.New("unexpected SMTP LOGIN challenge")
 }
 
 // headerLine keeps a header's value to one line: a line break in an

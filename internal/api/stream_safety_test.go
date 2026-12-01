@@ -55,7 +55,7 @@ func TestNonreadingEventClientCannotBlockAnOperation(t *testing.T) {
 		// produces a different error from a deadline on the blocked write.
 		guard := time.AfterFunc(10*time.Second, func() { reader.Close() })
 		defer guard.Stop()
-		api.Handler().ServeHTTP(resp, req)
+		fixtureHandler(api).ServeHTTP(resp, req)
 		if !errors.Is(resp.writeErr, os.ErrDeadlineExceeded) {
 			t.Fatalf("blocked event write ended with %v, want a write deadline", resp.writeErr)
 		}

@@ -165,8 +165,8 @@ func (d Definition) Plan(ctx context.Context, raw json.RawMessage) (*kernel.Plan
 			}
 			fetch := d.Fetch
 			if fetch == nil {
-				// The profile pins the checksum, so the build installs
-				// whether or not its release is signed.
+				// Verify the release signature and match the profile's checksum
+				// to the signed entry for the target architecture.
 				fetch = func(ctx context.Context, version, dir, sum, goos, goarch string) (string, error) {
 					d, err := release.FetchPlatform(ctx, version, dir, sum, goos, goarch)
 					return d.Path, err

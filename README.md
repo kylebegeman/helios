@@ -86,9 +86,11 @@ helios integration set email        # SMTP, for alerts
 helios integration set pushover     # or ntfy: alerts that reach a phone
 helios integration set loom_webhook # a Loom thread per critical incident
 
-mkdir my-app && cd my-app
-helios init my-app --host app.example.com  # write a starting helios.yaml
-helios deploy .                     # build, check, switch the edge
+mkdir -p my-app/public && cd my-app
+echo '<h1>Hello from Helios</h1>' > public/index.html
+helios init my-app --kind static --host app.example.com
+helios check .                      # validate the manifest and site files
+helios deploy .                     # deploy the site and switch the edge
 helios status                       # health, traffic, errors, backups
 
 helios launch https://github.com/you/site --host site.example.com  # or from a repository
@@ -228,13 +230,13 @@ secrets:
     MIGRATION_DATABASE_URL: "postgres://core_admin:{BEDROCK_POSTGRES_PASSWORD}@{postgres}:5432/core"
 ```
 
-Generated and derived values stay on the machine; only their names appear
-anywhere. `{postgres}` and `{objects}` are the data services' names on the
+Helios seals generated and derived values at rest. Workloads that request
+them receive the values in their environment, visible to Docker administrators. `{postgres}` and `{objects}` are the data services' names on the
 app's network, the object store's root user is `MINIO_ROOT_USER` and
 `MINIO_ROOT_PASSWORD`, and `{sha256:NAME}` is the hex SHA-256 of a secret.
 A release that fails stops the deploy before anything new starts. A
 singleton that fails to come up is replaced by its predecessor again. A
-backup holds the database, every volume, the object store's files and the
+backup holds the database, volumes included in backups, the object store's files and the
 first-run scripts, so a restore on a new machine rebuilds the same roles
 before it loads the dump. `helios run --secret NAME` gives a one-off command
 one more secret, and `helios run --stdin` hands it this terminal's input
@@ -358,13 +360,12 @@ is the visitor Cloudflare names, believed only on connections from
 Cloudflare's own ranges, which `helios host setup` keeps on every machine.
 
 A proxied record hides the machine's address, but only until someone learns
-it. `helios host setup --web-from cloudflare` makes that not matter: only
-Cloudflare's proxy may reach 80 and 443, so the address answers nobody else
-on the web. Setup reads Cloudflare's published ranges and allows them in ufw
+it. `helios host setup --web-from cloudflare` makes that not matter: public web traffic on ports 80 and 443 must come from Cloudflare's proxies.
+The guard also permits its built-in private, mesh and loopback ranges. Setup reads Cloudflare's published ranges and allows them in ufw
 before it removes the open rules. Docker forwards the edge's published ports
 past ufw, so setup also puts a guard in Docker's `DOCKER-USER` chain, run
 again at every boot before Docker starts. It keeps a copy of the ranges in
-`/etc/helios` for when the list can't be read, and `helios host
+`/etc/bedrock/cloudflare-ranges.json` for when the list can't be read, and `helios host
 reconcile` keeps it current. Every route must
 then be `dns: proxied`: setup refuses while an app routes a host any other
 way, and `deploy`, `rollback` and `dns point` refuse to add one. SSH stays
@@ -415,8 +416,8 @@ suggestion.
 runs a branch as its own app beside the one it is a branch of: a derived
 name, its own containers and an empty database, at hostnames under the
 preview domain, with every route behind a sign-in (`auth: loom`, below).
-Pushing the same branch again updates it; `helios preview ls` lists them,
-`helios preview down <preview> --data` removes one and its data.
+Run `preview up` again for the same branch to update it. `helios preview ls`
+lists previews. `helios preview down <preview>` removes one and its data.
 Use `helios preview pin <preview>` to retain a branch, then review
 `helios preview prune --older-than 7d --plan` to clean up unpinned previews.
 Pins survive updates and rollbacks. Preview checks retain application and
@@ -490,9 +491,10 @@ step.
 
 ## Authenticated origin pulls
 
-A `dns: proxied` host hides the machine's address behind Cloudflare, and
-`helios host setup --web-from cloudflare` lets only Cloudflare reach it, but
-any Cloudflare zone, someone else's included, can point at that address.
+A `dns: proxied` host publishes Cloudflare's addresses.
+`helios host setup --web-from cloudflare` restricts public web ingress to
+Cloudflare's proxy ranges. The host also accepts private, loopback and mesh
+sources. Any Cloudflare zone can point at the origin's address.
 With `origin_pull` on its routes, a host takes only the connections that
 present the client certificate Cloudflare holds for it, checked during the
 TLS handshake:
@@ -582,9 +584,10 @@ What to know before turning it on:
   until the old one is deleted.
 - **Never the shared certificate.** Cloudflare's global authenticated origin
   pull certificate is shared by every Cloudflare account, so it proves only
-  that a connection came through Cloudflare, not through your zone. Don't give
-  its CA to `helios edge origin-pull trust`; use the certificate minted for
-  the host.
+  that a connection came through Cloudflare, not through your zone. Helios checks the CA's host-specific subject during import and each time
+  it builds the edge policy. Use the CA from `helios edge origin-pull mint`
+  for that exact host. Previously imported generic CAs need replacement
+  before upgrading a host that requires origin pull.
 - **Never on a `dns: direct` host.** Its visitors connect to the machine
   themselves, with no certificate to present, so the manifest check refuses
   `origin_pull` without `dns: proxied`. Every route to a host within one
@@ -739,6 +742,17 @@ rounds too, rather than at the next daily repeat. One that eases, an outage
 back to a warning, stays the outage until the milder state has held two
 rounds, so an outage that flaps is told once.
 
+A URL registered with `helios watch add` must use HTTP or HTTPS and a public
+path. Paths appear in the watch list and alerts. User information, queries
+and fragments are refused, including on redirects. An older registration
+with one of these fields is disabled. Use the identifier shown by
+`helios watch` with `helios watch remove`, then register a public health URL.
+A watch can follow a redirect to another public site. Connections from public
+checks use publicly routed addresses, including after DNS lookup or a redirect.
+To monitor a local service, register its numeric address and port explicitly.
+Only that socket receives the exception. A manifest's edge checks always use
+public destinations. Application checks go directly to the app container.
+
 A machine that is down can't say so, so machines that run Helios watch each
 other with `helios peer`. Every minute each server asks the others for a
 short summary over the mesh, checks their edge over the mesh, and checks their
@@ -750,6 +764,12 @@ summary also shows what is quietly wrong on a peer: a backup over 36 hours
 old, an overdue restore drill, or a way of sending alerts that has delivered
 nothing in 8 days. A Mac can add its own view every minute and never pages.
 See [peer watch](docs/features/peer-watch.md).
+
+Before sending an email or phone alert, Helios checks the title and body
+against the machine's retained credentials and, for app alerts, the app's
+retained credentials and revision environment. When those details cannot be
+checked, the alert gives the incident number so the operator can inspect it
+on the machine. Retries and recovery notices use the same checks.
 
 Alerts go out every way that is set up, all at once, and every incident told
 in a round goes out together, so a slow way, such as Loom while it collects
@@ -986,9 +1006,27 @@ The daemon raises it as an alert, and `helios doctor` names the files and the
 `chown` and restart that give them back. Helios never changes the ownership of
 files inside a volume on its own.
 
-Restore the app's original secrets from the sealed machine backup before
-restoring data on a new machine. Helios refuses to generate replacement keys
-for restored data, which could make encrypted records unreadable.
+Before restoring app data, import the original secrets used by the revision
+that made the snapshot. Each new app backup keeps a private comparison of
+that revision's application and service credentials inside the encrypted
+snapshot. Restore checks the destination values before restoring volumes or a
+database and checks again on resume. Someone with the encrypted snapshot's
+metadata and backup password can test guesses about weak application secrets.
+Each guess costs 600,000 PBKDF2-HMAC-SHA256 iterations. Both hosts need the
+updated reader and writer for this verification. The destination can use a
+different local secret version number. Helios can rebuild manifest literals, derived
+values and the conventional database URL from matching inputs.
+
+For a portable app restore, the configured backup password must both open
+the repository and verify the capture. When rotating it, retain repository
+access with the old password for the snapshots you still need, and take
+fresh backups with the new one. Older snapshots of apps without secret
+dependencies remain usable. An older key-dependent app snapshot can also be restored on its
+original host if the journal identifies the full snapshot as a local capture,
+the captured revision matches, and its original sealed key history remains.
+Release rollback uses the same local evidence for its exact checkpoint. On
+another host, whole-machine recovery uses the catalog and sealed history
+from its machine backup.
 
 > [!IMPORTANT]
 > The pause journal survives daemon restarts: the daemon restores paused
@@ -1039,8 +1077,11 @@ kept), `helios integration set loom` (a Loom Core's verify endpoint, for
 routes behind a sign-in) and `helios integration set loom_webhook` (a Loom
 task's webhook URL and signing secret, for
 [a thread per critical incident](#a-loom-thread-for-each-critical-incident)).
-Setting one again changes only what is answered; a blank answer keeps the
-current value. `helios integration list` shows nonsecret fields, which integrations
+At an interactive prompt, a blank answer keeps the current value. In piped
+input, omit a field to keep it. An explicit empty value follows the field’s
+default, optional or required rule. First-time storage setup can generate a password. Only an interactive terminal
+displays it. In automation, supply a password from your recovery records or
+back up the sealed integration and its age identity independently of restic. `helios integration list` shows nonsecret fields, which integrations
 are set and when each was last used. Credential values stay hidden.
 
 An email integration's `from` can include a display name, such as
@@ -1081,8 +1122,11 @@ Checks can declare `context: application` or `context: edge`. Guarded routes
 check application content directly and independently verify anonymous denial
 at the edge. An explicit edge check can use `headers_from_secrets`, mapping
 HTTP header names to app secret names, for an authenticated assertion.
-Credentials are loaded from the deployed revision and stay off logs and
-receipts; credentialed checks require HTTPS and refuse redirects to another origin.
+Helios loads the credentials from the deployed revision for requests to the app’s
+own HTTPS route on port 443. A redirect must stay on the original origin and
+match a route owned by the same app. On a shared hostname, a more specific
+route owned by another app is outside that scope. Logs and receipts record
+only the secret names.
 
 `helios alerts --limit N` always includes every open incident plus N resolved
 incidents. Use `--limit 0` for open incidents only.
@@ -1114,7 +1158,10 @@ one workload, and a removed container has nothing more to follow.
 `helios jobs` shows. When the journal has nothing for a run, say one older
 than its 14 days, the 40 lines kept with the run are shown instead. A
 container removed before Helios logged to the journal took its output with
-it. Reading the journal takes root or the `systemd-journal` group. A machine
+it. Helios filters literal selected credential values from new job records
+and operation output. A job adopted after a restart uses its revision's
+pinned secrets and omits its saved output if they cannot be loaded. Docker
+and the system journal receive the container's original output. Reading the journal takes root or the `systemd-journal` group. A machine
 on an older Helios says to upgrade it before `--revision`, `--job`,
 `alerts show` or `alerts review` work.
 
@@ -1160,8 +1207,8 @@ observation can confirm recovery.
 ## Build
 
 ```sh
-make check   # gofmt, vet, test
-make build   # bin/helios for this Mac
+make check   # lane fixture checks, gofmt, vet, Go tests
+make build   # bin/helios for the build host
 make linux   # bin/helios-linux-amd64 for the machines
 ```
 
@@ -1189,10 +1236,9 @@ leaves the sums unsigned and prints the command the key holder runs. An
 unsigned release is never published.
 
 **Verifying.** Every build of Helios pins the release keys in
-`internal/release/trust.go`. `helios upgrade --version` and
-`scripts/install-release.sh` download `SHA256SUMS.sig` and refuse a release
-unless a pinned key signed its sums for `helios-release`. The check happens
-before any build is downloaded or run. `helios upgrade` prints the signer's
+`internal/release/trust.go`. CLI upgrades and bootstrap downloads verify
+the signature on `SHA256SUMS` with a pinned key in the `helios-release`
+namespace before fetching the build. `helios upgrade` prints the signer's
 fingerprint, and the upgrade plan and its receipt name it. To check a release
 by hand:
 
@@ -1201,19 +1247,21 @@ ssh-keygen -Y verify -f release/allowed_signers -I helios-release \
   -n helios-release -s SHA256SUMS.sig < SHA256SUMS
 ```
 
-A checksum pinned from reviewed source vouches for a build by itself:
-`helios upgrade --version 0.7.15 --sha256 <checksum>`, `HELIOS_SHA256` for
-the install script, or a bootstrap profile. That is how a release from before
-0.7.16, which publishes no signature, still installs, and the upgrade says it
-is unsigned.
+For CLI upgrades and bootstrap downloads, a checksum supplied from reviewed
+source must also match the signed entry for the selected platform. Releases
+before 0.7.16 have no signed sums. Production installs require signed sums.
+When using the standalone installer, leave both `HELIOS_SHA256` and
+`BEDROCK_SHA256` unset. Either override selects its legacy checksum-only
+path. Use CLI bootstrap when an additional checksum pin is required.
 
 **Rotating.** Add the new key to `internal/release/trust.go` and
 `release/allowed_signers` (a test keeps the two equal), and publish that
 release signed by the old key. Machines that install it trust both keys, so
 the release after it can be signed by the new key alone. The old key leaves
-both lists the same way. If a release key may have leaked, stop trusting it:
-publish a release without it and install that release everywhere with a
-pinned checksum, since the leaked key could sign anything else.
+both lists the same way. If a release key may have leaked, pause upgrades.
+Establish the replacement key over an independent trusted channel, update
+the verifier on each host from that trusted source, then verify the new
+release with the replacement key before installation.
 
 Consumers pin the version and SHA-256 in reviewed source, verify before
 execution, and never pipe a downloaded script into a shell. An artifact
@@ -1230,16 +1278,15 @@ tag, and stays there.
 Helios stays on 0.7.x. There is no 0.8 or 0.9: a finished feature is a patch
 release, cut when that feature is done rather than when a group of them is.
 
-A machine already running helios upgrades itself. Helios 0.7.15 and later
-take the download only when a Helios release key signed the checksums
-published beside it:
+A machine already running helios upgrades itself. For a signed release (0.7.16 onward), the default download verifies the
+checksums against a pinned Helios release key. For example:
 
 ```sh
-helios upgrade --version 0.7.15
+helios upgrade --version 0.7.16
 ```
 
 `helios --target <name> host bootstrap --profile <file>` provisions a machine
-from a reviewed portable profile. `scripts/install-release.sh 0.7.5 <host>...`
+from a reviewed portable profile. `scripts/install-release.sh 0.7.16 <host>...`
 remains available for initial binary installation.
 
 | Document | What it covers |

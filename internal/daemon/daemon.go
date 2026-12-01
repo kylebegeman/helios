@@ -411,8 +411,8 @@ func (d *daemon) serveHooks(ctx context.Context) (*gitdeploy.Receiver, func()) {
 		Context: ctx,
 		Store:   d.store, Secrets: d.sec,
 		Deploy: gitdeploy.InProcess(d.api.RunLocked),
-		Notify: func(ctx context.Context, subject, body string) {
-			n := watch.Notice{Subject: d.machine + ": " + subject, Body: body, Severity: state.SeverityWarning, Host: d.machine}
+		Notify: func(ctx context.Context, appName, subject, body string) {
+			n := watch.Notice{Key: "app:" + appName, Subject: d.machine + ": " + subject, Body: body, Severity: state.SeverityWarning, Host: d.machine}
 			if err := d.alerts.Notify(ctx, n); err != nil {
 				d.logf("webhooks: telling you about %s failed: %v", subject, err)
 			}
@@ -451,7 +451,8 @@ func (d *daemon) serveAPIListener(ctx context.Context, receiver *gitdeploy.Recei
 		_ = listener.Close()
 		return err
 	}
-	server := &http.Server{Handler: d.api.Handler(), ReadHeaderTimeout: 10 * time.Second,
+	d.api.Authorize = authorizeSocket
+	server := &http.Server{ConnContext: socketCaller, Handler: d.api.Handler(), ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout: 30 * time.Second, IdleTimeout: time.Minute,
 		BaseContext: func(net.Listener) context.Context { return ctx }}
 	serveErr := make(chan error, 1)
@@ -548,7 +549,7 @@ func (w logWriter) Write(p []byte) (int, error) {
 
 // listenHooks opens the webhooks socket the edge proxies to.
 func listenHooks() (net.Listener, error) {
-	if err := os.MkdirAll(edge.RunDir, 0o755); err != nil {
+	if err := edge.PrepareRunDir(); err != nil {
 		return nil, err
 	}
 	_ = os.Remove(edge.HooksSocket)

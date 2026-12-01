@@ -6,12 +6,40 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/spf13/cobra"
+
+	"github.com/kylebegeman/helios/internal/docker"
 	"github.com/kylebegeman/helios/internal/manifest"
 	"github.com/kylebegeman/helios/internal/state"
 )
+
+const (
+	fixtureWebID      = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	fixturePostgresID = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+)
+
+func writeInspectFixture(t *testing.T, bin, name, id string, labels map[string]string) {
+	t.Helper()
+	raw, err := json.Marshal(labels)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bin, name), []byte(id+"\n"+string(raw)+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func execLabels(workload, revision string) map[string]string {
+	labels := map[string]string{docker.LabelOwner: docker.OwnerValue, docker.LabelApp: "site", docker.LabelWorkload: workload}
+	if revision != "" {
+		labels[docker.LabelRevision] = revision
+	}
+	return labels
+}
 
 // execFixture is a state directory where site's one workload runs as
 // bedrock-site-web-r1 beside its database, and a docker on PATH that keeps
@@ -30,7 +58,17 @@ func execFixture(t *testing.T) (stateDir, arguments, input string) {
 	}
 	bin := t.TempDir()
 	arguments, input = filepath.Join(bin, "arguments"), filepath.Join(bin, "stdin")
-	script := "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$HELIOS_TEST_DOCKER_ARGS\"\n/bin/cat > \"$HELIOS_TEST_DOCKER_STDIN\"\n"
+	writeInspectFixture(t, bin, "bedrock-site-web-r1", fixtureWebID, execLabels("web", "r1"))
+	writeInspectFixture(t, bin, "bedrock-site-postgres", fixturePostgresID, execLabels("postgres", ""))
+	script := `#!/bin/sh
+if [ "$1 $2" = 'container inspect' ]; then
+    for name do :; done
+    /bin/cat "$PATH/$name"
+    exit $?
+fi
+printf '%s\n' "$@" > "$HELIOS_TEST_DOCKER_ARGS"
+/bin/cat > "$HELIOS_TEST_DOCKER_STDIN"
+`
 	if err := os.WriteFile(filepath.Join(bin, "docker"), []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -86,7 +124,7 @@ func TestExecInAScriptLeavesTheScriptsNextLinesAlone(t *testing.T) {
 	stateDir, arguments, input := execFixture(t)
 	stdin := stdinOf(t, "next-command\n", false)
 	execAt(t, stateDir, true, "site", "--", "true")
-	if got := read(t, arguments); got != "exec\nbedrock-site-web-r1\ntrue\n" {
+	if got := read(t, arguments); got != "exec\n"+fixtureWebID+"\ntrue\n" {
 		t.Fatalf("docker ran with %q", got)
 	}
 	if got := read(t, input); got != "" {
@@ -102,7 +140,7 @@ func TestExecWithIHandsTheCommandWhatIsPipedToIt(t *testing.T) {
 	stdinOf(t, "row 1\nrow 2\n", false)
 	// docker refuses -t with a stdin that is no terminal.
 	execAt(t, stateDir, true, "-i", "site", "--", "true")
-	if got := read(t, arguments); got != "exec\n-i\nbedrock-site-web-r1\ntrue\n" {
+	if got := read(t, arguments); got != "exec\n-i\n"+fixtureWebID+"\ntrue\n" {
 		t.Fatalf("docker ran with %q", got)
 	}
 	if got := read(t, input); got != "row 1\nrow 2\n" {
@@ -115,8 +153,8 @@ func TestExecAtATerminalReadsWhatIsTypedWithoutI(t *testing.T) {
 		tty  bool
 		want string
 	}{
-		{true, "exec\n-i\n-t\nbedrock-site-web-r1\nsh\n"},
-		{false, "exec\n-i\nbedrock-site-web-r1\nsh\n"},
+		{true, "exec\n-i\n-t\n" + fixtureWebID + "\nsh\n"},
+		{false, "exec\n-i\n" + fixtureWebID + "\nsh\n"},
 	} {
 		stateDir, arguments, input := execFixture(t)
 		stdinOf(t, "ls\n", true)
@@ -180,8 +218,8 @@ func TestPsqlAsksForATerminalOnlyWhenSomeoneIsTyping(t *testing.T) {
 		terminal bool
 		want     string
 	}{
-		{true, "exec\n-i\n-e\nPGPASSWORD\n-t\nbedrock-site-postgres\npsql\n-h\n127.0.0.1\n-U\nsite\n-d\nsite\n"},
-		{false, "exec\n-i\n-e\nPGPASSWORD\nbedrock-site-postgres\npsql\n-h\n127.0.0.1\n-U\nsite\n-d\nsite\n"},
+		{true, "exec\n-i\n-e\nPGPASSWORD\n-t\n" + fixturePostgresID + "\npsql\n-h\n127.0.0.1\n-U\nsite\n-d\nsite\n"},
+		{false, "exec\n-i\n-e\nPGPASSWORD\n" + fixturePostgresID + "\npsql\n-h\n127.0.0.1\n-U\nsite\n-d\nsite\n"},
 	} {
 		stateDir, arguments, input := execFixture(t)
 		stdinOf(t, "select 1;\n", c.terminal)
@@ -196,6 +234,67 @@ func TestPsqlAsksForATerminalOnlyWhenSomeoneIsTyping(t *testing.T) {
 		}
 		if got := read(t, input); got != "select 1;\n" {
 			t.Fatalf("stdin a terminal %v: psql read %q", c.terminal, got)
+		}
+	}
+}
+
+func TestOperatorExecRequiresVerifiedContainerIdentity(t *testing.T) {
+	for _, workload := range []string{"web", "postgres"} {
+		for _, field := range []string{docker.LabelOwner, docker.LabelApp, docker.LabelWorkload, docker.LabelRevision, "id", "inspect"} {
+			t.Run(workload+"/"+field, func(t *testing.T) {
+				dir, argsFile, _ := execFixture(t)
+				stdinOf(t, "", false)
+				a := &app{stateDir: dir, stdout: io.Discard, stderr: io.Discard}
+				cmd := newExec(a)
+				cmd.SetArgs([]string{"site", "web", "--", "true"})
+				name, id, rev := "bedrock-site-web-r1", fixtureWebID, "r1"
+				if workload == "postgres" {
+					cmd = newPsql(a)
+					cmd.SetArgs([]string{"site"})
+					name, id, rev = "bedrock-site-postgres", fixturePostgresID, ""
+				}
+				labels := execLabels(workload, rev)
+				switch field {
+				case "id":
+					id = ""
+				case "inspect":
+					if err := os.Remove(filepath.Join(os.Getenv("PATH"), name)); err != nil {
+						t.Fatal(err)
+					}
+				default:
+					labels[field] = "other"
+				}
+				if field != "inspect" {
+					writeInspectFixture(t, os.Getenv("PATH"), name, id, labels)
+				}
+				cmd.SilenceErrors, cmd.SilenceUsage = true, true
+				if err := cmd.ExecuteContext(context.Background()); err == nil {
+					t.Error("accepted unverified container")
+				}
+				if _, err := os.Stat(argsFile); !os.IsNotExist(err) {
+					t.Fatalf("docker exec reached before verification: %v", err)
+				}
+			})
+		}
+	}
+}
+
+func TestOperatorExecChecksDataAccessBeforeSelectingRevision(t *testing.T) {
+	dir, _, _ := execFixture(t)
+	if err := os.MkdirAll(filepath.Join(dir, "locks"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "locks", "paused.quiesce.json"), []byte("[]"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	a := &app{stateDir: dir, stdout: io.Discard, stderr: io.Discard}
+	execCmd, psqlCmd := newExec(a), newPsql(a)
+	execCmd.SetArgs([]string{"paused", "--", "true"})
+	psqlCmd.SetArgs([]string{"paused"})
+	for _, cmd := range []*cobra.Command{execCmd, psqlCmd} {
+		cmd.SilenceErrors, cmd.SilenceUsage = true, true
+		if err := cmd.ExecuteContext(context.Background()); err == nil || !strings.Contains(err.Error(), "backup pause") {
+			t.Errorf("%s selected the revision before checking the fence: %v", cmd.Name(), err)
 		}
 	}
 }

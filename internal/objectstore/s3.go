@@ -132,9 +132,9 @@ func sign(keyID, key, region, method, host, escapedPath, query string, at time.T
 }
 
 type s3Refusal struct {
-	Code    string `xml:"Code"`
-	Message string `xml:"Message"`
-	Region  string `xml:"Region"`
+	XMLName xml.Name `xml:"Error"`
+	Code    string   `xml:"Code"`
+	Region  string   `xml:"Region"`
 }
 
 // do runs one request against a path under the endpoint and decodes an XML
@@ -166,9 +166,9 @@ func (c *s3) do(ctx context.Context, method, path string, q url.Values, out any)
 		resp, err := c.http.Do(req)
 		if err != nil {
 			if ctx.Err() != nil {
-				return err
+				return ctx.Err()
 			}
-			last = err
+			last = storageTransportError(err)
 			continue
 		}
 		body, err := readBody(resp)
@@ -181,13 +181,15 @@ func (c *s3) do(ctx context.Context, method, path string, q url.Values, out any)
 				return nil
 			}
 			if err := xml.Unmarshal(body, out); err != nil {
-				return fmt.Errorf("read storage answer: %w", err)
+				return errors.New("read storage answer: invalid S3 response")
 			}
 			return nil
 		}
 		var refusal s3Refusal
-		_ = xml.Unmarshal(body, &refusal)
-		last = &APIError{Status: resp.StatusCode, Code: refusal.Code, Message: refusal.Message}
+		if xml.Unmarshal(body, &refusal) != nil {
+			refusal = s3Refusal{}
+		}
+		last = newAPIError(resp.StatusCode, refusal.Code)
 		// A store that wants another region says which. Sign again for it,
 		// once per region.
 		if refusal.Code == "AuthorizationHeaderMalformed" && refusal.Region != "" && refusal.Region != c.region {
@@ -285,7 +287,7 @@ func (o s3Object) checkDeleteTarget(check Check) error {
 	if !check.guarded() {
 		return nil
 	}
-	return fmt.Errorf("%w: %q", ErrMutableS3Object, o.Key)
+	return ErrMutableS3Object
 }
 
 // The root element of a store's answer says which listing it is: of a
@@ -309,32 +311,6 @@ func s3Truncated(root xml.Name, flag string) (bool, error) {
 	return more, nil
 }
 
-// s3EmptyPages is how many pages in a row a listing may hold nothing and
-// still say there is more.
-const s3EmptyPages = 16
-
-// markers holds the markers of a listing to the order of its names. A page
-// says where the next one carries on: after a name and, among the entries
-// of that name, after an id. The names come in order, so each marker must
-// lie after the one before it.
-type markers struct {
-	key  string
-	seen map[string]bool
-}
-
-// passed takes the marker a page named and reports whether the listing has
-// been there already.
-func (m *markers) passed(key, id string) bool {
-	switch {
-	case m.seen == nil || key > m.key:
-		m.key, m.seen = key, map[string]bool{}
-	case key < m.key || m.seen[id]:
-		return true
-	}
-	m.seen[id] = true
-	return false
-}
-
 // noListing is the error for an answer that is not the listing asked for.
 // Read as one it would hold nothing, and a full bucket would pass for an
 // empty one.
@@ -342,7 +318,7 @@ func noListing(root string) error {
 	if root == "" {
 		return errors.New("the store answered with nothing")
 	}
-	return fmt.Errorf("the store answered with %s, which is not a listing of the bucket", root)
+	return errors.New("the store answered with an unexpected result, which is not a listing of the bucket")
 }
 
 // objects walks everything a bucket holds, in the order of its names: every
@@ -438,11 +414,11 @@ func (c *s3) versions(ctx context.Context, bucket string, each func([]s3Object) 
 		}
 		if len(page) > 0 {
 			empty = 0
-		} else if empty++; empty > s3EmptyPages {
+		} else if empty++; empty > maxEmptyPages {
 			return true, fmt.Errorf("list file versions: the listing does not end: %d pages in a row held nothing and said there was more", empty)
 		}
 		if after.passed(out.NextKeyMarker, out.NextVersionIDMarker) {
-			return true, fmt.Errorf("list file versions: the listing does not carry on after %s: the store named a marker it had already passed", after.key)
+			return true, errors.New("list file versions: the store named a marker it had already passed")
 		}
 		q.Set("key-marker", out.NextKeyMarker)
 		q.Del("version-id-marker")
@@ -495,10 +471,10 @@ func (c *s3) plainObjects(ctx context.Context, bucket string, each func([]s3Obje
 		}
 		if n := len(out.Contents); n > 0 {
 			if listed && out.Contents[0].Key <= last {
-				return fmt.Errorf("list files: the listing does not carry on after %s: the store gave a page it had already given", last)
+				return errors.New("list files: the store gave a page it had already given")
 			}
 			last, listed, empty = out.Contents[n-1].Key, true, 0
-		} else if empty++; truncated && empty > s3EmptyPages {
+		} else if empty++; truncated && empty > maxEmptyPages {
 			return fmt.Errorf("list files: the listing does not end: %d pages in a row held nothing and said there was more", empty)
 		}
 		if err := each(out.Contents); err != nil {
@@ -595,11 +571,11 @@ func (c *s3) uploads(ctx context.Context, bucket string) ([]s3Upload, error) {
 		}
 		if len(out.Uploads) > 0 {
 			empty = 0
-		} else if empty++; empty > s3EmptyPages {
+		} else if empty++; empty > maxEmptyPages {
 			return nil, fmt.Errorf("list unfinished uploads: the listing does not end: %d pages in a row held nothing and said there was more", empty)
 		}
 		if after.passed(out.NextKeyMarker, out.NextUploadIDMarker) {
-			return nil, fmt.Errorf("list unfinished uploads: the listing does not carry on after %s: the store named a marker it had already passed", after.key)
+			return nil, errors.New("list unfinished uploads: the store named a marker it had already passed")
 		}
 		q.Set("key-marker", out.NextKeyMarker)
 		q.Set("upload-id-marker", out.NextUploadIDMarker)
@@ -613,7 +589,7 @@ func noS3Uploads(uploads []s3Upload, requireListing bool) error {
 		return fmt.Errorf("%w: the store did not return a multipart upload listing", ErrUnverifiedUploads)
 	}
 	if len(uploads) != 0 {
-		return unfinishedUpload(uploads[0].Key)
+		return errUploadInProgress
 	}
 	return nil
 }

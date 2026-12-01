@@ -315,15 +315,20 @@ func (r *rollout) secretsStep() kernel.Step {
 }
 
 func (r *rollout) dataStep() kernel.Step {
-	var restore Restore
+	var requested Restore
+	var pins deployRestorePins
 	source := ""
 	if r.from != nil {
-		restore, source = r.from.restore, r.from.source
+		requested, source, pins = r.from.restore, r.from.source, r.from.restorePins
 	}
 	return kernel.Step{
 		Name: "data", Change: "keep the app's data" + dataSummary(r.m),
-		Note: restoreNote(restore),
+		Note: restoreNote(requested),
 		Apply: func(ctx context.Context, out io.Writer) error {
+			restore, err := pins.inputs(ctx, filepath.Join(filepath.Dir(source), "restore"))
+			if err != nil {
+				return err
+			}
 			e, err := r.connect(ctx)
 			if err != nil {
 				return err
@@ -679,7 +684,7 @@ func (r *rollout) verifyStep() kernel.Step {
 				values = loaded
 			}
 			for _, c := range checks.edge {
-				if err := runEdgeCheck(ctx, c, values); err != nil {
+				if err := runEdgeCheck(ctx, r.store, r.m, c, values); err != nil {
 					return err
 				}
 				fmt.Fprintf(out, "%s ok\n", c.URL)

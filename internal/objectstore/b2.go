@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -43,7 +44,7 @@ func (n *b2Int) UnmarshalJSON(data []byte) error {
 	}
 	v, err := strconv.ParseInt(text, 10, 64)
 	if err != nil {
-		return fmt.Errorf("not an integer: %s", data)
+		return errors.New("invalid storage integer")
 	}
 	*n = b2Int(v)
 	return nil
@@ -71,11 +72,30 @@ func (c *b2) authorize(ctx context.Context) error {
 		return fmt.Errorf("authorize with Backblaze: %w", err)
 	}
 	api := strings.TrimSuffix(out.APIInfo.Storage.APIURL, "/")
-	if out.AccountID == "" || out.Token == "" || !strings.HasPrefix(api, "http") {
+	if out.AccountID == "" || out.Token == "" || !c.validStorageURL(api) {
 		return errors.New("authorize with Backblaze: the answer names no account, token or API address")
+	}
+	if c.account != "" && out.AccountID != c.account {
+		return errors.New("authorize with Backblaze: the renewed session names a different account")
 	}
 	c.account, c.token, c.api = out.AccountID, out.Token, api
 	return nil
+}
+
+// Backblaze returns a regional API origin. Bind its token to that
+// provider before storing the session. An injected authorization service
+// can issue a session only for its own origin.
+func (c *b2) validStorageURL(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
+		return false
+	}
+	if c.authURL == b2AuthURL {
+		return u.Scheme == "https" && (u.Port() == "" || u.Port() == "443") &&
+			strings.HasSuffix(strings.ToLower(u.Hostname()), ".backblazeb2.com")
+	}
+	auth, err := url.Parse(c.authURL)
+	return err == nil && u.Scheme == auth.Scheme && u.Host == auth.Host
 }
 
 // send runs one request, retrying while the store says it is busy.
@@ -94,9 +114,9 @@ func (c *b2) send(ctx context.Context, build func() (*http.Request, error), out 
 		resp, err := c.http.Do(req)
 		if err != nil {
 			if ctx.Err() != nil {
-				return err
+				return ctx.Err()
 			}
-			last = err
+			last = storageTransportError(err)
 			continue
 		}
 		body, err := readBody(resp)
@@ -109,16 +129,17 @@ func (c *b2) send(ctx context.Context, build func() (*http.Request, error), out 
 				return nil
 			}
 			if err := json.Unmarshal(body, out); err != nil {
-				return fmt.Errorf("read storage answer: %w", err)
+				return errors.New("read storage answer: invalid B2 response")
 			}
 			return nil
 		}
 		var refusal struct {
-			Code    string `json:"code"`
-			Message string `json:"message"`
+			Code string `json:"code"`
 		}
-		_ = json.Unmarshal(body, &refusal)
-		last = &APIError{Status: resp.StatusCode, Code: refusal.Code, Message: refusal.Message}
+		if json.Unmarshal(body, &refusal) != nil {
+			refusal.Code = ""
+		}
+		last = newAPIError(resp.StatusCode, refusal.Code)
 		if !retryable(resp.StatusCode) {
 			return last
 		}
@@ -176,32 +197,43 @@ func (c *b2) Buckets(ctx context.Context) ([]Bucket, error) {
 	}
 	var out struct {
 		Buckets []struct {
-			ID   string `json:"bucketId"`
-			Name string `json:"bucketName"`
+			AccountID string `json:"accountId"`
+			ID        string `json:"bucketId"`
+			Name      string `json:"bucketName"`
 		} `json:"buckets"`
 	}
 	if err := c.call(ctx, "b2_list_buckets", map[string]any{"accountId": c.account}, &out); err != nil {
 		return nil, err
 	}
 	if out.Buckets == nil {
-		return nil, errors.New("b2_list_buckets: the answer has no buckets array")
+		return nil, errors.New("b2_list_buckets: missing bucket listing")
 	}
 	buckets := make([]Bucket, 0, len(out.Buckets))
+	ids, names := map[string]bool{}, map[string]bool{}
 	for _, b := range out.Buckets {
+		if b.AccountID != c.account {
+			return nil, errors.New("b2_list_buckets: bucket does not identify the requested account")
+		}
 		if strings.TrimSpace(b.ID) == "" || strings.TrimSpace(b.Name) == "" {
 			return nil, errors.New("b2_list_buckets: a bucket without a name or an id")
 		}
+		if ids[b.ID] || names[b.Name] {
+			return nil, errors.New("b2_list_buckets: duplicate bucket name or id")
+		}
+		ids[b.ID], names[b.Name] = true, true
 		buckets = append(buckets, Bucket{Name: b.Name, ID: b.ID})
 	}
 	return buckets, nil
 }
 
 type b2File struct {
-	ID       string `json:"fileId"`
-	Name     string `json:"fileName"`
-	Action   string `json:"action"`
-	Length   b2Int  `json:"contentLength"`
-	Uploaded b2Int  `json:"uploadTimestamp"`
+	AccountID string `json:"accountId"`
+	BucketID  string `json:"bucketId"`
+	ID        string `json:"fileId"`
+	Name      string `json:"fileName"`
+	Action    string `json:"action"`
+	Length    b2Int  `json:"contentLength"`
+	Uploaded  b2Int  `json:"uploadTimestamp"`
 }
 
 func (f b2File) uploadedAt() time.Time {
@@ -218,6 +250,8 @@ func (c *b2) versions(ctx context.Context, b Bucket, each func([]b2File) error) 
 		return errors.New("a Backblaze bucket needs its id")
 	}
 	in := map[string]any{"bucketId": b.ID, "maxFileCount": b2Page}
+	var after markers
+	empty := 0
 	for {
 		var out struct {
 			Files        []b2File `json:"files"`
@@ -228,24 +262,41 @@ func (c *b2) versions(ctx context.Context, b Bucket, each func([]b2File) error) 
 			return err
 		}
 		if out.Files == nil {
-			return errors.New("b2_list_file_versions: the answer has no files array")
+			return errors.New("b2_list_file_versions: missing file listing")
 		}
-		if out.NextFileID != nil && (out.NextFileName == nil || strings.TrimSpace(*out.NextFileID) == "") {
-			return errors.New("b2_list_file_versions: incomplete continuation for the next file version")
+		nextID := ""
+		if out.NextFileID != nil {
+			nextID = *out.NextFileID
+			if out.NextFileName == nil || strings.TrimSpace(nextID) == "" {
+				return errors.New("b2_list_file_versions: incomplete continuation for the next file version")
+			}
 		}
-		if out.NextFileName != nil && *out.NextFileName == "" {
-			return errors.New("b2_list_file_versions: empty next file name")
+		if out.NextFileName != nil {
+			name := *out.NextFileName
+			if name == "" || after.passed(name, nextID) {
+				return errors.New("b2_list_file_versions: the continuation marker did not advance")
+			}
+			if len(out.Files) > 0 {
+				empty = 0
+			} else if empty++; empty > maxEmptyPages {
+				return errors.New("b2_list_file_versions: too many consecutive empty pages")
+			}
+			in["startFileName"] = name
+			delete(in, "startFileId")
+			if nextID != "" {
+				in["startFileId"] = nextID
+			}
 		}
+		// A delete addresses a version by name and ID alone. Validate the
+		// scope and action of every row before using any part of the page.
 		for _, f := range out.Files {
+			if f.AccountID != c.account || f.BucketID != b.ID || strings.TrimSpace(f.ID) == "" || f.Name == "" {
+				return errors.New("b2_list_file_versions: version does not identify a file in the requested bucket and account")
+			}
 			switch f.Action {
 			case "upload", "hide", "start":
-				if f.Name == "" || strings.TrimSpace(f.ID) == "" {
-					return fmt.Errorf("b2_list_file_versions: %s entry without a file name or id", f.Action)
-				}
 			default:
-				// A folder is only meaningful in a listing with a delimiter.
-				// This listing needs every individual version.
-				return fmt.Errorf("b2_list_file_versions: unexpected action %q", f.Action)
+				return errors.New("b2_list_file_versions: unexpected action in a recursive file listing")
 			}
 		}
 		if err := each(out.Files); err != nil {
@@ -253,11 +304,6 @@ func (c *b2) versions(ctx context.Context, b Bucket, each func([]b2File) error) 
 		}
 		if out.NextFileName == nil {
 			return nil
-		}
-		in["startFileName"] = *out.NextFileName
-		delete(in, "startFileId")
-		if out.NextFileID != nil {
-			in["startFileId"] = *out.NextFileID
 		}
 	}
 }
@@ -283,7 +329,7 @@ func (c *b2) examine(ctx context.Context, b Bucket, check Check, seen inspectedV
 		for _, f := range files {
 			if check.RequireCompletedUploads && f.Action == "start" {
 				if uploadErr == nil {
-					uploadErr = unfinishedUpload(f.Name)
+					uploadErr = errUploadInProgress
 				}
 				continue
 			}
@@ -318,7 +364,7 @@ func (c *b2) DeleteBucket(ctx context.Context, b Bucket, check Check) (Deleted, 
 	err := c.versions(ctx, b, func(files []b2File) error {
 		for _, f := range files {
 			if check.RequireCompletedUploads && f.Action == "start" {
-				return unfinishedUpload(f.Name)
+				return errUploadInProgress
 			}
 			if err := check.file(f.Name, f.uploadedAt()); err != nil {
 				return err

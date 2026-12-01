@@ -55,7 +55,17 @@ type Notice struct {
 	// test of the alerts.
 	Test string
 	// Retry asks for the notice again only where it hasn't arrived.
-	Retry bool
+	Retry             bool
+	legacyWatchDigest [32]byte
+}
+
+// purpose identifies a delivery in the integration history without copying
+// arbitrary notice text into another durable record.
+func (n Notice) purpose() string {
+	if n.IncidentID != 0 {
+		return fmt.Sprintf("alert for incident %d", n.IncidentID)
+	}
+	return "alert"
 }
 
 // What kind of test a notice is.
@@ -398,7 +408,7 @@ func (w *Watcher) openNotice(inc state.Incident) Notice {
 	fmt.Fprintf(&b, "Since %s (%s), seen in %d rounds.\n", inc.OpenedAt.Format("2006-01-02 15:04 UTC"), ago(inc.OpenedAt, w.Now()), inc.Observations)
 	fmt.Fprintf(&b, "Machine: %s\n\nhelios status and helios alerts on the machine show more. %s\n", w.Hostname, again)
 	return Notice{Subject: subject, Body: b.String(), IncidentID: inc.ID, Key: inc.Key, Transition: transition, Severity: inc.Severity, Host: w.Hostname, NotifiedAt: inc.NotifiedAt,
-		Message: inc.Message, OpenedAt: inc.OpenedAt}
+		Message: inc.Message, OpenedAt: inc.OpenedAt, legacyWatchDigest: inc.LegacyWatchDigest(w.Hostname)}
 }
 
 func (w *Watcher) resolvedNotice(inc state.Incident) Notice {
@@ -409,7 +419,7 @@ func (w *Watcher) resolvedNotice(inc state.Incident) Notice {
 	subject := fmt.Sprintf("%s: %s %s", w.Hostname, inc.Subject, word)
 	body := fmt.Sprintf("%s after %s.\n\nIt was: %s\n\nMachine: %s\n", verb, ago(inc.OpenedAt, inc.ResolvedAt), inc.Message, w.Hostname)
 	return Notice{Subject: subject, Body: body, IncidentID: inc.ID, Key: inc.Key, Transition: TransitionResolved, Severity: inc.Severity, Host: w.Hostname, NotifiedAt: inc.NotifiedAt,
-		Message: inc.Message, OpenedAt: inc.OpenedAt}
+		Message: inc.Message, OpenedAt: inc.OpenedAt, legacyWatchDigest: inc.LegacyWatchDigest(w.Hostname)}
 }
 
 // ago says how long before now a time was, roughly.

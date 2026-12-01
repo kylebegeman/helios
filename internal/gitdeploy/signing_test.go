@@ -390,7 +390,7 @@ func TestAWebhookForAnUnsignedTipIsRefusedAndSaysSo(t *testing.T) {
 			mu.Unlock()
 			return &kernel.Receipt{Status: state.Succeeded}, nil
 		},
-		Notify: func(_ context.Context, subject, body string) {
+		Notify: func(_ context.Context, _ string, subject, body string) {
 			mu.Lock()
 			notices = append(notices, subject+"\n"+body)
 			mu.Unlock()
@@ -402,7 +402,10 @@ func TestAWebhookForAnUnsignedTipIsRefusedAndSaysSo(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		body := []byte(`{"ref":"refs/heads/main","after":"` + commit + `"}`)
+		body, err := json.Marshal(map[string]any{"ref": "refs/heads/main", "after": commit, "repository": map[string]string{"clone_url": "file://" + bare}})
+		if err != nil {
+			t.Fatal(err)
+		}
 		req := httptest.NewRequest(http.MethodPost, "https://hello.example.com/_bedrock/hook", bytes.NewReader(body))
 		req.Host = "hello.example.com"
 		req.Header.Set("X-GitHub-Event", "push")

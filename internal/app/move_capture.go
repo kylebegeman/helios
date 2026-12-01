@@ -223,7 +223,7 @@ func (c MoveCapture) Plan(ctx context.Context, raw json.RawMessage) (*kernel.Pla
 						return err
 					}
 					if m.PostgresVersion() != "" {
-						if err := x.dump(ctx, e, m, out); err != nil {
+						if err := x.dump(ctx, e, m, rev.SecretsVersion, out); err != nil {
 							return err
 						}
 					}

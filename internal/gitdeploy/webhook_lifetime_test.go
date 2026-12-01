@@ -24,7 +24,7 @@ func TestWebhookWorkersStopAndDiscardPendingOnDaemonCancellation(t *testing.T) {
 	if _, _, _, err := sec.EnsureKey(); err != nil {
 		t.Fatal(err)
 	}
-	bare, _ := repoWith(t, map[string]string{"helios.yaml": helloYAML})
+	bare, commit := repoWith(t, map[string]string{"helios.yaml": helloYAML})
 	if _, err := Configure(context.Background(), store, sec, "hello", "file://"+bare, "main", "hello.example.com"); err != nil {
 		t.Fatal(err)
 	}
@@ -38,7 +38,11 @@ func TestWebhookWorkersStopAndDiscardPendingOnDaemonCancellation(t *testing.T) {
 		<-ctx.Done()
 		return nil, ctx.Err()
 	}}
-	if !receiver.enqueue("hello") {
+	hook, err := store.GitHookFor(lifetime, "hello")
+	if err != nil || hook == nil {
+		t.Fatal("missing hook")
+	}
+	if !receiver.enqueue(*hook, commit, [32]byte{1}) {
 		t.Fatal("active worker refused")
 	}
 	select {
@@ -46,7 +50,7 @@ func TestWebhookWorkersStopAndDiscardPendingOnDaemonCancellation(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("webhook did not reach deploy")
 	}
-	if !receiver.enqueue("hello") {
+	if !receiver.enqueue(*hook, commit, [32]byte{2}) {
 		t.Fatal("pending worker refused")
 	}
 	cancel()
@@ -56,7 +60,7 @@ func TestWebhookWorkersStopAndDiscardPendingOnDaemonCancellation(t *testing.T) {
 	if wait.Err() != nil {
 		t.Fatal("webhook workers outlived daemon cancellation")
 	}
-	if receiver.enqueue("hello") {
+	if receiver.enqueue(*hook, commit, [32]byte{2}) {
 		t.Fatal("shutdown receiver accepted more work")
 	}
 	if deployments.Load() != 1 {

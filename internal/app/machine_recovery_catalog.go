@@ -525,19 +525,23 @@ func (b Backup) prepareMachineRecoveryCatalog(ctx context.Context, hostname, sta
 		if err != nil {
 			return err
 		}
-		archived := &secrets.Store{Dir: filepath.Join(staging, "secrets"), KeyPath: b.Secrets.KeyPath}
-		keys, err := pinnedRestoreKeys(archived, *rev)
-		if err != nil {
-			return err
-		}
-		if len(keys) > 0 && provenance.RestoreKeysMAC == "" {
-			history := localRestoreHistory{db: source, secrets: b.Secrets}
-			err = history.verify(ctx, pin.snap, &pin.m, backupManifestHash(data), &provenance, keys)
-		} else {
-			err = checkRestoreKeyEvidence(provenance, rev.App, b.Secrets, keys)
-		}
-		if err != nil {
-			return fmt.Errorf("verify %s before embedding its data: %w", rev.App, err)
+		names := snapshotSecretNames(&backed)
+		if len(names) > 0 || provenance.SecretMAC != "" {
+			archived := &secrets.Store{Dir: filepath.Join(staging, "secrets"), KeyPath: b.Secrets.KeyPath}
+			values, err := pinnedRestoreValues(archived, *rev, &backed)
+			if err != nil {
+				return err
+			}
+			if provenance.SecretMAC != "" {
+				err = provenance.verify(archived, names, values)
+			} else {
+				history := localRestoreHistory{db: source, sealed: b.Secrets}
+				capture := restoreManifest{Manifest: &backed, names: names, proof: &provenance, manifestHash: backupManifestHash(data)}
+				err = history.verify(ctx, pin.snap, &capture, values)
+			}
+			if err != nil {
+				return fmt.Errorf("verify %s's archived secret history: %w", rev.App, err)
+			}
 		}
 		c.AppData[rev.App] = provenance
 		fmt.Fprintf(out, "%s's pinned app snapshot embedded in the machine backup\n", rev.App)

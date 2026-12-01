@@ -19,6 +19,7 @@ import (
 
 	"github.com/kylebegeman/helios/internal/gitdeploy"
 	"github.com/kylebegeman/helios/internal/remote"
+	"github.com/kylebegeman/helios/internal/secrets"
 )
 
 func snapshotSource(ctx context.Context, source string) (*os.File, string, error) {
@@ -252,17 +253,7 @@ func (w *artifactLimitWriter) Write(p []byte) (int, error) {
 }
 
 func openRecoveryIdentityFile(path string) (*os.File, error) {
-	info, err := os.Lstat(path)
-	if err != nil {
-		return nil, err
-	}
-	if !info.Mode().IsRegular() {
-		return nil, errors.New("recovery identity must be a plain file, not a symlink")
-	}
-	if info.Mode().Perm()&0o077 != 0 {
-		return nil, fmt.Errorf("recovery identity file must be readable only by its owner; chmod 600 %s", shellArgument(path))
-	}
-	return os.Open(path)
+	return secrets.OpenIdentityFile(path)
 }
 
 // Extraction normalizes timestamps and non-executable permissions. Compare

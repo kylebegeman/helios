@@ -74,10 +74,12 @@ func parseRecoveryIdentity(data []byte) (*age.X25519Identity, error) {
 }
 
 func targetRecoveryIdentity(sec *secrets.Store) (*age.X25519Identity, error) {
-	if err := recoveryPlainFile(sec.KeyPath); err != nil {
-		return nil, errors.New("the target needs its own secrets identity; run helios init first")
+	f, err := secrets.OpenIdentityFile(sec.KeyPath)
+	if err != nil {
+		return nil, fmt.Errorf("the target needs its own private secrets identity: %w", err)
 	}
-	data, err := os.ReadFile(sec.KeyPath)
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, maxRecoveryIdentity+1))
 	if err != nil {
 		return nil, err
 	}

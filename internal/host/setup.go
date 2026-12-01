@@ -703,9 +703,9 @@ func ensurePushUser(ctx context.Context, env Env, socket string, out io.Writer) 
 	}
 	// A push asks the daemon to deploy through its socket, which the
 	// daemon shares with the helios group when it starts; one already
-	// running is given to the group here.
+	// running is given to the group here before group access is enabled.
 	if socket != "" && env.Exists(socket) {
-		for _, args := range [][]string{{"chgrp", gitdeploy.User, filepath.Dir(socket)}, {"chmod", "0750", filepath.Dir(socket)}, {"chgrp", gitdeploy.User, socket}} {
+		for _, args := range [][]string{{"chgrp", gitdeploy.User, filepath.Dir(socket)}, {"chmod", "0750", filepath.Dir(socket)}, {"chgrp", gitdeploy.User, socket}, {"chmod", "0660", socket}} {
 			if _, err := env.Run(ctx, args[0], args[1:]...); err != nil {
 				return err
 			}

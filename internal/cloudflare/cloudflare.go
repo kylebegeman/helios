@@ -13,13 +13,24 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/kylebegeman/helios/internal/httpclient"
 )
 
 // DefaultBase is Cloudflare's API.
 const DefaultBase = "https://api.cloudflare.com/client/v4"
+
+const (
+	responseLimit  = 4 << 20
+	maxListPages   = 1000
+	maxListBytes   = 64 << 20
+	zonesPerPage   = 50
+	recordsPerPage = 100
+)
 
 // Client talks to the API with one token.
 type Client struct {
@@ -30,8 +41,11 @@ type Client struct {
 
 // New returns a client for a token.
 func New(token string) *Client {
-	return &Client{Token: token, Base: DefaultBase, http: &http.Client{Timeout: 30 * time.Second}}
+	return &Client{Token: token, Base: DefaultBase, http: &http.Client{Timeout: 30 * time.Second, CheckRedirect: httpclient.StopAtEndpoint}}
 }
+
+// Provider IDs occupy one path segment in subsequent mutation requests.
+var validID = regexp.MustCompile(`^[A-Za-z0-9_-]+$`).MatchString
 
 // Zone is a DNS zone the token can see.
 type Zone struct {
@@ -56,19 +70,98 @@ var ErrNoZone = errors.New("no zone")
 type envelope struct {
 	Success bool `json:"success"`
 	Errors  []struct {
-		Code    int    `json:"code"`
-		Message string `json:"message"`
+		Code int `json:"code"`
 	} `json:"errors"`
 	Result     json.RawMessage `json:"result"`
-	ResultInfo struct {
-		Page       int `json:"page"`
-		TotalPages int `json:"total_pages"`
+	ResultInfo *struct {
+		Page       int  `json:"page"`
+		TotalPages *int `json:"total_pages"`
+		Count      *int `json:"count"`
+		TotalCount *int `json:"total_count"`
 	} `json:"result_info"`
 }
 
+// Both list endpoints can omit pagination metadata on a single-page response.
+// Bound the combined result as well as each request before retaining the page.
+type listing struct {
+	bytes, rows, pages int
+	total              *int
+	ids                map[string]bool
+}
+
+func (l *listing) acceptID(id string) bool {
+	if !validID(id) || l.ids[id] {
+		return false
+	}
+	l.ids[id] = true
+	return true
+}
+
+func (l *listing) more(env *envelope, page, count, perPage int) (bool, error) {
+	l.bytes += len(env.Result)
+	if l.bytes > maxListBytes || count > perPage {
+		return false, errors.New("cloudflare listing exceeds the size limit")
+	}
+	if len(env.Result) == 0 || env.Result[0] != '[' {
+		return false, errors.New("cloudflare listing is missing its result array")
+	}
+	l.rows += count
+	info := env.ResultInfo
+	if info == nil {
+		if page == 1 && count < perPage {
+			return false, nil
+		}
+		return false, errors.New("cloudflare listing is missing pagination information")
+	}
+	if (info.Count != nil && *info.Count != count) || (l.total != nil && info.TotalCount != nil && *l.total != *info.TotalCount) {
+		return false, errors.New("cloudflare listing counts do not match")
+	}
+	if info.TotalCount != nil {
+		l.total = info.TotalCount
+	}
+	if info.TotalPages == nil {
+		complete := count < perPage
+		if l.total != nil {
+			complete = *l.total == l.rows
+		}
+		if page == 1 && info.Page >= 0 && info.Page <= 1 && complete {
+			return false, nil
+		}
+		return false, errors.New("cloudflare listing is missing pagination information")
+	}
+	pages := *info.TotalPages
+	if pages > maxListPages {
+		return false, fmt.Errorf("cloudflare listing exceeds %d pages", maxListPages)
+	}
+	more := page < pages
+	if l.total != nil && ((more && *l.total <= l.rows) || (!more && *l.total != l.rows)) {
+		return false, errors.New("cloudflare listing is incomplete")
+	}
+	if pages == 0 && count == 0 && page == 1 && (info.Page == 1 || info.Page == 0) {
+		return false, nil
+	}
+	if info.Page != page || pages < page || (more && count == 0) || (page > 1 && pages != l.pages) {
+		return false, errors.New("cloudflare returned inconsistent pagination information")
+	}
+	l.pages = pages
+	return more, nil
+}
+
+// An HTTP error may quote a malformed reply or Location header.
+func requestError(err error) error {
+	if errors.Is(err, context.Canceled) {
+		return context.Canceled
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return context.DeadlineExceeded
+	}
+	return errors.New("cloudflare request failed")
+}
+
 func (c *Client) do(ctx context.Context, method, path string, body any, out any) (*envelope, error) {
-	if c.http == nil {
-		c.http = &http.Client{Timeout: 30 * time.Second}
+	client := c.http
+	if client == nil {
+		client = &http.Client{Timeout: 30 * time.Second, CheckRedirect: httpclient.StopAtEndpoint}
 	}
 	base := c.Base
 	if base == "" {
@@ -84,7 +177,7 @@ func (c *Client) do(ctx context.Context, method, path string, body any, out any)
 	}
 	req, err := http.NewRequestWithContext(ctx, method, base+path, reader)
 	if err != nil {
-		return nil, err
+		return nil, errors.New("invalid cloudflare request address")
 	}
 	if c.Token != "" {
 		req.Header.Set("Authorization", "Bearer "+c.Token)
@@ -92,32 +185,31 @@ func (c *Client) do(ctx context.Context, method, path string, body any, out any)
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	resp, err := c.http.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("cloudflare: %w", err)
+		return nil, requestError(err)
 	}
 	defer resp.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	data, err := io.ReadAll(io.LimitReader(resp.Body, responseLimit+1))
 	if err != nil {
-		return nil, err
+		return nil, requestError(err)
+	}
+	if len(data) > responseLimit {
+		return nil, fmt.Errorf("cloudflare answer exceeds %d bytes (HTTP %d)", responseLimit, resp.StatusCode)
 	}
 	var env envelope
 	if err := json.Unmarshal(data, &env); err != nil {
-		return nil, fmt.Errorf("cloudflare answered %s: %s", resp.Status, strings.TrimSpace(string(data)))
+		return nil, fmt.Errorf("cloudflare answered with invalid JSON (HTTP %d)", resp.StatusCode)
 	}
-	if !env.Success {
-		var msgs []string
-		for _, e := range env.Errors {
-			msgs = append(msgs, fmt.Sprintf("%s (%d)", e.Message, e.Code))
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 || !env.Success {
+		if len(env.Errors) > 0 && env.Errors[0].Code != 0 {
+			return nil, fmt.Errorf("cloudflare refused the request (HTTP %d, code %d)", resp.StatusCode, env.Errors[0].Code)
 		}
-		if len(msgs) == 0 {
-			msgs = append(msgs, resp.Status)
-		}
-		return nil, fmt.Errorf("cloudflare: %s", strings.Join(msgs, "; "))
+		return nil, fmt.Errorf("cloudflare refused the request (HTTP %d)", resp.StatusCode)
 	}
 	if out != nil && len(env.Result) > 0 {
 		if err := json.Unmarshal(env.Result, out); err != nil {
-			return nil, fmt.Errorf("cloudflare: %w", err)
+			return nil, fmt.Errorf("cloudflare answered with an invalid result (HTTP %d)", resp.StatusCode)
 		}
 	}
 	return &env, nil
@@ -125,15 +217,25 @@ func (c *Client) do(ctx context.Context, method, path string, body any, out any)
 
 // Zones lists the zones the token can see.
 func (c *Client) Zones(ctx context.Context) ([]Zone, error) {
-	var all []Zone
+	all := []Zone{}
+	list := listing{ids: make(map[string]bool)}
 	for page := 1; ; page++ {
 		var zones []Zone
-		env, err := c.do(ctx, http.MethodGet, "/zones?per_page=50&page="+strconv.Itoa(page), nil, &zones)
+		env, err := c.do(ctx, http.MethodGet, "/zones?per_page="+strconv.Itoa(zonesPerPage)+"&page="+strconv.Itoa(page), nil, &zones)
 		if err != nil {
 			return nil, err
 		}
+		more, err := list.more(env, page, len(zones), zonesPerPage)
+		if err != nil {
+			return nil, err
+		}
+		for _, z := range zones {
+			if !list.acceptID(z.ID) || strings.TrimSpace(z.Name) == "" {
+				return nil, errors.New("cloudflare returned an invalid or repeated zone")
+			}
+		}
 		all = append(all, zones...)
-		if env.ResultInfo.TotalPages == 0 || page >= env.ResultInfo.TotalPages {
+		if !more {
 			return all, nil
 		}
 	}
@@ -146,11 +248,28 @@ func (c *Client) ZoneFor(ctx context.Context, host string) (Zone, error) {
 	if err != nil {
 		return Zone{}, err
 	}
+	return SelectZone(zones, host)
+}
+
+// SelectZone finds the most specific visible zone. A token can see the same
+// DNS name in multiple accounts, so the selected name must have a single ID.
+func SelectZone(zones []Zone, host string) (Zone, error) {
+	host = strings.ToLower(strings.TrimSuffix(host, "."))
 	var best Zone
+	var ambiguous bool
 	for _, z := range zones {
-		if (host == z.Name || strings.HasSuffix(host, "."+z.Name)) && len(z.Name) > len(best.Name) {
-			best = z
+		z.Name = strings.ToLower(strings.TrimSuffix(z.Name, "."))
+		if host != z.Name && !strings.HasSuffix(host, "."+z.Name) {
+			continue
 		}
+		if len(z.Name) > len(best.Name) {
+			best, ambiguous = z, false
+		} else if z.Name == best.Name && z.ID != best.ID {
+			ambiguous = true
+		}
+	}
+	if ambiguous {
+		return Zone{}, errors.New("multiple visible zones match the DNS name; scope the token to the intended zone")
 	}
 	if best.ID == "" {
 		return Zone{}, fmt.Errorf("%w for %s among %d zone(s) the token can see", ErrNoZone, host, len(zones))
@@ -161,18 +280,39 @@ func (c *Client) ZoneFor(ctx context.Context, host string) (Zone, error) {
 // Records lists a zone's records, all of them when name is empty.
 func (c *Client) Records(ctx context.Context, zoneID, name string) ([]Record, error) {
 	var all []Record
+	list := listing{ids: make(map[string]bool)}
 	for page := 1; ; page++ {
-		q := url.Values{"per_page": {"100"}, "page": {strconv.Itoa(page)}}
+		q := url.Values{"per_page": {strconv.Itoa(recordsPerPage)}, "page": {strconv.Itoa(page)}}
 		if name != "" {
 			q.Set("name", name)
 		}
-		var records []Record
+		var records []struct {
+			Record
+			ZoneID json.RawMessage `json:"zone_id"`
+		}
 		env, err := c.do(ctx, http.MethodGet, "/zones/"+zoneID+"/dns_records?"+q.Encode(), nil, &records)
 		if err != nil {
 			return nil, err
 		}
-		all = append(all, records...)
-		if env.ResultInfo.TotalPages == 0 || page >= env.ResultInfo.TotalPages {
+		more, err := list.more(env, page, len(records), recordsPerPage)
+		if err != nil {
+			return nil, err
+		}
+		for _, r := range records {
+			// Some API versions omit zone_id. If supplied it must agree with
+			// the endpoint, including for unfiltered zone-wide listings.
+			if r.ZoneID != nil {
+				var returnedID string
+				if json.Unmarshal(r.ZoneID, &returnedID) != nil || returnedID != zoneID {
+					return nil, errors.New("cloudflare returned a record outside the requested zone")
+				}
+			}
+			if !list.acceptID(r.ID) || strings.TrimSpace(r.Name) == "" || strings.TrimSpace(r.Type) == "" || (name != "" && !strings.EqualFold(r.Name, name)) {
+				return nil, errors.New("cloudflare returned a record outside the requested scope")
+			}
+			all = append(all, r.Record)
+		}
+		if !more {
 			return all, nil
 		}
 	}
@@ -279,7 +419,7 @@ func (c *Client) IPs(ctx context.Context) (Ranges, error) {
 		return Ranges{}, err
 	}
 	if err := r.Check(); err != nil {
-		return Ranges{}, fmt.Errorf("cloudflare: %w", err)
+		return Ranges{}, errors.New("cloudflare returned an invalid address range list")
 	}
 	return r, nil
 }

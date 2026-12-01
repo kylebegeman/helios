@@ -5,12 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/kylebegeman/helios/internal/docker"
 	"github.com/kylebegeman/helios/internal/manifest"
+	"github.com/kylebegeman/helios/internal/secrets"
 	"github.com/kylebegeman/helios/internal/state"
 )
 
@@ -105,6 +107,7 @@ func reconcileJobRunBatch(ctx context.Context, store *state.Store, e jobEngine, 
 	if err != nil {
 		return adopted, open, err
 	}
+	sec := secrets.DefaultStore(filepath.Dir(store.Path()))
 	var failures []error
 	var pending []state.JobRun
 	for _, run := range open {
@@ -160,7 +163,7 @@ func reconcileJobRunBatch(ctx context.Context, store *state.Store, e jobEngine, 
 					if errors.Is(runCtx.Err(), context.DeadlineExceeded) {
 						if !capturedOutput {
 							cleanup, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-							timedOutOutput = e.LogTail(cleanup, name, 40)
+							timedOutOutput = recoveredJobOutput(cleanup, store, sec, e, run, name)
 							cancel()
 							capturedOutput = true
 						}
@@ -168,7 +171,7 @@ func reconcileJobRunBatch(ctx context.Context, store *state.Store, e jobEngine, 
 							return
 						}
 					} else if err == nil {
-						if err = settleJobRun(store, e, run, name, code, time.Now().UTC(), log); err == nil {
+						if err = settleJobRun(store, sec, e, run, name, code, time.Now().UTC(), log); err == nil {
 							return
 						}
 					} else if docker.IsNotFound(err) {
@@ -183,7 +186,7 @@ func reconcileJobRunBatch(ctx context.Context, store *state.Store, e jobEngine, 
 				}
 			}(run, name)
 		default:
-			if err := settleJobRun(store, e, run, info.ID, info.ExitCode, now, log); err != nil {
+			if err := settleJobRun(store, sec, e, run, info.ID, info.ExitCode, now, log); err != nil {
 				failures = append(failures, err)
 				pending = append(pending, run)
 			}
@@ -248,12 +251,31 @@ func jobContainerOf(owned []docker.Info, run state.JobRun) (string, error) {
 	return name, nil
 }
 
+// Old run records do not list extra secret names selected by a one-off job.
+// Check all values in the exact pinned bundle, or omit the tail if its
+// revision or bundle is unavailable. The job can still be settled normally.
+func recoveredJobOutput(ctx context.Context, store *state.Store, sec *secrets.Store, e jobEngine, run state.JobRun, id string) string {
+	rev, err := store.GetRevision(ctx, run.App, run.Revision)
+	if err != nil {
+		return "[job output omitted: revision unavailable]"
+	}
+	values, err := sec.Load(run.App, rev.SecretsVersion)
+	if err != nil {
+		return "[job output omitted: pinned secrets unavailable]"
+	}
+	var protected jobSecrets
+	for _, value := range values {
+		protected = protected.add(value)
+	}
+	return protected.text(e.LogTail(ctx, id, 40))
+}
+
 // settleJobRun records how a run the daemon lost track of ended and removes
 // its container, as RunWith would have.
-func settleJobRun(store *state.Store, e jobEngine, run state.JobRun, name string, code int, finished time.Time, log func(string, ...any)) error {
+func settleJobRun(store *state.Store, sec *secrets.Store, e jobEngine, run state.JobRun, name string, code int, finished time.Time, log func(string, ...any)) error {
 	cleanup, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	output := e.LogTail(cleanup, name, 40)
+	output := recoveredJobOutput(cleanup, store, sec, e, run, name)
 	errText := ""
 	if code != 0 {
 		errText = fmt.Sprintf("exited with code %d", code)

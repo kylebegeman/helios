@@ -81,7 +81,7 @@ func (p *Prober) originPull(ctx context.Context) []Condition {
 			continue
 		}
 		cas := trust[strings.ToLower(host)]
-		usable, lapsed := originPullCAs(cas, now)
+		usable, lapsed := originPullCAs(host, cas, now)
 		if len(usable) > 0 {
 			if rotation, found := originPullRotation(host, usable, lapsed, now, mint); found {
 				conditions = append(conditions, rotation)
@@ -171,9 +171,9 @@ type originPullCA struct {
 // edge.OriginPullTrust.ClientCAs gives it: CA certificates inside their
 // validity. One that isn't a CA's certificate, or isn't valid yet, is in
 // neither.
-func originPullCAs(cas []edge.OriginPullCA, now time.Time) (usable, lapsed []originPullCA) {
+func originPullCAs(host string, cas []edge.OriginPullCA, now time.Time) (usable, lapsed []originPullCA) {
 	for _, ca := range cas {
-		cert, err := edge.ParseOriginPullCA(ca.PEM)
+		cert, err := edge.ParseOriginPullCAForHost(host, ca.PEM)
 		if err != nil || now.Before(cert.NotBefore) {
 			continue
 		}

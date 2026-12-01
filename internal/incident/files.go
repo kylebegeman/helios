@@ -11,8 +11,10 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
+	"github.com/kylebegeman/helios/internal/publicwatch"
 	"github.com/kylebegeman/helios/internal/state"
 )
 
@@ -156,6 +158,23 @@ func Load(stateDir string, inc state.Incident) (*Evidence, error) {
 	}
 	if e.Incident.ID != inc.ID || !e.Incident.OpenedAt.Equal(inc.OpenedAt) {
 		return nil, ErrStale
+	}
+	if strings.HasPrefix(inc.Key, "watch:") {
+		// Keep the evidence's redacted identity. Replacing it with the live
+		// URL could restore a credential the collector had already removed.
+		raw := strings.TrimPrefix(e.Incident.Key, "watch:")
+		e.Incident.Subject = publicwatch.Ref(raw)
+		e.Incident.Key = "watch:" + e.Incident.Subject
+		if e.Incident.Message != messageOmitted {
+			e.Incident.Message = publicwatch.Message(e.Incident.Message)
+		}
+		if e.History != nil {
+			for i := range e.History.Incidents {
+				if prior := &e.History.Incidents[i]; prior.Message != messageOmitted {
+					prior.Message = publicwatch.Message(prior.Message)
+				}
+			}
+		}
 	}
 	return &e, nil
 }

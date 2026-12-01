@@ -62,7 +62,7 @@ func saveOriginPullApp(t *testing.T, store *state.Store, appName, host string, m
 }
 
 // testOriginPullCA is a CA certificate valid from notBefore to notAfter.
-func testOriginPullCA(t *testing.T, notBefore, notAfter time.Time) edge.OriginPullCA {
+func testOriginPullCA(t *testing.T, host string, notBefore, notAfter time.Time) edge.OriginPullCA {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -72,7 +72,7 @@ func testOriginPullCA(t *testing.T, notBefore, notAfter time.Time) edge.OriginPu
 	if err != nil {
 		t.Fatal(err)
 	}
-	template := &x509.Certificate{SerialNumber: serial, Subject: pkix.Name{CommonName: "test origin pull CA"},
+	template := &x509.Certificate{SerialNumber: serial, Subject: pkix.Name{CommonName: "helios origin pull CA for " + host},
 		NotBefore: notBefore, NotAfter: notAfter, KeyUsage: x509.KeyUsageCertSign, BasicConstraintsValid: true, IsCA: true}
 	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
 	if err != nil {
@@ -175,16 +175,16 @@ func TestAnOriginPullCAWarnsThirtyDaysBeforeItRunsOut(t *testing.T) {
 	p := originPullProber(t, w.Store, now, reader)
 
 	reader.trust = edge.OriginPullTrust{
-		"www.example.com":  {testOriginPullCA(t, issued, now.Add(31*24*time.Hour))},
-		"docs.example.com": {testOriginPullCA(t, issued, now.Add(31*24*time.Hour))},
+		"www.example.com":  {testOriginPullCA(t, "www.example.com", issued, now.Add(31*24*time.Hour))},
+		"docs.example.com": {testOriginPullCA(t, "docs.example.com", issued, now.Add(31*24*time.Hour))},
 	}
 	if found := originPullConditions(p); len(found) != 0 {
 		t.Fatalf("31 days left is nothing yet: %+v", found)
 	}
 
 	reader.trust = edge.OriginPullTrust{
-		"www.example.com":  {testOriginPullCA(t, issued, now.Add(29*24*time.Hour))},
-		"docs.example.com": {testOriginPullCA(t, issued, now.Add(29*24*time.Hour))},
+		"www.example.com":  {testOriginPullCA(t, "www.example.com", issued, now.Add(29*24*time.Hour))},
+		"docs.example.com": {testOriginPullCA(t, "docs.example.com", issued, now.Add(29*24*time.Hour))},
 	}
 	found := originPullConditions(p)
 	if len(found) != 2 {
@@ -205,7 +205,7 @@ func TestAnOriginPullCAWarnsThirtyDaysBeforeItRunsOut(t *testing.T) {
 	// Rotation: the new CA is trusted beside the old one, and the old one
 	// keeps warning, now about forgetting it rather than minting.
 	oldFingerprint := originPullFingerprint(t, reader.trust["www.example.com"][0])
-	reader.trust.Trust("www.example.com", testOriginPullCA(t, *now, now.Add(365*24*time.Hour)))
+	reader.trust.Trust("www.example.com", testOriginPullCA(t, "www.example.com", *now, now.Add(365*24*time.Hour)))
 	found = originPullConditions(p)
 	if len(found) != 2 || found[1].Subject != "www.example.com" || found[1].Severity != state.SeverityWarning {
 		t.Fatalf("the old CA still warns beside a newer one: %+v", found)
@@ -250,10 +250,10 @@ func TestAnOriginPullCAThatRunsOutBesideANewerOneIsAnOutage(t *testing.T) {
 	reader := &trustReader{trust: edge.OriginPullTrust{}}
 	fingerprints := map[string]string{}
 	for _, host := range []string{"www.example.com", "docs.example.com"} {
-		old := testOriginPullCA(t, issued, runsOut)
+		old := testOriginPullCA(t, host, issued, runsOut)
 		fingerprints[host] = originPullFingerprint(t, old)
 		reader.trust.Trust(host, old)
-		reader.trust.Trust(host, testOriginPullCA(t, *now, now.Add(365*24*time.Hour)))
+		reader.trust.Trust(host, testOriginPullCA(t, host, *now, now.Add(365*24*time.Hour)))
 	}
 	p := originPullProber(t, w.Store, now, reader)
 	round := func() []Condition {
@@ -338,7 +338,7 @@ func TestARequiredOriginPullHostIsToldItIsDownOnceItsOutageHolds(t *testing.T) {
 	w, now := newWatcher(t, notifier)
 	saveOriginPullApp(t, w.Store, "hello", "www.example.com", manifest.OriginPullRequired, now.Add(-time.Hour))
 	runsOut := now.Add(12 * time.Hour)
-	reader := &trustReader{trust: edge.OriginPullTrust{"www.example.com": {testOriginPullCA(t, now.Add(-365*24*time.Hour), runsOut)}}}
+	reader := &trustReader{trust: edge.OriginPullTrust{"www.example.com": {testOriginPullCA(t, "www.example.com", now.Add(-365*24*time.Hour), runsOut)}}}
 	p := originPullProber(t, w.Store, now, reader)
 	round := func() {
 		t.Helper()
@@ -383,8 +383,8 @@ func TestAnOriginPullOutageOutlastsTrustingAnotherCA(t *testing.T) {
 		t.Fatal(err)
 	}
 	runsOut := now.Add(12 * time.Hour)
-	old := testOriginPullCA(t, now.Add(-365*24*time.Hour), runsOut)
-	for _, ca := range []edge.OriginPullCA{old, testOriginPullCA(t, now.Add(-time.Hour), now.Add(365*24*time.Hour))} {
+	old := testOriginPullCA(t, "www.example.com", now.Add(-365*24*time.Hour), runsOut)
+	for _, ca := range []edge.OriginPullCA{old, testOriginPullCA(t, "www.example.com", now.Add(-time.Hour), now.Add(365*24*time.Hour))} {
 		if _, err := app.TrustOriginPull(ctx, w.Store, sec, "www.example.com", ca.PEM, *now); err != nil {
 			t.Fatal(err)
 		}
@@ -408,7 +408,7 @@ func TestAnOriginPullOutageOutlastsTrustingAnotherCA(t *testing.T) {
 	if len(notifier.sent) != 1 || notifier.sent[0].Subject != "box: www.example.com is down" {
 		t.Fatalf("the old CA that ran out is an outage: %+v", notifier.sent)
 	}
-	other := testOriginPullCA(t, now.Add(-time.Hour), now.Add(365*24*time.Hour))
+	other := testOriginPullCA(t, "api.example.com", now.Add(-time.Hour), now.Add(365*24*time.Hour))
 	if _, err := app.TrustOriginPull(ctx, w.Store, sec, "api.example.com", other.PEM, *now); err != nil {
 		t.Fatal(err)
 	}
@@ -430,19 +430,19 @@ func TestAnOriginPullHostWhoseCAsRanOut(t *testing.T) {
 	saveOriginPullApp(t, w.Store, "docs", "docs.example.com", manifest.OriginPullOptional, now.Add(-time.Hour))
 	saveOriginPullApp(t, w.Store, "shop", "shop.example.com", manifest.OriginPullRequired, now.Add(-time.Hour))
 	issued := now.Add(-400 * 24 * time.Hour)
-	ranOut := func() []edge.OriginPullCA {
+	ranOut := func(host string) []edge.OriginPullCA {
 		return []edge.OriginPullCA{
-			testOriginPullCA(t, issued, now.Add(-40*24*time.Hour)),
-			testOriginPullCA(t, issued, now.Add(-2*24*time.Hour)),
+			testOriginPullCA(t, host, issued, now.Add(-40*24*time.Hour)),
+			testOriginPullCA(t, host, issued, now.Add(-2*24*time.Hour)),
 		}
 	}
 	reader := &trustReader{trust: edge.OriginPullTrust{
-		"www.example.com":  ranOut(),
-		"docs.example.com": ranOut(),
+		"www.example.com":  ranOut("www.example.com"),
+		"docs.example.com": ranOut("docs.example.com"),
 		// A certificate that isn't a CA's, and a CA not valid yet.
 		"shop.example.com": {
 			{PEM: "-----BEGIN CERTIFICATE-----\nbm90IGEgY2VydGlmaWNhdGU=\n-----END CERTIFICATE-----\n", NotAfter: now.Add(200 * 24 * time.Hour)},
-			testOriginPullCA(t, now.Add(time.Hour), now.Add(365*24*time.Hour)),
+			testOriginPullCA(t, "shop.example.com", now.Add(time.Hour), now.Add(365*24*time.Hour)),
 		},
 	}}
 	p := originPullProber(t, w.Store, now, reader)
@@ -510,11 +510,11 @@ func TestOriginPullStaysQuietWhereTheEdgeChecksNothing(t *testing.T) {
 	saveOriginPullApp(t, w.Store, "old", "old.example.com", manifest.OriginPullOff, now.Add(-time.Hour))
 	issued := now.Add(-360 * 24 * time.Hour)
 	reader := &trustReader{trust: edge.OriginPullTrust{
-		"old.example.com":    {testOriginPullCA(t, issued, now.Add(5*24*time.Hour))},
-		"unused.example.com": {testOriginPullCA(t, issued, now.Add(-24*time.Hour))},
+		"old.example.com":    {testOriginPullCA(t, "old.example.com", issued, now.Add(5*24*time.Hour))},
+		"unused.example.com": {testOriginPullCA(t, "unused.example.com", issued, now.Add(-24*time.Hour))},
 		"gone.example.com": {
-			testOriginPullCA(t, issued, now.Add(-24*time.Hour)),
-			testOriginPullCA(t, *now, now.Add(365*24*time.Hour)),
+			testOriginPullCA(t, "gone.example.com", issued, now.Add(-24*time.Hour)),
+			testOriginPullCA(t, "gone.example.com", *now, now.Add(365*24*time.Hour)),
 		},
 	}}
 	p := originPullProber(t, w.Store, now, reader)

@@ -202,7 +202,7 @@ func (l *LoomNotifier) Notify(ctx context.Context, n Notice) error {
 	}
 	switch m.State {
 	case incident.LoomDelivered:
-		_ = l.Store.RecordIntegrationUse(ctx, LoomWebhookLeg, "alert: "+n.Subject, time.Now().UTC())
+		_ = l.Store.RecordIntegrationUse(ctx, LoomWebhookLeg, n.purpose(), time.Now().UTC())
 		// A body the relay held hasn't been checked by Loom yet, so it
 		// shows nothing about a refusal.
 		if a.held {
@@ -293,7 +293,7 @@ func (l *LoomNotifier) test(ctx context.Context, n Notice) error {
 		return fmt.Errorf("the Loom task took a body with a wrong signature, so anyone with its URL can open threads; set the task's signature check to header %s, hex, prefix sha256=", LoomSignatureHeader)
 	case a.status/100 == 2:
 		if l.Store != nil {
-			_ = l.Store.RecordIntegrationUse(ctx, LoomWebhookLeg, "alert: "+n.Subject, now)
+			_ = l.Store.RecordIntegrationUse(ctx, LoomWebhookLeg, n.purpose(), now)
 		}
 		return nil
 	case a.status != 0:

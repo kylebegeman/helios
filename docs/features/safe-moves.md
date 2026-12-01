@@ -28,6 +28,14 @@ handoff names the exact app bucket and full 64-character snapshot ID. A target
 with different storage refuses the handoff. Stateless apps need no storage or
 snapshot.
 
+For a data-bearing app with application or service secrets, upgrade both
+hosts before starting a move. A new rehearsal and final capture each record
+a private comparison of the source revision's pinned values. Rehearsal and
+staging check their own capture. Cutover checks the staged revision's pin
+against the final capture. A capture made before these checks needs to be
+taken again on the source. Finish an in-progress cutover before upgrading
+either host.
+
 Import the original app secrets before testing or staging. A restored database
 still contains the passwords and roles from the source. Newly generated target
 passwords cannot replace them. The target keeps its own private machine key:
@@ -42,6 +50,11 @@ helios move secrets my-app --to age1... > secrets.age
 # Transfer the ciphertext to the target and accept it within ten minutes.
 helios move secrets my-app --accept < secrets.age
 ```
+
+The export reads the source's current secrets. If they changed since the
+captured revision was deployed, use the original values from your recovery
+materials for the target. Matching names or local version numbers cannot
+establish which values the source revision used.
 
 Configure the target integrations used by the app, including Cloudflare for
 managed DNS and Loom for guarded routes. A target app must not already be

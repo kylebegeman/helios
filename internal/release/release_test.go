@@ -61,7 +61,7 @@ func TestFetchVerifiesAndMakesRunnable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if d.Signer != signer || d.Unsigned != "" {
+	if d.Signer != signer {
 		t.Fatalf("want signed by %s, got %+v", signer, d)
 	}
 	path := d.Path
@@ -95,24 +95,12 @@ func TestFetchRefusesAndLeavesNothingWhenTheChecksumIsWrong(t *testing.T) {
 	}
 }
 
-// A caller who pins a checksum from reviewed source must not have it
-// silently replaced by whatever the release publishes.
-func TestAPinnedChecksumIsTheOneThatCounts(t *testing.T) {
-	body := []byte("the real binary")
-	asset := AssetName("0.7.4", runtime.GOOS, runtime.GOARCH)
-	// The published sums say something else entirely.
-	serve(t, "0.7.4", body, strings.Repeat("b", 64)+"  "+asset+"\n")
-
-	d, err := Fetch(context.Background(), "0.7.4", t.TempDir(), sumOf(body))
-	if err != nil {
-		t.Fatalf("the pinned checksum matches the bytes: %v", err)
-	}
-	// The signature is good, but it vouches for another build.
-	if d.Signer != "" || d.Unsigned != "the signed SHA256SUMS doesn't list the pinned checksum" {
-		t.Fatalf("the signature must not be credited to this build: %+v", d)
-	}
-	if _, err := Fetch(context.Background(), "0.7.4", t.TempDir(), strings.Repeat("c", 64)); err == nil {
-		t.Fatal("a pinned checksum that does not match must refuse")
+func TestPinMustMatchTheSignedAsset(t *testing.T) {
+	body := []byte("fixture build")
+	asset := AssetName("0.7.99", runtime.GOOS, runtime.GOARCH)
+	serve(t, "0.7.99", body, strings.Repeat("b", 64)+"  "+asset+"\n")
+	if _, err := Fetch(context.Background(), "0.7.99", t.TempDir(), sumOf(body)); err == nil {
+		t.Fatal("accepted an asset absent from the signed sums")
 	}
 }
 
@@ -149,7 +137,7 @@ func TestFetchSaysWhenTheVersionIsNotPublished(t *testing.T) {
 
 func TestFetchDoesNotFollowAnExistingAssetSymlink(t *testing.T) {
 	body := []byte("new binary")
-	serve(t, "0.7.4", body, "")
+	serve(t, "0.7.4", body, sumOf(body)+"  "+AssetName("0.7.4", runtime.GOOS, runtime.GOARCH)+"\n")
 	dir := t.TempDir()
 	victim := filepath.Join(t.TempDir(), "keep")
 	if err := os.WriteFile(victim, []byte("keep these bytes"), 0o600); err != nil {
@@ -168,7 +156,7 @@ func TestFetchDoesNotFollowAnExistingAssetSymlink(t *testing.T) {
 	}
 }
 func TestFailedFetchPreservesPreviousVerifiedAsset(t *testing.T) {
-	serve(t, "0.7.4", []byte("wrong bytes"), "")
+	serve(t, "0.7.4", []byte("wrong bytes"), strings.Repeat("c", 64)+"  "+AssetName("0.7.4", runtime.GOOS, runtime.GOARCH)+"\n")
 	dir := t.TempDir()
 	asset := filepath.Join(dir, AssetName("0.7.4", runtime.GOOS, runtime.GOARCH))
 	if err := os.WriteFile(asset, []byte("previous verified binary"), 0o755); err != nil {
@@ -192,11 +180,8 @@ func TestHeliosCanFetchHistoricalBedrockAssetsWithPublishedOrPinnedChecksums(t *
 			sums := sumOf(body) + "  " + asset + "\n"
 			mux := http.NewServeMux()
 			mux.HandleFunc("/releases/download/v0.7.10/"+asset, func(w http.ResponseWriter, r *http.Request) { w.Write(body) })
-			// Pinned downloads need no published checksum file.
-			if !pinned {
-				mux.HandleFunc("/releases/download/v0.7.10/SHA256SUMS", func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, sums) })
-				mux.HandleFunc("/releases/download/v0.7.10/SHA256SUMS.sig", func(w http.ResponseWriter, r *http.Request) { w.Write(sign(key, Namespace, []byte(sums))) })
-			}
+			mux.HandleFunc("/releases/download/v0.7.10/SHA256SUMS", func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, sums) })
+			mux.HandleFunc("/releases/download/v0.7.10/SHA256SUMS.sig", func(w http.ResponseWriter, r *http.Request) { w.Write(sign(key, Namespace, []byte(sums))) })
 			srv := httptest.NewServer(mux)
 			defer srv.Close()
 			previous := repo
@@ -210,7 +195,7 @@ func TestHeliosCanFetchHistoricalBedrockAssetsWithPublishedOrPinnedChecksums(t *
 			if err != nil {
 				t.Fatal(err)
 			}
-			if pinned && (d.Signer != "" || !strings.Contains(d.Unsigned, "not published")) || !pinned && d.Signer != signer {
+			if d.Signer != signer {
 				t.Fatalf("pinned %v: %+v", pinned, d)
 			}
 			path := d.Path
@@ -230,8 +215,10 @@ func TestAHeliosChecksumFailureCannotFallBackToAnotherAsset(t *testing.T) {
 			mux := http.NewServeMux()
 			legacyRequested := false
 			mux.HandleFunc("/releases/download/v0.7.11/"+AssetName("0.7.11", runtime.GOOS, runtime.GOARCH), func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(status); fmt.Fprint(w, "wrong candidate") })
-			mux.HandleFunc("/releases/download/v0.7.11/SHA256SUMS", http.NotFound)
-			mux.HandleFunc("/releases/download/v0.7.11/SHA256SUMS.sig", http.NotFound)
+			key, _ := newReleaseKey(t)
+			sums := sumOf([]byte("the approved binary")) + "  " + AssetName("0.7.11", runtime.GOOS, runtime.GOARCH) + "\n"
+			mux.HandleFunc("/releases/download/v0.7.11/SHA256SUMS", func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, sums) })
+			mux.HandleFunc("/releases/download/v0.7.11/SHA256SUMS.sig", func(w http.ResponseWriter, _ *http.Request) { w.Write(sign(key, Namespace, []byte(sums))) })
 			mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 				legacyRequested = true
 				fmt.Fprint(w, "fallback must not run")
@@ -285,7 +272,7 @@ func TestAReleaseWithoutAGoodSignatureIsRefusedBeforeItsBuildIsFetched(t *testin
 		name, want string
 		sig        func(ed25519.PrivateKey) []byte
 	}{
-		{"no signature", "v0.7.4 publishes no SHA256SUMS.sig; pin its checksum to install it unsigned", func(ed25519.PrivateKey) []byte { return nil }},
+		{"no signature", "v0.7.4 publishes no SHA256SUMS.sig", func(ed25519.PrivateKey) []byte { return nil }},
 		{"tampered sums", "SHA256SUMS doesn't match the signature", func(k ed25519.PrivateKey) []byte {
 			return sign(k, Namespace, []byte(strings.Repeat("a", 64)+"  "+AssetName("0.7.4", runtime.GOOS, runtime.GOARCH)+"\n"))
 		}},
@@ -310,18 +297,12 @@ func TestAReleaseWithoutAGoodSignatureIsRefusedBeforeItsBuildIsFetched(t *testin
 	}
 }
 
-// Releases before 0.7.16 publish no signature. Kyle can still install one
-// by pinning its checksum, and the upgrade says it is unsigned.
-func TestAPinnedChecksumInstallsAnUnsignedReleaseAndSaysSo(t *testing.T) {
-	newReleaseKey(t)
-	body := []byte("helios 0.7.15")
-	publish(t, "0.7.15", body, sumOf(body)+"  "+AssetName("0.7.15", runtime.GOOS, runtime.GOARCH)+"\n", nil)
-	d, err := Fetch(context.Background(), "0.7.15", t.TempDir(), sumOf(body))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if d.Signer != "" || d.Unsigned != "v0.7.15 publishes no SHA256SUMS.sig" {
-		t.Fatalf("%+v", d)
+func TestPinRequiresSignedSumsBeforeFetchingTheBuild(t *testing.T) {
+	body := []byte("fixture build")
+	asked := publish(t, "0.7.15", body, sumOf(body)+"  "+AssetName("0.7.15", runtime.GOOS, runtime.GOARCH)+"\n", nil)
+	_, err := Fetch(context.Background(), "0.7.15", t.TempDir(), sumOf(body))
+	if err == nil || asked.Load() != 0 {
+		t.Fatal("a checksum pin must also verify the signature before downloading")
 	}
 }
 
@@ -332,7 +313,27 @@ func TestAPinnedChecksumStillNamesTheReleaseKeyThatSignedIt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if d.Signer != signer || d.Unsigned != "" {
+	if d.Signer != signer {
 		t.Fatalf("want signed by %s, got %+v", signer, d)
+	}
+}
+
+func TestReleaseDownloadStaysAtItsExpectedOrigin(t *testing.T) {
+	var otherRequests atomic.Int32
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		otherRequests.Add(1)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer other.Close()
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, other.URL, http.StatusFound)
+	}))
+	defer origin.Close()
+	body, err := open(context.Background(), origin.URL)
+	if body != nil {
+		body.Close()
+	}
+	if err == nil || otherRequests.Load() != 0 {
+		t.Fatal("release request must stay at an approved origin")
 	}
 }

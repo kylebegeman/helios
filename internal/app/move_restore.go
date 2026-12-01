@@ -95,7 +95,7 @@ func moveRestoreVolumes(x *restoring, h Handoff, revision string) kernel.Step {
 
 func moveRestoreDatabase(x *restoring, h Handoff, revision string) kernel.Step {
 	return kernel.Step{Name: "restore-database", Change: "restore the final database in one transaction while target writers remain fenced", Apply: func(ctx context.Context, out io.Writer) error {
-		m, err := x.manifest(ctx)
+		m, values, err := x.inputs(ctx)
 		if err != nil {
 			return err
 		}
@@ -124,11 +124,7 @@ func moveRestoreDatabase(x *restoring, h Handoff, revision string) kernel.Step {
 		if keepsOwners(m) && initDir == "" {
 			return fmt.Errorf("final snapshot holds no database init scripts")
 		}
-		if err := ensurePostgres(ctx, e, x.r.Secrets, m, initDir, "", out); err != nil {
-			return err
-		}
-		values, _, err := x.r.Secrets.LoadCurrent(x.app)
-		if err != nil {
+		if err := startPostgres(ctx, e, m, values, initDir, "", out); err != nil {
 			return err
 		}
 		service, err := postgresService(m, values, initDir)

@@ -133,7 +133,8 @@ func (f *fakeB2) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		for _, file := range sorted[start:end] {
 			// Backblaze's own examples quote these integers; the schema
 			// says they are numbers. The client reads both.
-			out = append(out, map[string]any{"fileId": file.id, "fileName": file.name, "action": file.action,
+			out = append(out, map[string]any{"accountId": "acct-1", "bucketId": in.BucketID,
+				"fileId": file.id, "fileName": file.name, "action": file.action,
 				"contentLength": file.size, "uploadTimestamp": fmt.Sprint(file.at.UnixMilli())})
 		}
 		answer := map[string]any{"files": out, "nextFileName": nil, "nextFileId": nil}
@@ -372,9 +373,9 @@ func TestB2BucketListingRequiresABucketArray(t *testing.T) {
 		"null array":    `{"buckets":null}`,
 		"wrong field":   `{"files":[]}`,
 		"wrong type":    `{"buckets":{}}`,
-		"missing id":    `{"buckets":[{"bucketName":"helios-site"}]}`,
-		"blank id":      `{"buckets":[{"bucketId":" ","bucketName":"helios-site"}]}`,
-		"blank name":    `{"buckets":[{"bucketId":"b-site","bucketName":" "}]}`,
+		"missing id":    `{"buckets":[{"accountId":"acct-1","bucketName":"helios-site"}]}`,
+		"blank id":      `{"buckets":[{"accountId":"acct-1","bucketId":" ","bucketName":"helios-site"}]}`,
+		"blank name":    `{"buckets":[{"accountId":"acct-1","bucketId":"b-site","bucketName":" "}]}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			fake, store := b2Fixture(t)
@@ -398,13 +399,13 @@ func TestB2CleanupRequiresACompleteVersionListing(t *testing.T) {
 		"null files":                  `{"files":null}`,
 		"wrong field":                 `{"buckets":[]}`,
 		"orphan cursor id":            `{"files":[],"nextFileName":null,"nextFileId":"f3"}`,
-		"upload without id":           `{"files":[{"fileName":"config","action":"upload"}]}`,
-		"hide without id":             `{"files":[{"fileName":"config","action":"hide","fileId":null}]}`,
-		"start without id":            `{"files":[{"fileName":"config","action":"start","fileId":" "}]}`,
-		"missing name":                `{"files":[{"action":"upload","fileId":"f1"}]}`,
-		"missing action":              `{"files":[{"fileName":"config","fileId":"f1"}]}`,
-		"unknown action":              `{"files":[{"fileName":"config","fileId":"f1","action":"other"}]}`,
-		"folder in recursive listing": `{"files":[{"fileName":"dir/","action":"folder","fileId":null}]}`,
+		"upload without id":           `{"files":[{"accountId":"acct-1","bucketId":"b-site","fileName":"config","action":"upload"}]}`,
+		"hide without id":             `{"files":[{"accountId":"acct-1","bucketId":"b-site","fileName":"config","action":"hide","fileId":null}]}`,
+		"start without id":            `{"files":[{"accountId":"acct-1","bucketId":"b-site","fileName":"config","action":"start","fileId":" "}]}`,
+		"missing name":                `{"files":[{"accountId":"acct-1","bucketId":"b-site","action":"upload","fileId":"f1"}]}`,
+		"missing action":              `{"files":[{"accountId":"acct-1","bucketId":"b-site","fileName":"config","fileId":"f1"}]}`,
+		"unknown action":              `{"files":[{"accountId":"acct-1","bucketId":"b-site","fileName":"config","fileId":"f1","action":"other"}]}`,
+		"folder in recursive listing": `{"files":[{"accountId":"acct-1","bucketId":"b-site","fileName":"dir/","action":"folder","fileId":null}]}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			fake, store := b2Fixture(t)
@@ -436,5 +437,19 @@ func TestB2ChecksLaterVersionIdentitiesBeforeDeleting(t *testing.T) {
 	done, err := store.DeleteBucket(t.Context(), b, Check{})
 	if err == nil || done != (Deleted{}) || fake.deleteRequests != 0 {
 		t.Fatalf("deleted %+v, error %v, delete requests %d", done, err, fake.deleteRequests)
+	}
+}
+
+func TestB2ValidatesTheStorageEndpointBeforeAcceptingTheSession(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"accountId": "fixture", "authorizationToken": "fixture",
+			"apiInfo": map[string]any{"storageApi": map[string]string{"apiUrl": "https://other.example.invalid"}},
+		})
+	}))
+	defer srv.Close()
+	c := &b2{authURL: srv.URL, http: srv.Client()}
+	if _, err := c.Account(context.Background()); err == nil || c.token != "" {
+		t.Fatal("a storage address outside the authorization service's scope must refuse the session")
 	}
 }

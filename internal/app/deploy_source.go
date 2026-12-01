@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
@@ -25,12 +26,13 @@ import (
 // The reservation survives source cleanup and binds recovery to this kernel
 // operation. It retains the declared manifest, never the sealed secret store.
 type deploySourceReservation struct {
-	Input     DeployInput       `json:"input"`
-	Manifest  manifest.Manifest `json:"manifest"`
-	Hash      string            `json:"source_sha256"`
-	Commit    string            `json:"commit,omitempty"`
-	Operation string            `json:"operation"`
-	Discarded bool              `json:"discarded,omitempty"`
+	RestorePins deployRestorePins `json:"restore_pins,omitempty"`
+	Input       DeployInput       `json:"input"`
+	Manifest    manifest.Manifest `json:"manifest"`
+	Hash        string            `json:"source_sha256"`
+	Commit      string            `json:"commit,omitempty"`
+	Operation   string            `json:"operation"`
+	Discarded   bool              `json:"discarded,omitempty"`
 }
 
 func deploySourceReservationPath(stateDir string, in DeployInput) string {
@@ -409,7 +411,7 @@ func deployCaptureBudget(required, available uint64) error {
 	return nil
 }
 
-func checkDeployCaptureSpace(ctx context.Context, source, destination string) error {
+func checkDeployCaptureSpace(ctx context.Context, source, destination string, pins deployRestorePins) error {
 	var disk unix.Statfs_t
 	if err := unix.Statfs(destination, &disk); err != nil {
 		return fmt.Errorf("inspect deploy capture disk space: %w", err)
@@ -422,27 +424,39 @@ func checkDeployCaptureSpace(ctx context.Context, source, destination string) er
 	if err != nil {
 		return err
 	}
+	// Each restore file is an independent copy, even when its source is
+	// sparse or is also present in the build context.
+	for _, pin := range pins {
+		size := uint64(pin.Size)
+		allocation := block + ((size+block-1)/block)*block
+		if allocation > math.MaxUint64-required {
+			return errors.New("deploy restore inputs are too large to capture")
+		}
+		required += allocation
+	}
 	return deployCaptureBudget(required, disk.Bavail*block)
 }
 
-func deployCapturePlan(ctx context.Context, d Deploy, in DeployInput, m *manifest.Manifest, commit, hash string) (*kernel.Plan, error) {
+func deployCapturePlan(ctx context.Context, d Deploy, in DeployInput, m *manifest.Manifest, commit, hash string, pins deployRestorePins) (*kernel.Plan, error) {
 	stateDir := d.StateDir
 	if stateDir == "" {
 		stateDir = defaultStateDir
 	}
 	source := deploySourceDir(stateDir, m.App, in.Revision)
 	reservation := deploySourceReservationPath(stateDir, in)
-	from := &buildFrom{source: filepath.Join(source, "source"), commit: commit, signer: in.Signer, restore: in.Restore, secretsFrom: in.SecretsFrom}
+	from := &buildFrom{source: filepath.Join(source, "source"), commit: commit, signer: in.Signer, restore: in.Restore, restorePins: pins, secretsFrom: in.SecretsFrom}
 	plan, err := d.rollout(ctx, m, in.Revision, from)
 	if err != nil {
 		return nil, err
 	}
-	change := "capture approved source " + hash + " for " + m.App
-	if in.Manifest != "" {
-		change += fmt.Sprintf(" using %q", in.Manifest)
+	selected := in.Manifest
+	if selected == "" {
+		selected = manifest.FileName
 	}
-	if commit != "" {
-		change += fmt.Sprintf(" at commit %q", commit)
+	change := fmt.Sprintf("capture approved source %s for %s, manifest %q (%s), commit %q, signer %q", hash, m.App, selected, manifestDigest(m), commit, in.Signer)
+	for _, role := range sortedKeys(pins) {
+		pin := pins[role]
+		change += fmt.Sprintf(", restore %s from %q (%d bytes, sha256 %s)", role, pin.Path, pin.Size, pin.SHA256)
 	}
 	capture := kernel.Step{Name: "capture-source", Change: change, Apply: func(ctx context.Context, out io.Writer) error {
 		stored, err := readDeploySourceReservation(stateDir, in)
@@ -453,7 +467,7 @@ func deployCapturePlan(ctx context.Context, d Deploy, in DeployInput, m *manifes
 			if stored.Operation != kernel.OperationID(ctx) {
 				return errors.New("captured deploy source belongs to another operation; choose a new revision")
 			}
-			if stored.Hash != hash || manifestDigest(&stored.Manifest) != manifestDigest(m) {
+			if stored.Hash != hash || !maps.Equal(stored.RestorePins, pins) || manifestDigest(&stored.Manifest) != manifestDigest(m) {
 				return errors.New("captured deploy source identity changed; review deployment again")
 			}
 			if stored.Discarded {
@@ -467,7 +481,8 @@ func deployCapturePlan(ctx context.Context, d Deploy, in DeployInput, m *manifes
 				if got != hash {
 					return errors.New("captured deploy source changed; refusing to build it")
 				}
-				return nil
+				_, err = pins.inputs(ctx, filepath.Join(source, "restore"))
+				return err
 			} else if !errors.Is(err, os.ErrNotExist) {
 				return err
 			}
@@ -476,10 +491,10 @@ func deployCapturePlan(ctx context.Context, d Deploy, in DeployInput, m *manifes
 		if err != nil {
 			return err
 		}
-		if got != hash {
+		if got != hash || (in.Commit == "" && sourceCommit(ctx, in.Source) != commit) {
 			return errors.New("deploy source changed after planning; review deployment again")
 		}
-		stored = &deploySourceReservation{Input: in, Manifest: *m, Hash: hash, Commit: commit, Operation: kernel.OperationID(ctx)}
+		stored = &deploySourceReservation{Input: in, Manifest: *m, Hash: hash, RestorePins: pins, Commit: commit, Operation: kernel.OperationID(ctx)}
 		if err := writeRehearsalJSON(reservation, stored); err != nil {
 			return err
 		}
@@ -493,7 +508,7 @@ func deployCapturePlan(ctx context.Context, d Deploy, in DeployInput, m *manifes
 			return err
 		}
 		defer os.RemoveAll(temp)
-		if err := checkDeployCaptureSpace(ctx, in.Source, parent); err != nil {
+		if err := checkDeployCaptureSpace(ctx, in.Source, parent, pins); err != nil {
 			return err
 		}
 		if err := os.Mkdir(temp, 0700); err != nil {
@@ -507,7 +522,7 @@ func deployCapturePlan(ctx context.Context, d Deploy, in DeployInput, m *manifes
 		if err != nil {
 			return err
 		}
-		if got != hash {
+		if got != hash || (in.Commit == "" && sourceCommit(ctx, in.Source) != commit) {
 			return errors.New("deploy source changed while it was captured; review deployment again")
 		}
 		name := in.Manifest
@@ -518,6 +533,9 @@ func deployCapturePlan(ctx context.Context, d Deploy, in DeployInput, m *manifes
 		}
 		if manifestDigest(capturedManifest) != manifestDigest(m) {
 			return errors.New("deploy manifest changed while source was captured; review deployment again")
+		}
+		if err := pins.capture(ctx, filepath.Join(temp, "restore")); err != nil {
+			return err
 		}
 		if err := syncMigrationDir(temp); err != nil {
 			return err

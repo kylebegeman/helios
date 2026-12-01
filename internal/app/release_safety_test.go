@@ -18,6 +18,7 @@ import (
 	"github.com/kylebegeman/helios/internal/docker/dockertest"
 	"github.com/kylebegeman/helios/internal/kernel"
 	"github.com/kylebegeman/helios/internal/manifest"
+	"github.com/kylebegeman/helios/internal/restic"
 	"github.com/kylebegeman/helios/internal/state"
 )
 
@@ -252,9 +253,9 @@ func TestCheckpointRestoreRetainsAuthorityHistoryAndReplaysPartialDataUnderFence
 	ctx := context.Background()
 	store := releaseTestStore(t)
 	m := releaseTestManifest()
-	w := m.Workloads["web"]
-	w.Secrets = []string{"TOKEN"}
-	m.Workloads["web"] = w
+	web := m.Workloads["web"]
+	web.Secrets = []string{"TOKEN"}
+	m.Workloads["web"] = web
 	now := time.Now().UTC().Truncate(time.Millisecond)
 	sec := newSecrets(t)
 	original, err := sec.Set(m.App, "TOKEN", "original-value")
@@ -272,8 +273,8 @@ func TestCheckpointRestoreRetainsAuthorityHistoryAndReplaysPartialDataUnderFence
 	store.Activate(ctx, m.App, current.ID, now.Add(time.Minute))
 	sec.Set(m.App, "TOKEN", "candidate-value")
 	snapshot := strings.Repeat("a", 64)
-	recordLocalCapture(t, store, m.App, releaseCheckpointRun, snapshot, now.Add(time.Minute))
 	boundary := state.ReleaseBoundary{App: m.App, Revision: current.ID, PreviousRevision: target.ID, Compatibility: manifest.DataRestoreRequired, Snapshot: snapshot, StartedAt: now.Add(time.Minute)}
+	recordLocalCapture(t, store, m.App, releaseCheckpointRun, snapshot, boundary.StartedAt)
 	store.BeginReleaseBoundary(ctx, boundary)
 	store.FinishReleaseBoundary(ctx, m.App, current.ID, state.ReleaseFailed, "partial writes", now.Add(2*time.Minute))
 	fake := dockertest.New(t)
@@ -298,7 +299,7 @@ func TestCheckpointRestoreRetainsAuthorityHistoryAndReplaysPartialDataUnderFence
 			c.ExitAfter = 1
 			switch c.Cmd[0] {
 			case "snapshots":
-				c.Logs = `[{"id":"` + snapshot + `","short_id":"aaaaaaaa","time":"` + now.Add(time.Minute).Format(time.RFC3339Nano) + `","summary":{"total_files_processed":1,"total_bytes_processed":12}}]`
+				c.Logs = `[{"id":"` + snapshot + `","short_id":"aaaaaaaa","time":"` + boundary.StartedAt.Format(time.RFC3339Nano) + `","summary":{"total_files_processed":1,"total_bytes_processed":12}}]`
 			case "stats":
 				counted = true
 			case "restore":
@@ -506,5 +507,86 @@ func TestRollbackRefusesACheckpointThatAnEarlierRestorationDiscarded(t *testing.
 	}
 	if err := plan.Steps[0].Apply(ctx, io.Discard); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestNewReleaseCheckpointCarriesItsPreviousRevisionsSecretProof(t *testing.T) {
+	x, rev := restoreProvenanceFixture(t)
+	ctx := context.Background()
+	if err := x.r.Store.SaveRevision(ctx, rev); err != nil {
+		t.Fatal(err)
+	}
+	if err := x.r.Store.Activate(ctx, rev.App, rev.ID, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	var m manifest.Manifest
+	if err := json.Unmarshal(rev.Manifest, &m); err != nil {
+		t.Fatal(err)
+	}
+	r := &rollout{d: Deploy{Store: x.r.Store, Secrets: x.r.Secrets}, store: x.r.Store, m: &m, revision: "candidate", stateDir: x.r.StateDir}
+	if _, err := x.r.Secrets.Set(rev.App, "ENCRYPTION_KEY", "candidate-key"); err != nil {
+		t.Fatal(err)
+	}
+	var captured []byte
+	repositoryWhoseBackup(t, func(c *dockertest.Container) {
+		dir := filepath.Join(r.stateDir, "release-checkpoints", m.App, r.revision)
+		var err error
+		captured, err = os.ReadFile(filepath.Join(dir, appBackupProvenanceFile))
+		if err != nil {
+			t.Error("checkpoint is missing its private restore metadata")
+		}
+		c.Logs = resticSummary(strings.Repeat("a", 64), time.Now().UTC())
+	})
+	if err := r.releaseCheckpointStep().Apply(ctx, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(x.staging, appBackupProvenanceFile), captured, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := x.manifest(ctx); err == nil {
+		t.Fatal("ordinary restore accepted candidate keys for a previous-revision checkpoint")
+	}
+	if _, err := x.r.Secrets.Set(m.App, "ENCRYPTION_KEY", "fixture-original"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := x.manifest(ctx); err != nil {
+		t.Fatalf("ordinary restore refused the checkpoint's original keys: %v", err)
+	}
+}
+
+func TestCheckpointRestoreConsumesOriginalDerivedValueFromSealedRevision(t *testing.T) {
+	x, rev := restoreProvenanceFixture(t)
+	var m manifest.Manifest
+	if err := json.Unmarshal(rev.Manifest, &m); err != nil {
+		t.Fatal(err)
+	}
+	// The sealed version holds what the workload actually received. A template
+	// evaluated again today need not reproduce that historical output.
+	m.Secrets = &manifest.Secrets{Derive: map[string]string{"ENCRYPTION_KEY": "{INPUT}"}}
+	var err error
+	rev.SecretsVersion, err = x.r.Secrets.Set(m.App, "INPUT", "later-input")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rev.Manifest, _ = json.Marshal(m)
+	if err := os.WriteFile(filepath.Join(x.staging, "manifest.json"), rev.Manifest, 0600); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if err := x.r.Store.SaveRevision(ctx, rev); err != nil {
+		t.Fatal(err)
+	}
+	x.asked = strings.Repeat("a", 64)
+	x.snapshot = &restic.Snapshot{ID: x.asked, Time: time.Now().UTC()}
+	recordLocalCapture(t, x.r.Store, rev.App, releaseCheckpointRun, x.asked, x.snapshot.Time)
+	x.originalStore = x.r.Secrets
+	x.r.Secrets, err = copyPinnedRehearsalSecrets(x.r.Secrets, &rev, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	x.checkpoint = &rev
+	_, values, err := x.inputs(ctx)
+	if err != nil || values["ENCRYPTION_KEY"] != "fixture-original" {
+		t.Fatalf("historical checkpoint lost its sealed value: %v", err)
 	}
 }

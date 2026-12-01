@@ -18,7 +18,12 @@ func TestDatabaseBackupPublishesOnlyACompleteDump(t *testing.T) {
 	sec := newSecrets(t)
 	m := recoveryManifest()
 	m.Data = &manifest.Data{Postgres: &manifest.Postgres{User: "reader", Database: "orders"}}
-	if _, err := sec.Set(m.App, postgresPasswordName, password); err != nil {
+	version, err := sec.Set(m.App, postgresPasswordName, password)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The running database still uses its revision's password after the current bundle changes.
+	if _, err := sec.Set(m.App, postgresPasswordName, "unused-rotated-password"); err != nil {
 		t.Fatal(err)
 	}
 	dockertest.New(t)
@@ -52,7 +57,7 @@ esac`)
 				want = complete
 			}
 			t.Setenv("FIXTURE_DUMP", result)
-			err := x.dump(t.Context(), engine, &m, io.Discard)
+			err := x.dump(t.Context(), engine, &m, version, io.Discard)
 			if (err == nil) != (result == "complete") {
 				t.Errorf("dump result %s returned %v", result, err)
 			}

@@ -18,6 +18,7 @@ import (
 	"github.com/kylebegeman/helios/internal/incident"
 	"github.com/kylebegeman/helios/internal/integration"
 	"github.com/kylebegeman/helios/internal/peer"
+	"github.com/kylebegeman/helios/internal/publicwatch"
 	"github.com/kylebegeman/helios/internal/state"
 	"github.com/kylebegeman/helios/internal/ui"
 	"github.com/kylebegeman/helios/internal/watch"
@@ -443,6 +444,10 @@ func newWatch(a *app) *cobra.Command {
 				fmt.Fprintln(a.stdout, "watching nothing; add a URL with helios watch add https://...")
 			}
 			for _, w := range ws {
+				if w.Disabled {
+					fmt.Fprintf(a.stdout, "%s (disabled; remove with helios watch remove %s)\n", w.URL, w.URL)
+					continue
+				}
 				fmt.Fprintf(a.stdout, "%s (since %s)\n", w.URL, w.AddedAt.Local().Format("2006-01-02"))
 			}
 			return nil
@@ -454,8 +459,8 @@ func newWatch(a *app) *cobra.Command {
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			url := args[0]
-			if !strings.HasPrefix(url, "https://") && !strings.HasPrefix(url, "http://") {
-				return errors.New("the URL must start with https:// or http://")
+			if err := publicwatch.Validate(url); err != nil {
+				return err
 			}
 			store, err := a.openState()
 			if err != nil {
@@ -480,11 +485,11 @@ func newWatch(a *app) *cobra.Command {
 			}
 			defer store.Close()
 			if err := store.RemoveWatch(cmd.Context(), args[0]); errors.Is(err, state.ErrNotFound) {
-				return fmt.Errorf("%s wasn't being watched", args[0])
+				return fmt.Errorf("%s wasn't being watched", publicwatch.Ref(args[0]))
 			} else if err != nil {
 				return err
 			}
-			fmt.Fprintf(a.stdout, "no longer watching %s\n", args[0])
+			fmt.Fprintf(a.stdout, "no longer watching %s\n", publicwatch.Ref(args[0]))
 			return nil
 		},
 	}

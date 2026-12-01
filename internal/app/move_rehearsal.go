@@ -14,7 +14,6 @@ import (
 	"github.com/kylebegeman/helios/internal/integration"
 	"github.com/kylebegeman/helios/internal/kernel"
 	"github.com/kylebegeman/helios/internal/manifest"
-	"github.com/kylebegeman/helios/internal/restic"
 	"github.com/kylebegeman/helios/internal/state"
 )
 
@@ -149,48 +148,13 @@ func (t MoveTest) Plan(ctx context.Context, raw json.RawMessage) (*kernel.Plan, 
 		d.run.fail(errors.New("destination move rehearsal failed or was interrupted; scratch resources removed"))
 		return nil
 	}}
-	plan := &kernel.Plan{Target: m.App, Recovery: kernel.Compensate, Steps: []kernel.Step{reserve}}
-	keyStage := filepath.Join(workspace, "capture-metadata")
-	checkKeys := func(values map[string]string) error {
-		data, err := os.ReadFile(filepath.Join(keyStage, "manifest.json"))
-		if err != nil {
-			return err
-		}
-		if manifestDigestFromRaw(data) != h.ManifestDigest {
-			return errors.New("rehearsal snapshot manifest does not match source")
-		}
-		return verifyStagedRestoreKeys(keyStage, backupManifestHash(data), m, t.Deploy.Secrets, values, nil)
-	}
+	plan := &kernel.Plan{Target: m.App, Recovery: kernel.Compensate, Steps: []kernel.Step{reserve, r.recordStep()}}
+	proof := &restoring{r: RestoreDef{Secrets: t.Deploy.Secrets}, app: h.App, move: &h, staging: filepath.Join(workspace, "capture-metadata")}
 	if h.HasData {
-		plan.Steps = append(plan.Steps, kernel.Step{Name: "verify-source-keys", Change: "verify the destination credentials against exact rehearsal snapshot " + h.Snapshot, Apply: func(ctx context.Context, out io.Writer) error {
-			e, err := docker.Connect(ctx)
-			if err != nil {
-				return err
-			}
-			defer e.Close()
-			repo, _, err := openRepo(t.Deploy.Secrets, e, m.App, m.App, nil)
-			if err != nil {
-				return err
-			}
-			snap, err := d.pick(ctx, repo)
-			if err != nil {
-				return err
-			}
-			if err := resetDir(keyStage); err != nil {
-				return err
-			}
-			if _, err := repo.Restore(ctx, snap.ID, m.App, []string{restic.DirMount(keyStage, false)}, restic.DataRoot+"/manifest.json", restic.DataRoot+"/"+appBackupProvenanceFile); err != nil {
-				return err
-			}
-			values, _, err := t.Deploy.Secrets.LoadCurrent(m.App)
-			if err != nil {
-				return err
-			}
-			return checkKeys(values)
+		plan.Steps = append(plan.Steps, kernel.Step{Name: "verify-source-keys", Change: "verify and pin the destination credentials for the exact rehearsal snapshot", Apply: func(ctx context.Context, out io.Writer) error {
+			return proof.pinMoveTestSecrets(ctx, r)
 		}})
-	}
-	plan.Steps = append(plan.Steps, r.recordStep())
-	if m.Secrets != nil {
+	} else if m.Secrets != nil {
 		plan.Steps = append(plan.Steps, r.secretsStep())
 	}
 	for _, group := range buildGroups(m) {
@@ -209,17 +173,24 @@ func (t MoveTest) Plan(ctx context.Context, raw json.RawMessage) (*kernel.Plan, 
 		restore := d.restoreStep()
 		original := restore.Apply
 		restore.Apply = func(ctx context.Context, out io.Writer) error {
-			values, err := t.Deploy.Secrets.Load(m.App, d.rev.SecretsVersion)
+			values, err := r.d.Secrets.Load(m.App, d.rev.SecretsVersion)
 			if err != nil {
 				return err
 			}
-			if err := checkKeys(values); err != nil {
+			if err := proof.verifyMoveRuntime(values); err != nil {
 				return err
 			}
 			if err := original(ctx, out); err != nil {
 				return err
 			}
-			return writeRestoreSnapshot(d.names.dir, d.found)
+			data, err := os.ReadFile(filepath.Join(d.names.dir, "manifest.json"))
+			if err != nil {
+				return err
+			}
+			if manifestDigestFromRaw(data) != h.ManifestDigest {
+				return errors.New("rehearsal snapshot manifest does not match source")
+			}
+			return writeRestoreSnapshot(d.names.dir, d.found, kernel.OperationID(ctx))
 		}
 		plan.Steps = append(plan.Steps, restore)
 		if m.PostgresVersion() != "" {

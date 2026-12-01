@@ -71,6 +71,11 @@ func TestJobRunsADeadDaemonLeftOpenAreSettledAtStart(t *testing.T) {
 	defer store.Close()
 	ctx := context.Background()
 	t0 := time.Now().UTC().Add(-time.Minute).Truncate(time.Millisecond)
+	m := releaseTestManifest()
+	m.App = "test"
+	m.Workloads["report"] = m.Workloads["web"]
+	m.Workloads["nightly"] = m.Workloads["web"]
+	releaseTestRevision(t, store, m, "r1", state.RevisionActive, t0)
 	start := func(workload, container string) int64 {
 		t.Helper()
 		id, err := store.StartJobRun(ctx, state.JobRun{App: "test", Workload: workload, Revision: "r1", Kind: JobCron, StartedAt: t0, Container: container})

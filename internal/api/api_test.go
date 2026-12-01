@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"io"
 	"net"
+	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/user"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -16,6 +18,11 @@ import (
 	"github.com/kylebegeman/helios/internal/kernel"
 	"github.com/kylebegeman/helios/internal/state"
 )
+
+func fixtureHandler(s *Server) http.Handler {
+	s.Authorize = func(*http.Request, *RunRequest) bool { return true }
+	return s.Handler()
+}
 
 func server(t *testing.T) (*Client, *state.Store) {
 	t.Helper()
@@ -27,7 +34,7 @@ func server(t *testing.T) (*Client, *state.Store) {
 	reg := kernel.Registry{}
 	reg.Add(kernel.Exercise{})
 	srv := &Server{Engine: kernel.New(store, reg, "test-daemon"), Store: store}
-	ts := httptest.NewServer(srv.Handler())
+	ts := httptest.NewServer(fixtureHandler(srv))
 	t.Cleanup(ts.Close)
 	return NewClient(ts.Client(), ts.URL), store
 }
@@ -121,9 +128,16 @@ func TestListenReplacesAStaleSocket(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer l.Close()
+	wantMode := os.FileMode(0600)
+	if _, err := user.LookupGroup(SocketGroup); err == nil && os.Geteuid() == 0 {
+		wantMode = 0660
+	}
 	info, err := os.Stat(socket)
-	if err != nil || info.Mode().Perm() != 0o660 {
-		t.Fatalf("socket mode: %v %v", err, info.Mode())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != wantMode {
+		t.Fatalf("socket mode = %o, want %o", info.Mode().Perm(), wantMode)
 	}
 	if _, err := Listen(socket); err == nil {
 		t.Fatal("a live socket must not be replaced")
@@ -229,7 +243,7 @@ func TestDaemonLifetimeCancelsDetachedClientOperations(t *testing.T) {
 	// A server lifetime is independent of the requesting client's lifetime.
 	// The daemon supplies it during startup.
 	srv.Lifetime = ctx
-	ts := httptest.NewServer(srv.Handler())
+	ts := httptest.NewServer(fixtureHandler(srv))
 	defer ts.Close()
 	client := NewClient(ts.Client(), ts.URL)
 	done := make(chan error, 1)
@@ -276,7 +290,7 @@ func TestClientDisconnectDoesNotCancelDaemonOperation(t *testing.T) {
 	daemonCtx, stopDaemon := context.WithCancel(context.Background())
 	defer stopDaemon()
 	srv := &Server{Engine: kernel.New(store, reg, "test"), Store: store, Lifetime: daemonCtx}
-	ts := httptest.NewServer(srv.Handler())
+	ts := httptest.NewServer(fixtureHandler(srv))
 	defer ts.Close()
 	client := NewClient(ts.Client(), ts.URL)
 	clientCtx, stopClient := context.WithCancel(context.Background())
@@ -343,7 +357,7 @@ func TestDaemonLifetimeTracksAndCancelsPlanRequests(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	srv := &Server{Engine: kernel.New(store, reg, "test"), Store: store, Lifetime: ctx}
-	ts := httptest.NewServer(srv.Handler())
+	ts := httptest.NewServer(fixtureHandler(srv))
 	defer ts.Close()
 	client := NewClient(ts.Client(), ts.URL)
 	done := make(chan error, 1)
@@ -440,7 +454,9 @@ func TestSocketGroupPreservesSharedParentPermissions(t *testing.T) {
 		if err := os.WriteFile(socket, nil, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		setSocketGroup(socket, os.Getgid())
+		if err := setSocketGroup(socket, os.Getgid()); err != nil {
+			t.Fatal(err)
+		}
 		info, err := os.Stat(dir)
 		if err != nil {
 			t.Fatal(err)

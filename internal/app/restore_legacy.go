@@ -4,40 +4,33 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 	"path/filepath"
 
-	"github.com/kylebegeman/helios/internal/manifest"
 	"github.com/kylebegeman/helios/internal/restic"
 	"github.com/kylebegeman/helios/internal/secrets"
 	"github.com/kylebegeman/helios/internal/state"
 )
 
-// Legacy captures carry no portable key proof. A local writer receipt binds
-// the full restic ID to this machine. The capture provenance (or an older
-// checkpoint's release boundary) selects its original sealed revision.
 type localRestoreHistory struct {
 	db         *state.Store
-	secrets    *secrets.Store
-	checkpoint *state.ReleaseBoundary
+	sealed     *secrets.Store
+	checkpoint *state.Revision
 }
 
-func (h *localRestoreHistory) verify(ctx context.Context, snap *restic.Snapshot, m *manifest.Manifest, manifestHash string, p *appBackupProvenance, keys map[string]string) error {
-	unproven := fmt.Errorf("cannot verify %s's original secrets from this machine's capture and sealed revision history; recover from the sealed machine backup or take a fresh app backup", m.App)
-	if h == nil || snap == nil || !fullSnapshotID.MatchString(snap.ID) {
+// A capture without portable evidence can use this machine's full writer
+// receipt and the original revision's authenticated sealed history. A different
+// machine, or a store re-created after capture, cannot supply either by name.
+func (h localRestoreHistory) verify(ctx context.Context, snapshot *restic.Snapshot, m *restoreManifest, values map[string]string) error {
+	unproven := fmt.Errorf("cannot verify %s's original secrets from local capture and sealed history; use a verified whole-machine recovery point or take a fresh app backup", m.App)
+	if snapshot == nil || !fullSnapshotID.MatchString(snapshot.ID) {
 		return unproven
 	}
 	kind := state.BackupRunBackup
 	var revision string
-	captured := snap.Time
 	if h.checkpoint != nil {
-		kind = releaseCheckpointRun
-		if h.checkpoint.App != m.App || h.checkpoint.Snapshot != snap.ID {
-			return unproven
-		}
-		revision = h.checkpoint.PreviousRevision
-	} else if p != nil {
-		revision = p.Revision
+		kind, revision = releaseCheckpointRun, h.checkpoint.ID
+	} else if m.proof != nil {
+		revision = m.proof.Revision
 	}
 	if revision == "" {
 		return unproven
@@ -46,7 +39,7 @@ func (h *localRestoreHistory) verify(ctx context.Context, snap *restic.Snapshot,
 	if err != nil {
 		return err
 	}
-	if !made[snap.ID] {
+	if !made[snapshot.ID] {
 		return unproven
 	}
 	rev, err := h.db.GetRevision(ctx, m.App, revision)
@@ -56,39 +49,42 @@ func (h *localRestoreHistory) verify(ctx context.Context, snap *restic.Snapshot,
 	if err != nil {
 		return err
 	}
-	if rev.SecretsVersion <= 0 || backupManifestHash(rev.Manifest) != manifestHash {
+	if rev.SecretsVersion <= 0 || m.manifestHash != backupManifestHash(rev.Manifest) {
 		return unproven
 	}
-	if p != nil {
-		if validateAppBackupProvenance(*rev, *p) != nil {
+	captured := snapshot.Time
+	if m.proof != nil {
+		if validateAppBackupProvenance(*rev, *m.proof) != nil {
 			return unproven
 		}
-		captured = p.CapturedAt
+		captured = m.proof.CapturedAt
 	}
 	if captured.IsZero() || captured.Before(rev.CreatedAt) {
 		return unproven
 	}
-
-	identity, err := targetRecoveryIdentity(h.secrets)
+	identity, err := targetRecoveryIdentity(h.sealed)
 	if err != nil {
 		return err
 	}
-	path := filepath.Join(h.secrets.Dir, m.App, fmt.Sprintf("v%d.age", rev.SecretsVersion))
-	_, sealed, err := readSealedRecoveryVersion(path, identity, m.App, rev.SecretsVersion)
+	path := filepath.Join(h.sealed.Dir, m.App, fmt.Sprintf("v%d.age", rev.SecretsVersion))
+	_, bundle, err := readSealedRecoveryVersion(path, identity, m.App, rev.SecretsVersion)
 	if err != nil {
 		return fmt.Errorf("%w: %w", unproven, err)
 	}
-	// Removing an app store allows its numbers to be reused. A new value at
-	// the same number after capture cannot be evidence of the original key.
-	if sealed.At.IsZero() || sealed.At.After(captured) {
+	if bundle.At.IsZero() || bundle.At.After(captured) {
 		return unproven
 	}
-	original, err := restoreSecretValues(m, sealed.Values)
-	if err != nil {
-		return err
+	original := bundle.Values
+	if h.checkpoint == nil {
+		original, err = restoreSecretValues(m.Manifest, original)
+		if err != nil {
+			return err
+		}
 	}
-	if !maps.Equal(original, keys) {
-		return unproven
+	for _, name := range m.names {
+		if original[name] == "" || original[name] != values[name] {
+			return unproven
+		}
 	}
 	return nil
 }

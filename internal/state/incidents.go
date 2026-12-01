@@ -2,8 +2,13 @@ package state
 
 import (
 	"context"
+	"crypto/sha256"
+	"database/sql"
 	"fmt"
+	"strings"
 	"time"
+
+	"github.com/kylebegeman/helios/internal/publicwatch"
 )
 
 // Incident severities. A notice is something an operator chose, such as a
@@ -31,6 +36,17 @@ type Incident struct {
 	NotifyError string    `json:"notify_error,omitempty"`
 	// Observations counts the rounds that saw it.
 	Observations int `json:"observations"`
+	// Kept private so a recovery can stop an emergency issued under its old key.
+	legacyWatchKey string
+}
+
+// LegacyWatchDigest identifies an emergency issued before an unsafe watch was
+// disabled. The original key never leaves the store's incident representation.
+func (i Incident) LegacyWatchDigest(host string) [32]byte {
+	if i.legacyWatchKey == "" {
+		return [32]byte{}
+	}
+	return sha256.Sum256([]byte(host + "\n" + i.legacyWatchKey))
 }
 
 // Open reports whether the incident is still going.
@@ -158,6 +174,17 @@ func (s *Store) queryIncidents(ctx context.Context, query string, args ...any) (
 			return nil, err
 		}
 		i.OpenedAt, i.ResolvedAt, i.NotifiedAt = fromUnix(opened), fromUnix(resolved), fromUnix(notified)
+		if raw, ok := strings.CutPrefix(i.Key, "watch:"); ok {
+			i.Subject = publicwatch.Ref(raw)
+			if i.Subject != raw {
+				i.legacyWatchKey = i.Key
+			}
+			i.Key = "watch:" + i.Subject
+			i.Message = publicwatch.Message(i.Message)
+			if i.NotifyError != "" {
+				i.NotifyError = "watch notification was not delivered to every destination"
+			}
+		}
 		out = append(out, i)
 	}
 	return out, rows.Err()
@@ -166,26 +193,64 @@ func (s *Store) queryIncidents(ctx context.Context, query string, args ...any) (
 // Watch is a public URL this machine checks from the outside, so a dead
 // host elsewhere can't hide.
 type Watch struct {
-	URL     string    `json:"url"`
-	AddedAt time.Time `json:"added_at"`
+	URL      string    `json:"url"`
+	AddedAt  time.Time `json:"added_at"`
+	Disabled bool      `json:"disabled,omitempty"`
 }
 
 // AddWatch records a URL to keep checking.
 func (s *Store) AddWatch(ctx context.Context, url string, now time.Time) error {
+	if err := publicwatch.Validate(url); err != nil {
+		return err
+	}
 	_, err := s.db.ExecContext(ctx, `INSERT INTO watches (url, added_at) VALUES (?, ?) ON CONFLICT(url) DO NOTHING`, url, unix(now))
 	return err
 }
 
 // RemoveWatch stops checking a URL. ErrNotFound when it wasn't watched.
 func (s *Store) RemoveWatch(ctx context.Context, url string) error {
-	res, err := s.db.ExecContext(ctx, `DELETE FROM watches WHERE url = ?`, url)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if strings.HasPrefix(url, "disabled-") {
+		raw, err := registeredWatch(ctx, tx, url)
+		if err != nil {
+			return err
+		}
+		url = raw
+	}
+	res, err := tx.ExecContext(ctx, `DELETE FROM watches WHERE url = ?`, url)
 	if err != nil {
 		return err
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		return ErrNotFound
 	}
-	return nil
+	return tx.Commit()
+}
+
+// Only legacy handles need a lookup. Resolve and remove in the same snapshot.
+func registeredWatch(ctx context.Context, tx *sql.Tx, ref string) (string, error) {
+	rows, err := tx.QueryContext(ctx, "SELECT url FROM watches")
+	if err != nil {
+		return "", err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var raw string
+		if err := rows.Scan(&raw); err != nil {
+			return "", err
+		}
+		if publicwatch.Ref(raw) == ref {
+			return raw, nil
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return "", err
+	}
+	return "", ErrNotFound
 }
 
 // Watches lists the URLs being checked.
@@ -201,6 +266,9 @@ func (s *Store) Watches(ctx context.Context) ([]Watch, error) {
 		var added int64
 		if err := rows.Scan(&w.URL, &added); err != nil {
 			return nil, err
+		}
+		if publicwatch.Validate(w.URL) != nil {
+			w.URL, w.Disabled = publicwatch.Ref(w.URL), true
 		}
 		w.AddedAt = fromUnix(added)
 		out = append(out, w)

@@ -95,7 +95,7 @@ func TestAppRestoreFetchSelectsAnExactSnapshotBeforeStaging(t *testing.T) {
 			if err != nil || !slices.Equal(restored, []string{tc.want}) {
 				t.Fatalf("fetched %v, want exact snapshot %s: %v", restored, tc.want, err)
 			}
-			pin, err := readRestoreSnapshot(staging)
+			pin, err := readRestoreSnapshot(staging, "")
 			if err != nil || pin.ID != tc.want {
 				t.Fatalf("incorrect pin: %+v, %v", pin, err)
 			}
@@ -115,7 +115,7 @@ func TestAppRestoreResumeRefusesAnInexactOrDifferentPin(t *testing.T) {
 		{"latest", full[:8]}, {full, strings.Repeat("b", 64)}, {full[:8], strings.Repeat("b", 64)},
 	} {
 		t.Run(tc.asked+"-"+short(tc.pin), func(t *testing.T) {
-			if err := writeRestoreSnapshot(staging, &restic.Snapshot{ID: tc.pin}); err != nil {
+			if err := writeRestoreSnapshot(staging, &restic.Snapshot{ID: tc.pin}, ""); err != nil {
 				t.Fatal(err)
 			}
 			raw, _ := json.Marshal(RestoreInput{App: "hello", Snapshot: tc.asked})

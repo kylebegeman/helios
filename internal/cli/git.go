@@ -422,6 +422,13 @@ func newGitWebhook(a *app) *cobra.Command {
 	cmd.Flags().StringVar(&hookBranch, "branch", gitdeploy.DefaultBranch, "the branch whose pushes deploy")
 	cmd.Flags().BoolVar(&off, "off", false, "stop deploying on webhooks and forget the secret and key")
 	a.guardSecretMutation(cmd, func([]string) string { return integration.App })
+	guarded := cmd.RunE
+	cmd.RunE = func(cmd *cobra.Command, args []string) error {
+		if !off && !a.canShowRecoveryMaterial() {
+			return errors.New("webhook enrollment needs a terminal to hand over the signing secret")
+		}
+		return guarded(cmd, args)
+	}
 	return cmd
 }
 
@@ -453,7 +460,7 @@ func newGitWebhooks(a *app) *cobra.Command {
 			for _, h := range hooks {
 				last := "nothing yet"
 				if !h.LastAt.IsZero() {
-					last = fmt.Sprintf("%s %s: %s", h.LastAt.Local().Format("2006-01-02 15:04"), h.LastCommit, h.LastResult)
+					last = fmt.Sprintf("%s %.12s: %s", h.LastAt.Local().Format("2006-01-02 15:04"), h.LastCommit, h.LastResult)
 				}
 				fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", h.App, h.Repo, h.Branch, last)
 			}

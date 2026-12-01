@@ -807,7 +807,7 @@ func (x *backingUp) appSnapshotStep(rev *state.Revision, m *manifest.Manifest) k
 					return err
 				}
 				if m.PostgresVersion() != "" {
-					if err := x.dump(ctx, e, m, out); err != nil {
+					if err := x.dump(ctx, e, m, rev.SecretsVersion, out); err != nil {
 						return err
 					}
 				}
@@ -858,8 +858,8 @@ func leftOut(m *manifest.Manifest) string {
 }
 
 // dump writes the app's database into the staging tree.
-func (x *backingUp) dump(ctx context.Context, e *docker.Engine, m *manifest.Manifest, out io.Writer) error {
-	values, _, err := x.b.Secrets.LoadCurrent(x.target)
+func (x *backingUp) dump(ctx context.Context, e *docker.Engine, m *manifest.Manifest, version int, out io.Writer) error {
+	values, err := x.b.Secrets.Load(x.target, version)
 	if err != nil {
 		return err
 	}

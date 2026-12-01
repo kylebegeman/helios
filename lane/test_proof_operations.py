@@ -111,7 +111,7 @@ elif command.startswith(("chmod 755 ", "touch /var/run/reboot-required", "tail -
 else:
     raise SystemExit("unexpected fixture command: " + command)
 # The proof deadline can terminate this fake during a write.
-pending = path.with_suffix(".tmp")
+pending = path.with_suffix(".pending")
 pending.write_text(json.dumps(s))
 pending.replace(path)
 if out: print(out, end="" if out.endswith("\n") else "\n")
@@ -341,7 +341,7 @@ elif command.startswith(("chmod ", "bedrock daemon install", "tail -n ", "journa
 else:
     raise SystemExit("unexpected fixture command: " + command)
 # The proof deadline can terminate this fake during a write.
-pending = path.with_suffix(".tmp")
+pending = path.with_suffix(".pending")
 pending.write_text(json.dumps(s))
 pending.replace(path)
 if out: print(out, end="" if out.endswith("\n") else "\n")

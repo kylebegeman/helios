@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/kylebegeman/helios/internal/httpclient"
 )
 
 // Status page limits. The whole summary.json is about 235 KB, so only
@@ -56,7 +58,8 @@ func (s Statuspage) Fetch(ctx context.Context) (indicator, description string, e
 	if client == nil {
 		client = http.DefaultClient
 	}
-	resp, err := client.Do(req)
+	scoped := &http.Client{Transport: client.Transport, Jar: client.Jar, Timeout: client.Timeout, CheckRedirect: httpclient.StopAtEndpoint}
+	resp, err := scoped.Do(req)
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) {
 			return "", "", fmt.Errorf("no answer within %s", timeout)

@@ -73,7 +73,7 @@ func (r *rollout) releaseCheckpointStep() kernel.Step {
 		}
 		err = withQuiescedWriters(ctx, e, r.store.Path(), &m, out, func(ctx context.Context) error {
 			if m.PostgresVersion() != "" {
-				if err := x.dump(ctx, e, &m, out); err != nil {
+				if err := x.dump(ctx, e, &m, previous.SecretsVersion, out); err != nil {
 					return err
 				}
 			}
@@ -448,7 +448,7 @@ func rollbackCheckpointStep(d Deploy, target *state.Revision, b state.ReleaseBou
 		if err != nil {
 			return err
 		}
-		x := &restoring{r: RestoreDef{Store: store, Secrets: pinned, StateDir: stateDir}, app: b.App, asked: b.Snapshot, localKeys: &localRestoreHistory{db: store, secrets: d.Secrets, checkpoint: existing}, staging: filepath.Join(workspace, "restore"), run: &backupRun{store: store, app: b.App, kind: "rollback-restore"}}
+		x := &restoring{r: RestoreDef{Store: store, Secrets: pinned, StateDir: stateDir}, app: b.App, asked: b.Snapshot, checkpoint: target, originalStore: d.Secrets, staging: filepath.Join(workspace, "restore"), run: &backupRun{store: store, app: b.App, kind: "rollback-restore"}}
 		e, err := docker.Connect(ctx)
 		if err != nil {
 			return err
@@ -478,13 +478,6 @@ func rollbackCheckpointStep(d Deploy, target *state.Revision, b state.ReleaseBou
 		m, err := x.manifest(ctx)
 		if err != nil {
 			return err
-		}
-		var expected manifest.Manifest
-		if err := json.Unmarshal(target.Manifest, &expected); err != nil {
-			return err
-		}
-		if manifestDigest(m) != manifestDigest(&expected) {
-			return x.run.fail(errors.New("checkpoint manifest does not match the requested rollback revision"))
 		}
 		if err := store.BeginReleaseRestore(ctx, b.App, b.Revision, b.Snapshot); err != nil {
 			return err

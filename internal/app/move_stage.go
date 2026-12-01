@@ -203,25 +203,11 @@ func (s MoveStage) Plan(ctx context.Context, raw json.RawMessage) (*kernel.Plan,
 			}
 			return saveMigration(r.store.Path(), &migrationRecord{Handoff: h, Role: "target", Phase: "restoring", TargetRevision: in.Revision, RestoringVolumes: map[string]bool{}, RestoredVolumes: map[string]bool{}})
 		}})
+	x := finalMoveRestore(r.d, h)
 	if h.HasData {
-		x := &restoring{r: RestoreDef{Store: r.store, Secrets: r.d.Secrets, StateDir: stateDir}, app: m.App, asked: h.Snapshot, staging: filepath.Join(stateDir, "moves", m.App, "restore"), run: &backupRun{store: r.store, app: m.App, kind: state.BackupRunRestore}}
 		fetch := x.fetchStep()
 		fetch.Name = "restore-fetch"
 		fetch.Change += " for " + identity
-		apply := fetch.Apply
-		fetch.Apply = func(ctx context.Context, out io.Writer) error {
-			if err := apply(ctx, out); err != nil {
-				return err
-			}
-			snapshotManifest, err := x.manifest(ctx)
-			if err != nil {
-				return err
-			}
-			if manifestDigest(snapshotManifest) != h.ManifestDigest {
-				return errors.New("snapshot manifest differs from the captured source revision")
-			}
-			return nil
-		}
 		plan.Steps = append(plan.Steps, fetch, x.pinned(moveRestoreVolumes(x, h, in.Revision)), x.pinned(moveRestoreDatabase(x, h, in.Revision)))
 		plan.Steps = append(plan.Steps, x.pinned(kernel.Step{Name: "restore-record", Change: "record completion of exact final restore " + h.Snapshot, Apply: func(ctx context.Context, out io.Writer) error {
 			mf, err := x.manifest(ctx)
@@ -235,16 +221,20 @@ func (s MoveStage) Plan(ctx context.Context, raw json.RawMessage) (*kernel.Plan,
 	recordStep := moveStageRecord(r, h)
 	recordStep.Change += " staged for " + identity
 	plan.Steps = append(plan.Steps, recordStep)
-	if m.PostgresVersion() != "" || m.HasObjects() || m.Secrets != nil {
+	if h.HasData && len(snapshotSecretNames(m)) > 0 {
+		plan.Steps = append(plan.Steps, kernel.Step{Name: "secrets", Change: "verify and pin the source snapshot's original application secrets", Apply: func(ctx context.Context, _ io.Writer) error {
+			return x.pinMoveSecrets(ctx, r)
+		}})
+		if m.PostgresVersion() != "" || m.HasObjects() {
+			plan.Steps = append(plan.Steps, moveDataServices(r, x))
+		}
+	} else if !h.HasData && m.Secrets != nil {
 		plan.Steps = append(plan.Steps, r.secretsStep())
-	}
-	if m.Data != nil {
-		plan.Steps = append(plan.Steps, r.dataStep())
 	}
 	for _, group := range buildGroups(m) {
 		plan.Steps = append(plan.Steps, r.imageStep(group))
 	}
-	plan.Steps = append(plan.Steps, moveStageStart(r), moveStageReady(r), moveStageChecks(r))
+	plan.Steps = append(plan.Steps, moveStageStart(r, x), moveStageReady(r), moveStageChecks(r))
 	plan.Steps = append(plan.Steps, kernel.Step{Name: "staged", Change: "record validated target revision without activating routes or DNS for " + identity,
 		Apply: func(ctx context.Context, out io.Writer) error {
 			record, err := targetMigration(r.store.Path(), h, in.Revision)
@@ -322,8 +312,17 @@ func targetMigration(stateFile string, h Handoff, revision string) (*migrationRe
 	return record, nil
 }
 
-func moveStageStart(r *rollout) kernel.Step {
+func moveStageStart(r *rollout, x *restoring) kernel.Step {
 	return kernel.Step{Name: "stage-start", Change: "start web and static workloads on restored target data with no published ports, workers, cron or release jobs", Apply: func(ctx context.Context, out io.Writer) error {
+		rev, values, _, err := r.pin(ctx)
+		if err != nil {
+			return err
+		}
+		if r.m.HasData() && len(snapshotSecretNames(r.m)) > 0 {
+			if err := x.verifyMoveRuntime(values); err != nil {
+				return err
+			}
+		}
 		e, err := r.connect(ctx)
 		if err != nil {
 			return err
@@ -332,10 +331,6 @@ func moveStageStart(r *rollout) kernel.Step {
 			return err
 		}
 		if err := e.EnsureNetwork(ctx, docker.EdgeNetwork); err != nil {
-			return err
-		}
-		rev, values, _, err := r.pin(ctx)
-		if err != nil {
 			return err
 		}
 		for _, name := range r.m.WorkloadNames() {

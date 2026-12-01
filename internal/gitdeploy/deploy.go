@@ -137,7 +137,7 @@ func Hook(ctx context.Context, appName string, stdin io.Reader, out io.Writer, d
 		fmt.Fprintf(out, "helios: %v\n", err)
 		return 1
 	}
-	return deployTree(ctx, appName, dir, short, signer, out, d, "the push is refused and the running revision stays")
+	return deployTree(ctx, appName, dir, target, signer, out, d, "the push is refused and the running revision stays")
 }
 
 // ReceiveTree takes a source tree as a tar stream, as helios deploy --to

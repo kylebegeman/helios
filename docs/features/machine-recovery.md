@@ -12,52 +12,55 @@ creates its volumes and database empty, as its first deploy did. Each app
 snapshot records its exact revision, secret version, manifest digest and
 capture time. Machine backup refuses missing provenance, older revisions and
 changed secret versions, even when the volume layout and service versions are
-identical. For an app that uses secrets, new app snapshots also record a
-single authentication code covering the values its active revision used.
-App restore and move staging check it before restoring volumes or loading the
-database. A release checkpoint checks the rollback revision's pinned values
-before replacing live data. The destination can use its own machine identity
-and local secret version numbers. It needs the original app values and the
-repository password used at capture. Restic password changes require a fresh
-app backup for verification with the new password.
+identical. When building a machine snapshot, Helios verifies each app capture
+against the pinned credentials in the archived secret store. During recovery
+it checks the portable proof against those values after resealing them to the
+target. The private catalog carries the proof. Operator reports show the
+pinned snapshot IDs.
 
-The check runs on the destination. Upgrade both the capturing host and the
-destination before relying on portable verification. An older destination
-ignores the additional metadata and can accept different values under the same
-names, including after a downgrade to that version. An upgraded move target
-requires a new capture from an upgraded source for an app with credentials.
-A matching transfer of app secrets alone cannot verify an old move capture.
+New captures from apps with credential dependencies record one authentication
+code covering the values used by the source revision. App restore and move
+staging check it before writing to volumes or loading a database. A release
+checkpoint verifies the rollback revision's values before replacing live
+data. An independent destination can use its own machine identity and local
+version numbers. It needs the original app values and the backup password
+used at capture. Keep that password with the recovery materials. After
+changing it, take fresh app backups with the new password.
 
-Anyone who obtains the metadata and repository password can test guesses
-for the **complete** credential set offline. Knowing every value except a weak
-password lets that reader test guesses for the password. Each guess costs
-600,000 PBKDF2-HMAC-SHA256 iterations. The metadata contains one check for the
-set and no individual value digests.
+Upgrade the destination reader first, then the source writer. An older
+reader ignores the additional evidence, including after a downgrade. Take
+fresh app and machine captures, verify the source keys, and rehearse on the
+destination before cutover. Moves of apps with credential dependencies need a
+portable proof for each rehearsal and final capture.
 
-Older app snapshots and release checkpoints can still be used on their
-original machine. Helios requires a local writer receipt for the full snapshot
-ID, a matching revision and manifest, and the original sealed secret version
-already in existence at capture. For an old checkpoint that predates app
-provenance, its local release boundary identifies the rollback revision.
-Ordinary app restore compares the current effective credentials with those
-original values. Checkpoint rollback uses the historical pinned values even
-when the current revision uses newer ones. A machine backup checks the sealed
-copy it will archive. Importing backup history from another machine or
-previously reading a snapshot grants no local capture authority.
+Anyone with the capture metadata and its backup password can check guesses
+for the complete credential set offline. A reader who knows every value except
+a weak password can guess that password at a cost of 600,000 PBKDF2-HMAC-SHA256
+iterations per attempt. Use generated, high-entropy application credentials.
+Keep weak or unverified legacy captures on the independently verified
+whole-machine recovery path.
 
-For a different machine, or after loss of the required local history, use a
-fresh capture on an upgraded source or an existing whole-machine recovery
-point with its sealed source histories. An older machine recovery point
-relies on the captured state, sealed histories and recorded provenance its
-writer stored together. Its creation predates the value check. Older app
-snapshots of apps without secrets still restore directly.
+An older app capture with strong credentials can also be verified on its
+original host. Helios requires a local writer receipt for the full snapshot
+ID, a matching revision and manifest, and an authenticated sealed secret
+version that already existed at capture. An older checkpoint's local
+release boundary can identify the rollback revision when its snapshot
+predates app provenance. Ordinary restore compares the current effective
+credentials with the original values. Rollback uses the historical pin. A
+prior read of the snapshot or a receipt imported from another host cannot
+establish local authorship.
 
-App restore can write a run record and fetch metadata and a database dump to
-staging before refusing a key mismatch. It checks again before writing to
-app volumes or loading the database. Move staging can already have reserved
-the destination. Local drills and candidate release rehearsals exercise the
-selected backup in scratch resources with the revision's credentials. Their
-application checks do not compare the portable credential proof.
+Older whole-machine recovery points use the source histories and revision
+provenance stored together at capture. Older app snapshots of apps without
+credential dependencies remain usable. Restores interrupted with only a
+snapshot prefix in staging need a new fetch to establish the full ID.
+
+App restore can write a run record and stage metadata and a database dump
+before refusing a mismatch. It rechecks keys before writing app volumes
+or loading the database. Move staging can already have reserved the target.
+Local drills and candidate release rehearsals exercise the selected backup
+in scratch resources with the revision's credentials. Their application
+checks do not verify the portable proof.
 
 The recorded app recovery points can be older than the machine snapshot;
 inspect the app backup history when choosing how much data loss is acceptable.

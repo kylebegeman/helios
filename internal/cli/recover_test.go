@@ -17,6 +17,10 @@ func TestRecoveryIdentityFileMustBePrivateAndCannotBeASymlink(t *testing.T) {
 	if err := os.WriteFile(path, []byte("private identity input"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	// Set the exact fixture mode even under an owner-only process umask.
+	if err := os.Chmod(path, 0o644); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := openRecoveryIdentityFile(path); err == nil {
 		t.Fatal("group/world readable identity files must refuse")
 	}

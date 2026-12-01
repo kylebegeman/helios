@@ -377,7 +377,7 @@ uploaded to Cloudflare.
 			if err != nil {
 				return err
 			}
-			cert, err := edge.ParseOriginPullCA(caPEM)
+			cert, err := edge.ParseOriginPullCAForHost(host, caPEM)
 			if err != nil {
 				return err
 			}

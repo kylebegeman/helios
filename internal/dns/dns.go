@@ -24,7 +24,7 @@ type Manager struct {
 	// Addresses are this machine's public addresses.
 	Addresses []string
 
-	zones map[string]cloudflare.Zone
+	zones []cloudflare.Zone
 }
 
 // Comment retains the historical ownership marker until the host migration,
@@ -57,21 +57,9 @@ func (m *Manager) zone(ctx context.Context, host string) (cloudflare.Zone, error
 		if err != nil {
 			return cloudflare.Zone{}, err
 		}
-		m.zones = make(map[string]cloudflare.Zone, len(zones))
-		for _, z := range zones {
-			m.zones[z.Name] = z
-		}
+		m.zones = zones
 	}
-	best := cloudflare.Zone{}
-	for name, z := range m.zones {
-		if (host == name || strings.HasSuffix(host, "."+name)) && len(name) > len(best.Name) {
-			best = z
-		}
-	}
-	if best.ID == "" {
-		return best, fmt.Errorf("%w for %s among %d zone(s) the token can see", cloudflare.ErrNoZone, host, len(m.zones))
-	}
-	return best, nil
+	return cloudflare.SelectZone(m.zones, host)
 }
 
 // Outcome says what Ensure did to a record.

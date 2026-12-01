@@ -92,7 +92,10 @@ func TestShutdownClosesAClientThatStopsReadingEvents(t *testing.T) {
 			}
 		}()
 		served := make(chan error, 1)
-		go func() { served <- d.serveAPIListener(lifetime, &gitdeploy.Receiver{}, listener) }()
+		// A pipe has no Unix peer credentials. Supply the role of this
+		// synthetic operator while keeping the daemon's authorization policy.
+		operator := context.WithValue(lifetime, socketRoleKey{}, socketOperator)
+		go func() { served <- d.serveAPIListener(operator, &gitdeploy.Receiver{}, listener) }()
 
 		body := fmt.Sprintf(`{"kind":%q,"input":null}`, def.Kind())
 		if _, err := fmt.Fprintf(client, "POST /v1/operations HTTP/1.1\r\nHost: local\r\nContent-Length: %d\r\n\r\n%s", len(body), body); err != nil {

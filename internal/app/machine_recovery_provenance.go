@@ -27,7 +27,7 @@ type appBackupProvenance struct {
 	Revision       string    `json:"revision"`
 	SecretsVersion int       `json:"secrets_version"`
 	ManifestSHA256 string    `json:"manifest_sha256"`
-	RestoreKeysMAC string    `json:"restore_keys_mac,omitempty"`
+	SecretMAC      string    `json:"restore_keys_mac,omitempty"`
 	CapturedAt     time.Time `json:"captured_at"`
 }
 
@@ -58,23 +58,14 @@ func validateAppBackupProvenance(rev state.Revision, p appBackupProvenance) erro
 	return nil
 }
 
-func loadAppBackupProvenance(dir string) (appBackupProvenance, error) {
+func readAppBackupProvenance(dir string, rev state.Revision) (appBackupProvenance, error) {
 	var p appBackupProvenance
 	path := filepath.Join(dir, appBackupProvenanceFile)
 	if err := recoveryPlainFile(path); err != nil {
-		return p, err
+		return p, freshRecoveryBackupRequired(rev)
 	}
 	data, err := os.ReadFile(path)
-	if err != nil {
-		return p, err
-	}
-	err = json.Unmarshal(data, &p)
-	return p, err
-}
-
-func readAppBackupProvenance(dir string, rev state.Revision) (appBackupProvenance, error) {
-	p, err := loadAppBackupProvenance(dir)
-	if err != nil {
+	if err != nil || json.Unmarshal(data, &p) != nil {
 		return p, freshRecoveryBackupRequired(rev)
 	}
 	if err := validateAppBackupProvenance(rev, p); err != nil {
@@ -99,27 +90,20 @@ func writeAppBackupProvenance(dir string, rev state.Revision, captured time.Time
 	if err := validateAppBackupProvenance(rev, p); err != nil {
 		return err
 	}
-	keys, err := pinnedRestoreKeys(store, rev)
-	if err != nil {
+	var m manifest.Manifest
+	if err := json.Unmarshal(raw, &m); err != nil {
 		return err
 	}
-	if len(keys) > 0 {
-		p.RestoreKeysMAC, err = p.keyMAC(password, keys)
+	if names := snapshotSecretNames(&m); len(names) != 0 {
+		values, err := pinnedRestoreValues(store, rev, &m)
 		if err != nil {
 			return err
 		}
+		mac, err := snapshotSecretMAC(p, names, values, password)
+		if err != nil {
+			return err
+		}
+		p.SecretMAC = hex.EncodeToString(mac)
 	}
 	return writeRecoveryJSON(filepath.Join(dir, appBackupProvenanceFile), p)
-}
-
-func pinnedRestoreKeys(store *secrets.Store, rev state.Revision) (map[string]string, error) {
-	var m manifest.Manifest
-	if err := json.Unmarshal(rev.Manifest, &m); err != nil {
-		return nil, err
-	}
-	values, err := store.Load(rev.App, rev.SecretsVersion)
-	if err != nil {
-		return nil, err
-	}
-	return restoreSecretValues(&m, values)
 }

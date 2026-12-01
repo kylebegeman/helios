@@ -3,6 +3,8 @@ package dns
 import (
 	"context"
 	"errors"
+	"io"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -76,5 +78,28 @@ func TestLookReportsEveryDestinationForExactAndWildcardRecords(t *testing.T) {
 				t.Fatalf("wildcard=%t remoteFirst=%t: a split destination appeared healthy: %+v", wildcard, remoteFirst, statuses[0])
 			}
 		}
+	}
+}
+
+func TestZoneSelectionRequiresOneIDForTheMostSpecificName(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/zones" {
+			t.Errorf("unexpected request for %s", r.URL.Path)
+		}
+		io.WriteString(w, `{"success":true,"result":[{"id":"parent-a","name":"example.com"},{"id":"child","name":"apps.example.com"},{"id":"parent-b","name":"EXAMPLE.COM"}]}`)
+	}))
+	defer server.Close()
+	cf := cloudflare.New("")
+	cf.Base = server.URL
+	m := &Manager{CF: cf}
+	for name, selectZone := range map[string]func(context.Context, string) (cloudflare.Zone, error){"client": cf.ZoneFor, "manager": m.zone} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := selectZone(t.Context(), "site.example.com"); err == nil || errors.Is(err, cloudflare.ErrNoZone) {
+				t.Errorf("conflicting zone IDs were not reported as an error: %v", err)
+			}
+			if child, err := selectZone(t.Context(), "site.apps.example.com"); err != nil || child.ID != "child" {
+				t.Errorf("unambiguous child zone = %+v, %v", child, err)
+			}
+		})
 	}
 }

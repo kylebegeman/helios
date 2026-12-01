@@ -285,7 +285,10 @@ func restoreFixture(t *testing.T, snapshot *restic.Snapshot) (*restoring, *docke
 	m := recoveryManifest()
 	m.Data = &manifest.Data{Volumes: map[string]manifest.Volume{"uploads": {}}}
 	x := &restoring{r: RestoreDef{Store: r.Store, Secrets: r.Secrets, StateDir: r.StateDir}, app: m.App, asked: snapshot.ID,
-		staging: t.TempDir(), run: &backupRun{store: r.Store, app: m.App, kind: state.BackupRunRestore}, m: &m, snapshot: snapshot}
+		staging: t.TempDir(), run: &backupRun{store: r.Store, app: m.App, kind: state.BackupRunRestore}, snapshot: snapshot}
+	if err := writeRecoveryJSON(filepath.Join(x.staging, "manifest.json"), m); err != nil {
+		t.Fatal(err)
+	}
 	if err := x.run.begin(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -295,6 +298,15 @@ func restoreFixture(t *testing.T, snapshot *restic.Snapshot) (*restoring, *docke
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	return x, dockertest.New(t)
+}
+
+func stagedFixtureManifest(t *testing.T, x *restoring) *manifest.Manifest {
+	t.Helper()
+	m, err := x.manifest(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return m
 }
 
 // helios restore, a release rollback and a move's restore each check the
@@ -309,7 +321,7 @@ func TestARestoreThatCantFitRestoresNoVolume(t *testing.T) {
 		"restore": func(x *restoring) kernel.Step { return x.volumesStep() },
 		"move": func(x *restoring) kernel.Step {
 			h := Handoff{App: x.app, From: "old.example.test", To: "new.example.test", Migration: "move-0123456789abcdef", Phase: "final",
-				Revision: "source-r1", ManifestDigest: manifestDigest(x.m), HasData: true, Bucket: "example-hello", Snapshot: x.snapshot.ID}
+				Revision: "source-r1", ManifestDigest: manifestDigest(stagedFixtureManifest(t, x)), HasData: true, Bucket: "example-hello", Snapshot: x.snapshot.ID}
 			record := &migrationRecord{Handoff: h, Role: "target", Phase: "restoring", TargetRevision: "target-r1"}
 			if err := saveMigration(x.r.Store.Path(), record); err != nil {
 				t.Fatal(err)

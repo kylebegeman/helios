@@ -4,7 +4,9 @@ import (
 	"bufio"
 	"context"
 	"encoding/base64"
+	"errors"
 	"net"
+	"net/textproto"
 	"strconv"
 	"strings"
 	"testing"
@@ -111,13 +113,14 @@ func TestSendsAPlainTextMessageWithAuthToALocalServer(t *testing.T) {
 
 func TestRefusesAnUnencryptedRemoteServer(t *testing.T) {
 	_, srv := serve(t)
-	// The fake listens on loopback; pretend it is remote by name.
+	addr := net.JoinHostPort(srv.Host, strconv.Itoa(srv.Port))
+	// Reach the fixture on loopback while enforcing the configured SMTP identity.
 	srv.Host = "smtp.example.invalid"
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	err := Send(ctx, srv, Message{From: "a@b", To: []string{"c@d"}, Subject: "x", Body: "y"})
-	if err == nil {
-		t.Fatal("sent in the clear to a remote host")
+	err := sendTo(ctx, srv, Message{From: "a@b", To: []string{"c@d"}, Subject: "x", Body: "y"}, addr)
+	if err == nil || !strings.Contains(err.Error(), "doesn't offer STARTTLS") {
+		t.Fatalf("expected a refusal after SMTP negotiation, got %v", err)
 	}
 }
 
@@ -153,5 +156,36 @@ func TestRejectedMailStillFailsBeforeQuit(t *testing.T) {
 	defer cancel()
 	if err := Send(ctx, server, Message{From: "a@example.com", To: []string{"b@example.com"}, Body: "hello"}); err == nil {
 		t.Fatal("a rejected message was reported delivered")
+	}
+}
+
+func TestMailErrorsOmitServerTextAndPreserveSMTPRefusalCodes(t *testing.T) {
+	for _, tc := range []struct {
+		name, reply string
+		code        int
+	}{
+		{"refused", "451 fixture-private-note", 451},
+		{"malformed", "fixture-private-note", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, server := serveReplies(t, tc.reply, "221 bye")
+			err := Send(t.Context(), server, Message{From: "a@example.com", To: []string{"b@example.com"}})
+			if err == nil || strings.Contains(err.Error(), "fixture-private-note") {
+				t.Fatalf("unexpected mail error: %v", err)
+			}
+			if tc.code != 0 {
+				var reply *textproto.Error
+				if !errors.As(err, &reply) || reply.Code != tc.code || strings.Contains(reply.Msg, "fixture-private-note") {
+					t.Fatalf("expected a safe SMTP %d refusal: %v", tc.code, err)
+				}
+			}
+		})
+	}
+}
+
+func TestLoginErrorsOmitTheChallenge(t *testing.T) {
+	a := &plainOrLogin{login: true}
+	if _, err := a.Next([]byte("fixture-private-note"), true); err == nil || strings.Contains(err.Error(), "fixture-private-note") {
+		t.Fatalf("unexpected LOGIN error: %v", err)
 	}
 }

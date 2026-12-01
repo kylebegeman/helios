@@ -43,15 +43,15 @@ func (RestoreDef) Kind() string { return RestoreKind }
 // restoring is one restore being planned: what its steps share, and each
 // step as a method.
 type restoring struct {
-	r            RestoreDef
-	app          string
-	asked        string // the snapshot asked for: an id, or latest
-	staging      string
-	run          *backupRun
-	snapshot     *restic.Snapshot
-	m            *manifest.Manifest
-	manifestHash string
-	localKeys    *localRestoreHistory
+	r             RestoreDef
+	app           string
+	asked         string // the snapshot asked for: an id, or latest
+	staging       string
+	run           *backupRun
+	originalStore *secrets.Store  // release rollback reads history from its live store
+	checkpoint    *state.Revision // exact release boundary, with its separate pinned secret store
+	move          *Handoff
+	snapshot      *restic.Snapshot
 }
 
 // Plan implements kernel.Definition.
@@ -86,8 +86,7 @@ func (r RestoreDef) Plan(ctx context.Context, raw json.RawMessage) (*kernel.Plan
 		return nil, fmt.Errorf("%s is deployed on this machine; a restore is for a machine that doesn't run it yet (helios remove %s --data first), or run helios drill %s to test the backup", in.App, in.App, in.App)
 	}
 	x := &restoring{r: r, app: in.App, asked: in.Snapshot, staging: filepath.Join(r.StateDir, "restore", in.App),
-		localKeys: &localRestoreHistory{db: r.Store, secrets: r.Secrets},
-		run:       &backupRun{store: r.Store, app: in.App, kind: state.BackupRunRestore}}
+		run: &backupRun{store: r.Store, app: in.App, kind: state.BackupRunRestore}}
 	// Recovery must use the same snapshot as fetch, even if a newer backup
 	// appeared while the daemon was down, so every step after it reads the
 	// one fetch pinned, and adopts the backup run again.
@@ -109,38 +108,115 @@ func (x *restoring) id() string {
 	return x.asked
 }
 
-// Each data step checks the staged manifest against the target's current
-// keys again. A completed fetch does not authorize later secret changes.
-func (x *restoring) manifest(ctx context.Context) (*manifest.Manifest, error) {
-	if x.m == nil {
-		data, err := os.ReadFile(filepath.Join(x.staging, "manifest.json"))
-		if err != nil {
-			return nil, fmt.Errorf("the fetched manifest is missing: %w", err)
-		}
-		var parsed manifest.Manifest
-		if err := json.Unmarshal(data, &parsed); err != nil {
-			return nil, err
-		}
-		if err := parsed.Validate(); err != nil {
-			return nil, fmt.Errorf("snapshot manifest: %w", err)
-		}
-		if parsed.App != x.app {
-			return nil, fmt.Errorf("snapshot belongs to %s, not %s", parsed.App, x.app)
-		}
-		x.m = &parsed
-		x.manifestHash = backupManifestHash(data)
+type restoreManifest struct {
+	*manifest.Manifest
+	names        []string
+	proof        *appBackupProvenance
+	manifestHash string
+}
+
+// Read the staged inputs again on every step. A successful fetch is not proof
+// that the destination still holds the same values after a restart or rotation.
+func (x *restoring) readManifest() (*restoreManifest, error) {
+	path := filepath.Join(x.staging, "manifest.json")
+	if err := recoveryPlainFile(path); err != nil {
+		return nil, fmt.Errorf("the fetched manifest is unavailable: %w", err)
 	}
-	values, _, err := x.r.Secrets.LoadCurrent(x.app)
+	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
-	legacy := func(p *appBackupProvenance, keys map[string]string) error {
-		return x.localKeys.verify(ctx, x.snapshot, x.m, x.manifestHash, p, keys)
-	}
-	if err := verifyStagedRestoreKeys(x.staging, x.manifestHash, x.m, x.r.Secrets, values, legacy); err != nil {
+	var m manifest.Manifest
+	if err := json.Unmarshal(data, &m); err != nil {
 		return nil, err
 	}
-	return x.m, nil
+	if err := m.Validate(); err != nil {
+		return nil, fmt.Errorf("snapshot manifest: %w", err)
+	}
+	if m.App != x.app {
+		return nil, fmt.Errorf("snapshot belongs to %s, not %s", m.App, x.app)
+	}
+	if x.move != nil && manifestDigest(&m) != x.move.ManifestDigest {
+		return nil, errors.New("snapshot manifest differs from the captured source revision")
+	}
+	result := &restoreManifest{Manifest: &m, names: snapshotSecretNames(&m), manifestHash: backupManifestHash(data)}
+	if x.checkpoint != nil && manifestDigest(&m) != manifestDigestFromRaw(x.checkpoint.Manifest) {
+		return nil, errors.New("checkpoint manifest does not match the requested rollback revision")
+	}
+	result.proof, err = readSnapshotSecretProof(x.staging, &m, data)
+	if err != nil {
+		return nil, err
+	}
+	p := result.proof
+	if len(result.names) == 0 && p != nil && p.SecretMAC != "" {
+		return nil, errors.New("snapshot key evidence conflicts with a manifest without secret dependencies")
+	}
+	if x.move != nil {
+		if len(result.names) != 0 && (p == nil || p.SecretMAC == "") {
+			return nil, errors.New("snapshot cannot verify the original secrets for this move's source revision")
+		}
+		if p != nil && p.Revision != x.move.Revision {
+			return nil, errors.New("snapshot secret proof belongs to another source revision")
+		}
+	}
+	if x.checkpoint != nil && p != nil && validateAppBackupProvenance(*x.checkpoint, *p) != nil {
+		return nil, errors.New("snapshot secret proof differs from the checkpoint revision")
+	}
+	return result, nil
+}
+
+func (m *restoreManifest) verifiedValues(store *secrets.Store, current map[string]string) (map[string]string, error) {
+	values, err := restoreSecretValues(m.Manifest, current)
+	if err != nil {
+		return nil, err
+	}
+	if err := requireRestoreSecretValues(values, m.Manifest); err != nil {
+		return nil, err
+	}
+	if m.proof != nil && m.proof.SecretMAC != "" {
+		if err := m.proof.verify(store, m.names, values); err != nil {
+			return nil, err
+		}
+	}
+	return values, nil
+}
+
+func (x *restoring) inputs(ctx context.Context) (*manifest.Manifest, map[string]string, error) {
+	m, err := x.readManifest()
+	if err != nil {
+		return nil, nil, err
+	}
+	current, _, err := x.r.Secrets.LoadCurrent(x.app)
+	if err != nil {
+		return nil, nil, err
+	}
+	values := current
+	if x.checkpoint != nil {
+		// The isolated store is a copy of the exact historical revision.
+		// Use its actual service inputs, including past derived values.
+		err = requireRestoreSecretValues(values, m.Manifest)
+		if err == nil && m.proof != nil && m.proof.SecretMAC != "" {
+			err = m.proof.verify(x.r.Secrets, m.names, values)
+		}
+	} else {
+		values, err = m.verifiedValues(x.r.Secrets, current)
+	}
+	if err == nil && len(m.names) > 0 && (m.proof == nil || m.proof.SecretMAC == "") {
+		history := localRestoreHistory{db: x.r.Store, sealed: x.r.Secrets, checkpoint: x.checkpoint}
+		if x.checkpoint != nil {
+			if x.snapshot == nil || x.asked != x.snapshot.ID || x.originalStore == nil {
+				return nil, nil, errors.New("cannot verify the original checkpoint snapshot")
+			}
+			history.sealed = x.originalStore
+		}
+		err = history.verify(ctx, x.snapshot, m, values)
+	}
+	return m.Manifest, values, err
+}
+
+func (x *restoring) manifest(ctx context.Context) (*manifest.Manifest, error) {
+	m, _, err := x.inputs(ctx)
+	return m, err
 }
 
 // pinned wraps a step after fetch: it adopts the backup run and reads the
@@ -151,18 +227,18 @@ func (x *restoring) pinned(step kernel.Step) kernel.Step {
 		if err := x.run.begin(ctx); err != nil {
 			return err
 		}
-		// Direct secret commands take the shared app data lock. Keep the
-		// verified values stable until this data step finishes applying.
+		// A direct secret edit takes this app's shared data lock. Keep the
+		// checked values stable through the last write performed by this step.
 		unlock, err := lockAppData(ctx, x.r.Store.Path(), x.app, true)
 		if err != nil {
 			return x.run.fail(err)
 		}
 		defer unlock()
-		x.snapshot, err = readRestoreSnapshot(x.staging)
+		x.snapshot, err = readRestoreSnapshot(x.staging, kernel.OperationID(ctx))
 		if err != nil {
 			return x.run.fail(err)
 		}
-		if x.asked != "latest" && !strings.HasPrefix(x.snapshot.ID, x.asked) {
+		if x.asked != "" && x.asked != "latest" && !strings.HasPrefix(x.snapshot.ID, x.asked) {
 			return x.run.fail(errors.New("the pinned snapshot does not match the requested restore"))
 		}
 		if err := apply(ctx, out); err != nil {
@@ -219,12 +295,11 @@ func (x *restoring) fetchStep() kernel.Step {
 			if _, err := rs.Restore(ctx, id, x.app, []string{restic.DirMount(x.staging, false)}, restic.DataRoot+"/manifest.json", restic.DataRoot+"/"+appBackupProvenanceFile, restic.DataRoot+"/postgres.dump", restic.DataRoot+"/"+initSnapshotDir); err != nil {
 				return x.run.fail(err)
 			}
-			x.m = nil
 			mf, err := x.manifest(ctx)
 			if err != nil {
 				return x.run.fail(err)
 			}
-			if err := writeRestoreSnapshot(x.staging, x.snapshot); err != nil {
+			if err := writeRestoreSnapshot(x.staging, x.snapshot, kernel.OperationID(ctx)); err != nil {
 				return x.run.fail(err)
 			}
 			when := ""
@@ -392,7 +467,7 @@ func (x *restoring) databaseStep() kernel.Step {
 	return kernel.Step{
 		Name: "database", Change: "start the app's database and load the dump, when the snapshot holds one",
 		Apply: func(ctx context.Context, out io.Writer) error {
-			mf, err := x.manifest(ctx)
+			mf, values, err := x.inputs(ctx)
 			if err != nil {
 				return x.run.fail(err)
 			}
@@ -412,11 +487,6 @@ func (x *restoring) databaseStep() kernel.Step {
 			if err := e.EnsureNetwork(ctx, docker.AppNetwork(x.app)); err != nil {
 				return x.run.fail(err)
 			}
-			// Original credentials were required before touching any
-			// volumes. Only constants and derived values may be filled in.
-			if err := ensureAppSecrets(x.r.Secrets, mf, out); err != nil {
-				return x.run.fail(err)
-			}
 			initDir, err := restoreInit(x.staging, x.r.StateDir, x.app)
 			if err != nil {
 				return x.run.fail(err)
@@ -424,7 +494,7 @@ func (x *restoring) databaseStep() kernel.Step {
 			if keepsOwners(mf) && initDir == "" {
 				return x.run.fail(errors.New("the snapshot holds no database init scripts"))
 			}
-			if err := ensurePostgres(ctx, e, x.r.Secrets, mf, initDir, dump, out); err != nil {
+			if err := startPostgres(ctx, e, mf, values, initDir, dump, out); err != nil {
 				return x.run.fail(err)
 			}
 			return nil
@@ -438,7 +508,7 @@ func (x *restoring) doneStep() kernel.Step {
 		Apply: func(ctx context.Context, out io.Writer) error {
 			mf, err := x.manifest(ctx)
 			if err != nil {
-				return x.run.fail(err)
+				return err
 			}
 			result := state.BackupRun{Detail: "data restored" + createdEmptyNote(mf) + "; deploy the app to run it"}
 			if x.snapshot != nil {
@@ -458,23 +528,39 @@ func (x *restoring) doneStep() kernel.Step {
 	}
 }
 
-func writeRestoreSnapshot(staging string, snapshot *restic.Snapshot) error {
-	return writeRecoveryJSON(filepath.Join(staging, "restore-snapshot.json"), snapshot)
+type restoreSnapshotPin struct {
+	restic.Snapshot
+	Operation string `json:"restore_operation,omitempty"`
 }
 
-func readRestoreSnapshot(staging string) (*restic.Snapshot, error) {
+func writeRestoreSnapshot(staging string, snapshot *restic.Snapshot, operation string) error {
+	return writeRecoveryJSON(filepath.Join(staging, "restore-snapshot.json"), restoreSnapshotPin{*snapshot, operation})
+}
+
+func readRestoreSnapshot(staging, operation string) (*restic.Snapshot, error) {
+	pin, err := loadRestoreSnapshotPin(staging)
+	if err != nil {
+		return nil, err
+	}
+	if pin.Operation != "" && pin.Operation != operation {
+		return nil, errors.New("the staged snapshot belongs to another restore operation")
+	}
+	return &pin.Snapshot, nil
+}
+
+func loadRestoreSnapshotPin(staging string) (*restoreSnapshotPin, error) {
 	data, err := os.ReadFile(filepath.Join(staging, "restore-snapshot.json"))
 	if err != nil {
 		return nil, fmt.Errorf("restore snapshot identity is missing; fetch the snapshot again: %w", err)
 	}
-	var snapshot restic.Snapshot
-	if err := json.Unmarshal(data, &snapshot); err != nil {
+	var pin restoreSnapshotPin
+	if err := json.Unmarshal(data, &pin); err != nil {
 		return nil, err
 	}
-	if !fullSnapshotID.MatchString(snapshot.ID) {
+	if !fullSnapshotID.MatchString(pin.ID) {
 		return nil, errors.New("restore needs a full pinned snapshot identity; fetch the snapshot again")
 	}
-	return &snapshot, nil
+	return &pin, nil
 }
 
 // describeData says what an app keeps, for a restore's first line.
@@ -543,4 +629,32 @@ func restoreInit(staging, stateDir, app string) (string, error) {
 		}
 	}
 	return dir, nil
+}
+
+// requireRestoreSecrets prevents a restore from silently replacing encryption
+// keys or credentials embedded in restored data. App snapshots deliberately
+// omit secrets; recover the sealed store from the machine backup first.
+func requireRestoreSecrets(store *secrets.Store, m *manifest.Manifest) error {
+	values, _, err := store.LoadCurrent(m.App)
+	if err != nil {
+		return err
+	}
+	values, err = restoreSecretValues(m, values)
+	if err != nil {
+		return err
+	}
+	return requireRestoreSecretValues(values, m)
+}
+
+func requireRestoreSecretValues(values map[string]string, m *manifest.Manifest) error {
+	var missing []string
+	for _, name := range snapshotSecretNames(m) {
+		if values[name] == "" {
+			missing = append(missing, name)
+		}
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf("restore %s's original secrets from the sealed machine backup before restoring data; missing: %s", m.App, strings.Join(missing, ", "))
+	}
+	return nil
 }

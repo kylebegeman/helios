@@ -3,7 +3,6 @@ package manifest
 import (
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -66,38 +65,20 @@ func CheckSource(dir, name string) CheckReport {
 		return r
 	}
 	r.Manifest = name
-	manifestPath := filepath.Join(root, name)
-	info, err := os.Lstat(manifestPath)
+	body, err := readManifestFile(root, name)
 	if err != nil {
-		add("manifest.unreadable", "", err.Error())
-		return r
-	}
-	if !info.Mode().IsRegular() {
-		add("manifest.file", "", name+" must be a plain file, not a link")
-		return r
-	}
-	body, err := os.ReadFile(manifestPath)
-	if err != nil {
-		add("manifest.unreadable", "", err.Error())
-		return r
-	}
-	var doc yaml.Node
-	dec := yaml.NewDecoder(strings.NewReader(string(body)))
-	if err := dec.Decode(&doc); err == nil {
-		if len(doc.Content) > 0 {
-			indexPositions(doc.Content[0], "", positions)
+		code := "manifest.unreadable"
+		if errors.Is(err, errManifestFile) {
+			code = "manifest.file"
 		}
-		var extra yaml.Node
-		if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
-			message := "the source must contain exactly one YAML document"
-			if err != nil {
-				message += ": " + err.Error()
-			}
-			add("manifest.documents", "", message)
-			return r
-		}
+		add(code, "", err.Error())
+		return r
 	}
-	m, err := parseNamed(body, name)
+	m, err := parseWithPositions(body, name, positions)
+	if errors.Is(err, errManifestDocuments) {
+		add("manifest.documents", "", err.Error())
+		return r
+	}
 	if err != nil {
 		var typeErr *yaml.TypeError
 		if errors.As(err, &typeErr) {

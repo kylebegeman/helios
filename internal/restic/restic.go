@@ -8,9 +8,11 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -18,6 +20,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/kylebegeman/helios/internal/docker"
 )
@@ -47,6 +51,32 @@ type Repo struct {
 	Password string
 	// Env carries the storage credentials, as restic reads them.
 	Env []string
+}
+
+// safeDiagnostic keeps repository credentials and their common wire forms
+// out of text handed to operators. Raw output stays internal for parsing.
+func (r Repo) safeDiagnostic(message string) string {
+	values := []string{r.Password}
+	for _, pair := range r.Env {
+		_, value, ok := strings.Cut(pair, "=")
+		if ok {
+			values = append(values, value)
+		}
+	}
+	for _, value := range values {
+		if value == "" {
+			continue
+		}
+		quoted, _ := json.Marshal(value)
+		forms := []string{value, string(quoted[1 : len(quoted)-1]), url.QueryEscape(value), base64.StdEncoding.EncodeToString([]byte(value))}
+		forms = append(forms, strings.FieldsFunc(value, func(c rune) bool { return c == '\n' || c == '\r' })...)
+		for _, form := range forms {
+			if form != "" && strings.Contains(message, form) {
+				return "repository diagnostic withheld because it contains credentials"
+			}
+		}
+	}
+	return message
 }
 
 // Runner runs restic for one app.
@@ -250,12 +280,12 @@ func (r Runner) run(ctx context.Context, mounts []string, args ...string) ([]str
 	if r.Log != nil {
 		for _, l := range lines {
 			if l != "" && !strings.Contains(l, `"message_type":"status"`) {
-				r.Log(l)
+				r.Log(r.Repo.safeDiagnostic(l))
 			}
 		}
 	}
 	if code != 0 {
-		failure := &commandError{action: args[0], reason: explain(lines)}
+		failure := &commandError{action: args[0], reason: r.Repo.safeDiagnostic(explain(lines))}
 		if cleanupErr != nil {
 			return lines, errors.Join(failure, cleanupErr)
 		}
@@ -382,7 +412,7 @@ func StopHelpersReading(ctx context.Context, e *docker.Engine, owner, dir string
 			errs = append(errs, fmt.Errorf("inspect restic helper %s: %w", h.Name, err))
 			continue
 		}
-		if !bindsUnder(info.Binds, dir) {
+		if info.Labels[docker.LabelOwner] != docker.OwnerValue || info.Labels[docker.LabelApp] != owner || info.Labels[docker.LabelWorkload] != "backup" || !bindsUnder(info.Binds, dir) {
 			continue
 		}
 		cleanup, stop := context.WithTimeout(ctx, stopGrace+25*time.Second)
@@ -390,9 +420,46 @@ func StopHelpersReading(ctx context.Context, e *docker.Engine, owner, dir string
 		stop()
 		if err != nil {
 			errs = append(errs, fmt.Errorf("remove restic helper %s: %w", info.Name, err))
+			continue
+		}
+		if err := removeStoppedCredentials(owner, info); err != nil {
+			errs = append(errs, fmt.Errorf("remove stopped helper credentials: %w", err))
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// Remove only the private env file named by this helper's exact mount and
+// generated name. Never walk the temporary directory for possible matches.
+func removeStoppedCredentials(owner string, info *docker.Info) error {
+	suffix, ok := strings.CutPrefix(info.Name, "bedrock-"+owner+"-restic-")
+	if !ok || suffix == "" || filepath.Base(suffix) != suffix {
+		return nil
+	}
+	dir := filepath.Join(os.TempDir(), "bedrock-restic-"+suffix)
+	if !slices.Contains(info.Binds, dir+":"+secretsInside+":ro") {
+		return nil
+	}
+	f, err := os.OpenFile(dir, os.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW, 0)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	var stat unix.Stat_t
+	fd := int(f.Fd())
+	if err := unix.Fstat(fd, &stat); err != nil {
+		return err
+	}
+	if int(stat.Uid) != os.Geteuid() || stat.Mode&0077 != 0 {
+		return errors.New("credential directory is not private to the helper owner")
+	}
+	if err := unix.Unlinkat(fd, "env", 0); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return os.Remove(dir)
 }
 
 // bindsUnder says whether any of binds mounts dir or a path under it.
@@ -490,7 +557,7 @@ func (r Runner) Snapshots(ctx context.Context, host string) ([]Snapshot, error) 
 	defer cancel()
 	lines, err := r.run(ctx, nil, "snapshots", "--json", "--host", host, "--tag", Tag)
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		return nil, fmt.Errorf("restic snapshots: no answer from the repository within %s (does the bucket exist, and do the credentials reach it?): %s", ListTimeout, explain(lines))
+		return nil, fmt.Errorf("restic snapshots: no answer from the repository within %s (does the bucket exist, and do the credentials reach it?): %s", ListTimeout, r.Repo.safeDiagnostic(explain(lines)))
 	}
 	if err != nil {
 		return nil, err
@@ -607,12 +674,12 @@ func (r Runner) Forget(ctx context.Context, host string, keep Keep, made map[str
 		for _, g := range groups {
 			for _, snap := range g.Keep {
 				if !snapshotID.MatchString(snap.ID) || !made[snap.ID] {
-					return done, fmt.Errorf("restic forget: the policy kept snapshot %q without a full local capture record; it may have displaced a local backup", snap.ID)
+					return done, errors.New("restic forget: the policy kept a snapshot without a full local capture record; it may have displaced a local backup")
 				}
 			}
 			for _, snap := range g.Remove {
 				if !snapshotID.MatchString(snap.ID) {
-					return done, fmt.Errorf("restic forget: the policy names a snapshot without a full id (%q)", snap.ID)
+					return done, errors.New("restic forget: the policy names a snapshot without a full id")
 				}
 				if !made[snap.ID] {
 					foreign = snap.ID
@@ -653,7 +720,7 @@ func (r Runner) Forget(ctx context.Context, host string, keep Keep, made map[str
 		ids = ids[n:]
 	}
 	if foreign != "" {
-		return done, fmt.Errorf("restic forget: left snapshot %s without a local capture record in place; prune deferred", foreign)
+		return done, errors.New(r.Repo.safeDiagnostic(fmt.Sprintf("restic forget: left snapshot %s without a local capture record in place; prune deferred", foreign)))
 	}
 	return done, nil
 }

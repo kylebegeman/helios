@@ -68,8 +68,11 @@ type RunRequest struct {
 // Server serves the API for one engine. Operations run one at a time: the
 // daemon is the single authority on its machine.
 type Server struct {
-	Engine *kernel.Engine
-	Store  *state.Store
+	// Authorize receives nil for a read, or the decoded operation for a
+	// plan or run. Socket requests without an authorization policy fail closed.
+	Authorize func(*http.Request, *RunRequest) bool
+	Engine    *kernel.Engine
+	Store     *state.Store
 	// Lifetime bounds work to the daemon rather than an individual client.
 	// Nil retains the standalone server's caller-controlled lifetime.
 	Lifetime context.Context
@@ -228,7 +231,13 @@ func (s *Server) Handler() http.Handler {
 		writeJSON(w, http.StatusOK, receipt)
 	})
 	mux.HandleFunc("POST /v1/operations", s.runOperation)
-	return mux
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if s.Authorize == nil || (r.Method != http.MethodPost && !s.Authorize(r, nil)) {
+			writeError(w, http.StatusForbidden, errors.New("socket caller is not authorized"))
+			return
+		}
+		mux.ServeHTTP(w, r)
+	})
 }
 
 func (s *Server) listOperations(w http.ResponseWriter, r *http.Request) {
@@ -279,6 +288,10 @@ func (s *Server) runOperation(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := decoder.Decode(new(any)); !errors.Is(err, io.EOF) {
 		writeError(w, http.StatusBadRequest, errors.New("bad request: expected one JSON object"))
+		return
+	}
+	if !s.Authorize(r, &req) {
+		writeError(w, http.StatusForbidden, errors.New("socket caller is not authorized for this operation"))
 		return
 	}
 	if req.PlanOnly {
@@ -394,31 +407,55 @@ func Listen(socket string) (net.Listener, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := os.Chmod(socket, 0o660); err != nil {
+	if err := configureSocket(socket); err != nil {
 		l.Close()
 		return nil, err
-	}
-	// The bedrock user, who receives pushes, asks the daemon to deploy them
-	// through the socket: its group may use it.
-	if g, err := user.LookupGroup(SocketGroup); err == nil {
-		if gid, err := strconv.Atoi(g.Gid); err == nil {
-			setSocketGroup(socket, gid)
-		}
 	}
 	return l, nil
 }
 
-func setSocketGroup(socket string, gid int) {
-	_ = os.Chown(socket, 0, gid)
+func configureSocket(socket string) error {
+	if err := os.Chmod(socket, 0o600); err != nil {
+		return err
+	}
+	if os.Geteuid() != 0 {
+		return nil
+	}
+	g, err := user.LookupGroup(SocketGroup)
+	var missing user.UnknownGroupError
+	if errors.As(err, &missing) {
+		return nil
+	} // host setup creates the service group
+	if err != nil {
+		return err
+	}
+	gid, err := strconv.Atoi(g.Gid)
+	if err != nil || gid < 0 {
+		return fmt.Errorf("invalid gid for %s", SocketGroup)
+	}
+	if err := setSocketGroup(socket, gid); err != nil {
+		return err
+	}
+	return os.Chmod(socket, 0o660)
+}
+
+func setSocketGroup(socket string, gid int) error {
+	if err := os.Chown(socket, -1, gid); err != nil {
+		return err
+	}
 	dir := filepath.Dir(socket)
 	info, err := os.Stat(dir)
-	if err != nil || info.Mode().Perm()&0o001 != 0 {
-		// An existing shared directory already permits traversal. In
-		// particular, a socket under /tmp or /run must not restrict it.
-		return
+	if err != nil {
+		return err
 	}
-	_ = os.Chown(dir, 0, gid)
-	_ = os.Chmod(dir, info.Mode().Perm()|0o050)
+	if info.Mode().Perm()&0o001 != 0 {
+		// A shared parent already permits traversal.
+		return nil
+	}
+	if err := os.Chown(dir, -1, gid); err != nil {
+		return err
+	}
+	return os.Chmod(dir, info.Mode().Perm()|0o050)
 }
 
 // SocketGroup may use the daemon's socket.

@@ -37,21 +37,19 @@ func TestStorageCleanupRequiresACompleteInventoryWithoutUnfinishedUploads(t *tes
 			}
 			var deletes atomic.Int32
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.URL.Path != "/helios-blog" && r.Method != http.MethodDelete {
-					t.Errorf("unexpected request %s %s", r.Method, r.URL)
-				}
 				switch {
 				case r.Method == http.MethodDelete:
 					deletes.Add(1)
-					if tc.allow {
-						w.WriteHeader(http.StatusNoContent)
-					} else {
+					if r.URL.Path != "/helios-blog" || r.URL.RawQuery != "" || !tc.allow {
+						t.Errorf("unexpected deletion %s", r.URL)
 						http.Error(w, "unexpected deletion", http.StatusForbidden)
+						return
 					}
-				case r.Method == http.MethodGet && r.URL.Query().Has("uploads"):
+					w.WriteHeader(http.StatusNoContent)
+				case r.Method == http.MethodGet && r.URL.Path == "/helios-blog" && r.URL.Query().Has("uploads"):
 					w.WriteHeader(tc.status)
 					io.WriteString(w, tc.uploads)
-				case r.Method == http.MethodGet && r.URL.Query().Has("versions"):
+				case r.Method == http.MethodGet && r.URL.Path == "/helios-blog" && r.URL.Query().Has("versions"):
 					io.WriteString(w, "<ListVersionsResult><IsTruncated>false</IsTruncated>")
 					if tc.uploads == pending {
 						fmt.Fprintf(w, "<Version><Key>%s</Key><VersionId>complete</VersionId><LastModified>%s</LastModified></Version>", snapshot, storageDay.Format(time.RFC3339))

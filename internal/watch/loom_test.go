@@ -438,7 +438,7 @@ func TestLoomGetsOneSignedBodyPerIncident(t *testing.T) {
 	if record, err := ReadAlertTest(r.w.Store); err != nil || record.Legs[LoomWebhookLeg].Error != "" {
 		t.Fatalf("a delivery should clear the earlier refusal: %+v, %v", record, err)
 	}
-	if uses, err := r.w.Store.IntegrationUses(ctx); err != nil || uses[LoomWebhookLeg].Purpose != "alert: web.example.test: hello is down" {
+	if uses, err := r.w.Store.IntegrationUses(ctx); err != nil || uses[LoomWebhookLeg].Purpose != fmt.Sprintf("alert for incident %d", inc.ID) {
 		t.Fatalf("uses: %+v, %v", uses, err)
 	}
 

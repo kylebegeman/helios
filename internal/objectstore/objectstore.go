@@ -11,6 +11,8 @@ import (
 	"io"
 	"net/http"
 	"time"
+
+	"github.com/kylebegeman/helios/internal/httpclient"
 )
 
 // Bucket is one bucket in the account.
@@ -47,9 +49,7 @@ var ErrWrittenSince = errors.New("the bucket was written to after it was given u
 // the writer of an unfinished upload at the same key.
 var ErrUnverifiedUploads = errors.New("cannot verify ownership of unfinished uploads")
 
-func unfinishedUpload(key string) error {
-	return fmt.Errorf("%w: an upload of %q is still in progress", ErrUnverifiedUploads, key)
-}
+var errUploadInProgress = fmt.Errorf("%w: an upload is still in progress", ErrUnverifiedUploads)
 
 // Check is what a bucket's contents must pass before any of it is deleted.
 // Every part is optional.
@@ -97,7 +97,7 @@ func (seen inspectedVersions) record(key, id string) {
 
 func (seen inspectedVersions) require(key, id string) error {
 	if seen != nil && !seen[versionIdentity{key, id}] {
-		return fmt.Errorf("version %q of %q appeared after the bucket was inspected", id, key)
+		return errors.New("a new file version appeared after the bucket was inspected")
 	}
 	return nil
 }
@@ -107,7 +107,7 @@ func (c Check) written(key string, at time.Time) error {
 		return nil
 	}
 	if at.IsZero() {
-		return fmt.Errorf("cannot verify the upload time of %q", key)
+		return errors.New("cannot verify the upload time of a listed file")
 	}
 	if at.After(c.NotWrittenSince) {
 		return fmt.Errorf("%w: %s on %s", ErrWrittenSince, key, at.UTC().Format(time.RFC3339))
@@ -189,11 +189,39 @@ const requestTimeout = 60 * time.Second
 // is well under a megabyte.
 const responseLimit = 32 << 20
 
+// maxEmptyPages is how many pages in a row a listing may hold nothing and
+// still say there is more.
+const maxEmptyPages = 16
+
+// markers holds the markers of a listing to the order of its names. A page
+// says where the next one carries on: after a name and, among the entries
+// of that name, after an id. The names come in order, so each marker must
+// lie after the one before it.
+type markers struct {
+	key  string
+	seen map[string]bool
+}
+
+// passed takes the marker a page named and reports whether the listing has
+// been there already.
+func (m *markers) passed(key, id string) bool {
+	switch {
+	case m.seen == nil || key > m.key:
+		m.key, m.seen = key, map[string]bool{}
+	case key < m.key || m.seen[id]:
+		return true
+	}
+	m.seen[id] = true
+	return false
+}
+
 // attempts is how often one request is tried when the store says it is
 // busy. Backblaze answers 503 as a matter of course and expects a retry.
 const attempts = 4
 
-func newHTTP() *http.Client { return &http.Client{Timeout: requestTimeout} }
+func newHTTP() *http.Client {
+	return &http.Client{Timeout: requestTimeout, CheckRedirect: httpclient.StopAtEndpoint}
+}
 
 // backoff waits before the nth retry, or returns early with ctx's error.
 func backoff(ctx context.Context, n int) error {
@@ -216,7 +244,7 @@ func readBody(resp *http.Response) ([]byte, error) {
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, responseLimit+1))
 	if err != nil {
-		return nil, err
+		return nil, storageTransportError(err)
 	}
 	if len(body) > responseLimit {
 		return nil, fmt.Errorf("response is larger than %d bytes", responseLimit)
@@ -224,16 +252,42 @@ func readBody(resp *http.Response) ([]byte, error) {
 	return body, nil
 }
 
+// Transport errors can include headers from the response or the request URL.
+func storageTransportError(err error) error {
+	if errors.Is(err, context.Canceled) {
+		return context.Canceled
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return context.DeadlineExceeded
+	}
+	return errors.New("could not complete the storage request")
+}
+
 // APIError is a refusal from the store.
 type APIError struct {
-	Status  int
-	Code    string
-	Message string
+	Status int
+	Code   string
+}
+
+// Unrecognized codes and free-form messages may contain private request data.
+// Keep the classifications used for retries, idempotent deletes and diagnostics.
+func newAPIError(status int, code string) *APIError {
+	e := &APIError{Status: status}
+	switch code {
+	case "access_denied", "bad_auth_token", "bad_bucket_id", "bad_request",
+		"cannot_delete_non_empty_bucket", "expired_auth_token", "file_not_present",
+		"service_unavailable", "unauthorized",
+		"AccessDenied", "AuthorizationHeaderMalformed", "BucketNotEmpty",
+		"ExpiredToken", "InvalidAccessKeyId", "NoSuchBucket", "NoSuchKey", "NoSuchUpload",
+		"NoSuchVersion", "NotImplemented", "SignatureDoesNotMatch", "SlowDown":
+		e.Code = code
+	}
+	return e
 }
 
 func (e *APIError) Error() string {
-	if e.Code == "" && e.Message == "" {
+	if e.Code == "" {
 		return fmt.Sprintf("storage answered HTTP %d", e.Status)
 	}
-	return fmt.Sprintf("storage answered HTTP %d %s: %s", e.Status, e.Code, e.Message)
+	return fmt.Sprintf("storage answered HTTP %d %s", e.Status, e.Code)
 }

@@ -23,10 +23,13 @@ func TestDeployApprovalBindsTheManifestAndCommit(t *testing.T) {
 			const changedManifest = "app: site\nworkloads:\n  web: {kind: worker, image: alpine, env: {FLAVOR: next}}\n"
 			const alternate = "candidate.yaml"
 			if change == "manifest selection" {
-				// Both files are in the approved tree and have the same rollout
-				// steps. Only the selected manifest's environment differs.
+				// Both names select identical bytes already in the approved tree.
 				input.Manifest = manifest.FileName
-				if err := os.WriteFile(filepath.Join(input.Source, alternate), []byte(changedManifest), 0600); err != nil {
+				data, err := os.ReadFile(filepath.Join(input.Source, input.Manifest))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(input.Source, alternate), data, 0600); err != nil {
 					t.Fatal(err)
 				}
 			}

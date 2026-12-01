@@ -3,6 +3,7 @@ package edge
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -83,19 +84,20 @@ func (a *Admin) load(ctx context.Context, config []byte, again bool) error {
 // WriteBoot keeps a configuration where the edge reads it at start,
 // replacing the file in one step so a restart never sees half of it.
 func WriteBoot(path string, config []byte) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0700); err != nil {
 		return err
 	}
-	// A name of its own: the CLI and the daemon can both load the edge.
-	tmp := fmt.Sprintf("%s.%d-%d.tmp", path, os.Getpid(), time.Now().UnixNano())
-	if err := os.WriteFile(tmp, config, 0o644); err != nil {
+	f, err := os.CreateTemp(dir, ".caddy-config-*")
+	if err != nil {
 		return err
 	}
-	if err := os.Rename(tmp, path); err != nil {
-		os.Remove(tmp)
+	defer os.Remove(f.Name())
+	_, writeErr := f.Write(config)
+	if err := errors.Join(writeErr, f.Close()); err != nil {
 		return err
 	}
-	return nil
+	return os.Rename(f.Name(), path)
 }
 
 // Current returns the configuration the edge is running.

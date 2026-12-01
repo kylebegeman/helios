@@ -5,7 +5,10 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/kylebegeman/helios/internal/docker"
@@ -40,5 +43,25 @@ func TestEdgeEnsureRefusesForeignContainersAndInspectionOutagesBeforeMutation(t 
 				}
 			}
 		})
+	}
+}
+
+func TestRestartConfigIsPrivateInAnExistingBootDirectory(t *testing.T) {
+	previous := syscall.Umask(0022)
+	defer syscall.Umask(previous)
+	dir := t.TempDir()
+	path := filepath.Join(dir, "caddy.json")
+	if err := os.WriteFile(path, []byte("{}"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteBoot(path, Initial()); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0600 {
+		t.Fatalf("boot configuration mode = %o", info.Mode().Perm())
 	}
 }
