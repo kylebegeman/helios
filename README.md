@@ -1139,7 +1139,10 @@ one workload, and a removed container has nothing more to follow.
 `helios jobs` shows. When the journal has nothing for a run, say one older
 than its 14 days, the 40 lines kept with the run are shown instead. A
 container removed before Helios logged to the journal took its output with
-it. Reading the journal takes root or the `systemd-journal` group. A machine
+it. Helios filters literal selected credential values from new job records
+and operation output. A job adopted after a restart uses its revision's
+pinned secrets and omits its saved output if they cannot be loaded. Docker
+and the system journal receive the container's original output. Reading the journal takes root or the `systemd-journal` group. A machine
 on an older Helios says to upgrade it before `--revision`, `--job`,
 `alerts show` or `alerts review` work.
 

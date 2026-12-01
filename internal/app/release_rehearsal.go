@@ -380,7 +380,7 @@ func (x *releaseRehearsal) run(ctx context.Context, out io.Writer) (result error
 			timeout, _ = time.ParseDuration(w.Timeout)
 		}
 		releaseCtx, cancel := context.WithTimeout(ctx, timeout)
-		_, err = jobs.execute(releaseCtx, e, spec, out)
+		_, err = jobs.execute(releaseCtx, e, spec, out, selectedJobSecrets(x.candidate, w, nil, values))
 		cancel()
 		if err != nil {
 			return fmt.Errorf("scratch release %s failed: %w; live data was not mounted", name, err)

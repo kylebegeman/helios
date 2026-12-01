@@ -66,7 +66,7 @@ func (j *Jobs) Run(ctx context.Context, rev *state.Revision, workload string, co
 }
 
 // RunWith is Run with more secrets or a standard input.
-func (j *Jobs) RunWith(ctx context.Context, rev *state.Revision, workload string, command []string, kind string, opts JobOptions, out io.Writer) (int, error) {
+func (j *Jobs) RunWith(ctx context.Context, rev *state.Revision, workload string, command []string, kind string, opts JobOptions, out io.Writer) (exit int, resultErr error) {
 	unlock, err := AcquireDataAccess(ctx, j.Store.Path(), rev.App)
 	if err != nil {
 		return -1, err
@@ -104,6 +104,8 @@ func (j *Jobs) RunWith(ctx context.Context, rev *state.Revision, workload string
 	if err != nil {
 		return -1, err
 	}
+	protected := selectedJobSecrets(&m, w, opts.Secrets, values)
+	defer func() { resultErr = protected.err(resultErr) }()
 	spec, err := jobSpec(&m, rev.ID, workload, w, image, values)
 	if err != nil {
 		return -1, err
@@ -157,7 +159,7 @@ func (j *Jobs) RunWith(ctx context.Context, rev *state.Revision, workload string
 	}
 	runCtx, cancel := context.WithTimeout(ctx, jobTimeout(w))
 	defer cancel()
-	code, containerID, runErr := j.executeOwned(runCtx, e, spec, out)
+	code, containerID, runErr := j.executeOwned(runCtx, e, spec, out, protected)
 	if kind == JobCron && ctx.Err() != nil {
 		// The daemon is leaving, but Docker can finish this cron container.
 		// Keep its open run so the next daemon adopts it without replaying.
@@ -172,7 +174,7 @@ func (j *Jobs) RunWith(ctx context.Context, rev *state.Revision, workload string
 	output := ""
 	if containerID != "" {
 		tail, cancelTail := context.WithTimeout(context.Background(), 30*time.Second)
-		output = e.LogTail(tail, containerID, 40)
+		output = protected.text(e.LogTail(tail, containerID, 40))
 		cancelTail()
 		if code < 0 {
 			// An uncertain or timed out job may still write. Keep the run open
@@ -186,7 +188,7 @@ func (j *Jobs) RunWith(ctx context.Context, rev *state.Revision, workload string
 	defer cancelCleanup()
 	errText := ""
 	if runErr != nil {
-		errText = runErr.Error()
+		errText = protected.text(runErr.Error())
 	}
 	if err := j.Store.FinishJobRun(cleanup, id, code, errText, output, time.Now().UTC()); err != nil {
 		return code, err
@@ -234,14 +236,14 @@ func jobTimeout(w manifest.Workload) time.Duration {
 	return defaultJobTimeout
 }
 
-func (j *Jobs) execute(ctx context.Context, e *docker.Engine, spec docker.Spec, out io.Writer) (int, error) {
-	code, _, err := j.executeOwned(ctx, e, spec, out)
-	return code, err
+func (j *Jobs) execute(ctx context.Context, e *docker.Engine, spec docker.Spec, out io.Writer, protected jobSecrets) (int, error) {
+	code, _, err := j.executeOwned(ctx, e, spec, out, protected)
+	return code, protected.err(err)
 }
 
 var errJobOwnershipUnknown = errors.New("the job container could not be identified; inspect helios jobs before rerunning")
 
-func (j *Jobs) executeOwned(ctx context.Context, e *docker.Engine, spec docker.Spec, out io.Writer) (int, string, error) {
+func (j *Jobs) executeOwned(ctx context.Context, e *docker.Engine, spec docker.Spec, out io.Writer, protected jobSecrets) (int, string, error) {
 	runErr := e.Run(ctx, spec)
 	if runErr != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		runErr = errors.New("timed out")
@@ -281,6 +283,12 @@ func (j *Jobs) executeOwned(ctx context.Context, e *docker.Engine, spec docker.S
 	id := info.ID
 	// The log copy may outlive the wait by a moment; once the job is done
 	// it writes nowhere, so the step's output is never written after it ends.
+	if len(protected) > 0 && out != io.Discard {
+		filter := protected.writer(out)
+		out = filter
+		// The guarded writer closes before the partial line is flushed.
+		defer filter.flush()
+	}
 	guarded := &closingWriter{w: out}
 	defer guarded.close()
 	logs := make(chan error, 1)
