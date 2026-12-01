@@ -627,9 +627,6 @@ func (e *notThisMachines) Error() string { return e.why }
 type owned struct {
 	// made is every snapshot this machine recorded making for the app.
 	made map[string]bool
-	// short holds the ids recorded in their short form, which a few weeks of
-	// 2026 did; such an id matches the snapshot it begins.
-	short []string
 	// read is set once the whole bucket was read.
 	read bool
 	// seen is every snapshot the bucket holds, true for one this machine
@@ -653,18 +650,6 @@ func (o *owned) unfinished() bool {
 	return o.read && !o.config
 }
 
-func (o *owned) mine(id string) bool {
-	if o.made[id] {
-		return true
-	}
-	for _, prefix := range o.short {
-		if strings.HasPrefix(id, prefix) {
-			return true
-		}
-	}
-	return false
-}
-
 func (o *owned) key(key string) error {
 	id, snapshot := strings.CutPrefix(key, snapshotKeys)
 	switch {
@@ -673,7 +658,7 @@ func (o *owned) key(key string) error {
 			o.others++
 			o.config = o.config || key == repositoryConfig
 		}
-	case o.mine(id):
+	case o.made[id]:
 		if !o.read {
 			o.seen[id] = false
 		}
@@ -726,17 +711,17 @@ func (s *storageSession) ownership(ctx context.Context, t state.StorageTombstone
 	if err != nil {
 		return nil, "", err
 	}
-	if len(made) == 0 {
-		return nil, fmt.Sprintf("this machine has no record of a backup of %s, so the backups in it are not this machine's to delete", t.App), nil
-	}
-	o := &owned{made: made, seen: map[string]bool{}}
+	// A historical short ID can also prefix another machine's snapshot,
+	// even if that snapshot is the only one left after a partial deletion.
 	for id := range made {
-		// restic's short id is eight characters; nothing shorter is an id.
-		if len(id) >= 8 && len(id) < 64 {
-			o.short = append(o.short, id)
+		if !fullSnapshotID.MatchString(id) {
+			delete(made, id)
 		}
 	}
-	return o, "", nil
+	if len(made) == 0 {
+		return nil, fmt.Sprintf("this machine has no record of a backup of %s with a full snapshot ID, so the backups in it are not this machine's to delete", t.App), nil
+	}
+	return &owned{made: made, seen: map[string]bool{}}, "", nil
 }
 
 // forget drops what was recorded about a bucket that is gone.

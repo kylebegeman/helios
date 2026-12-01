@@ -156,9 +156,10 @@ stopped part way: unfinished uploads are cancelled first and the files are
 then deleted in the order of their names, which takes the repository's
 `config` first and its snapshots last, so the next attempt finds the same
 snapshots and carries on. Every file is checked a second time as it is
-deleted, and a snapshot that turns up in between stops the deletion there. A
-backup that recorded its snapshot by a short id, as some releases did, owns
-the snapshot that id begins.
+deleted, and a snapshot that turns up in between stops the deletion there.
+Deletion requires a full snapshot ID recorded on this machine. A short ID
+from an older release can also match another machine's snapshot. When only
+the short ID is on record, the bucket stays for review at the provider.
 
 On an S3 store the listing is of every file version. A store that keeps no
 versions is read through its plain listing of files instead, whether it

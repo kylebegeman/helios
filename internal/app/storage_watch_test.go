@@ -718,20 +718,62 @@ func TestASnapshotThatArrivesDuringTheDeletionStopsIt(t *testing.T) {
 	}
 }
 
-// For a few weeks in 2026 a backup recorded its snapshot's short id. Such
-// a record still proves the snapshot it begins was made here.
-func TestASnapshotRecordedByItsShortIDIsThisMachines(t *testing.T) {
+func TestBucketExpiryRequiresAFullLocalSnapshotID(t *testing.T) {
 	f := newStorageFixture(t)
-	f.ran("blog", state.BackupRunBackup, snapshotOf("vps", "blog")[:8])
-	f.tombstoned("blog", storageDay)
-	f.holds("helios-blog", snapshotOf("vps", "blog"), snapshotOf("other", "blog"))
-	f.now = storageDay.Add(BucketExpiry)
-	if out, err := f.sweep(); err != nil || !strings.Contains(f.tombstone("blog").Problem, "1 of its 2 snapshot(s) are not on record as made by this machine") {
+	const app, bucket = "blog", "helios-blog"
+	id := snapshotOf("vps", app)
+	f.ran(app, state.BackupRunBackup, id[:8])
+	f.tombstoned(app, storageDay)
+	f.holds(bucket, id)
+	f.now = storageDay.Add(30 * 24 * time.Hour)
+	if out, err := f.sweep(); err != nil {
 		t.Fatal(err, out)
 	}
-	f.holds("helios-blog", snapshotOf("vps", "blog"))
-	if out, err := f.sweep(); err != nil || f.tombstone("blog") != nil {
-		t.Fatalf("a bucket with only this machine's snapshot stays: %v\n%s", err, out)
+	left := f.account.buckets[bucket]
+	if left == nil || !slices.Equal(left.keys, repository(id)) || f.tombstone(app) == nil {
+		t.Fatalf("short record authorized expiry: bucket %+v, tombstone %+v", left, f.tombstone(app))
+	}
+	f.ran(app, state.BackupRunBackup, id)
+	if out, err := f.sweep(); err != nil || f.account.buckets[bucket] != nil || f.tombstone(app) != nil {
+		t.Fatalf("full local record did not release the hold: %v\n%s", err, out)
+	}
+}
+
+func TestPurgePreservesSnapshotsSharingAHistoricalShortID(t *testing.T) {
+	const app, bucket, prefix = "blog", "helios-blog", "01234567"
+	mine := prefix + strings.Repeat("a", 56)
+	for _, tc := range []struct {
+		name, foreign string
+		late          bool
+	}{
+		{"collision in inventory", prefix + strings.Repeat("b", 56), false},
+		{"collision during deletion", prefix + strings.Repeat("b", 56), true},
+		{"malformed snapshot key", prefix + "-manifest", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newStorageFixture(t)
+			f.ran(app, state.BackupRunBackup, prefix)
+			f.ran(app, state.BackupRunBackup, mine)
+			f.tombstoned(app, storageDay)
+			if tc.late {
+				f.holds(bucket, mine)
+				f.account.buckets[bucket].arrives = "snapshots/" + tc.foreign
+			} else {
+				f.holds(bucket, mine, tc.foreign)
+			}
+			// After an interrupted purge only the foreign snapshot may remain.
+			// The same short record must not authorize a retry either.
+			for attempt := 1; attempt <= 2; attempt++ {
+				_, err := f.run(StoragePurgeKind, StorageAppInput{App: app})
+				left := f.account.buckets[bucket]
+				if err == nil || left == nil || !slices.Contains(left.keys, "snapshots/"+tc.foreign) || f.tombstone(app) == nil {
+					t.Fatalf("purge %d: bucket %+v, tombstone %+v, error %v", attempt, left, f.tombstone(app), err)
+				}
+				if !tc.late && !slices.Equal(left.keys, repository(mine, tc.foreign)) {
+					t.Fatalf("initial listing contained a foreign snapshot yet files were deleted: %v", left.keys)
+				}
+			}
+		})
 	}
 }
 
