@@ -47,7 +47,13 @@ type fakeBucket struct {
 
 // repository is the files of a restic repository with the given snapshots.
 func repository(snapshots ...string) []string {
-	keys := []string{"config", "data/0f/0f11", "index/a1", "keys/k1"}
+	keys := []string{
+		"config",
+		"data/0f/0f" + strings.Repeat("1", 62),
+		"index/" + strings.Repeat("a", 64),
+		"keys/" + strings.Repeat("b", 64),
+		"locks/" + strings.Repeat("c", 64),
+	}
 	for _, id := range snapshots {
 		keys = append(keys, "snapshots/"+id)
 	}
@@ -1275,17 +1281,19 @@ func TestAKeptBucketsRecordIsOnlyEverAnUnfinishedDeletion(t *testing.T) {
 			t.Fatalf("the record was cleared on a night that could not tell: %v, problem %q\n%s", err, f.tombstone("blog").Problem, out)
 		}
 	})
-	t.Run("what is left holds another machine's snapshot", func(t *testing.T) {
-		f := half(t)
-		keys := f.account.buckets["helios-blog"].keys
-		f.account.buckets["helios-blog"].keys = append(keys, "snapshots/"+snapshotOf("other", "blog"))
-		f.now = f.now.Add(24 * time.Hour)
-		out, err := f.sweep()
-		problem := f.tombstone("blog").Problem
-		if err != nil || !strings.Contains(problem, "deleted at the storage provider") || strings.Contains(problem, "helios storage purge") {
-			t.Fatalf("%v, problem %q\n%s", err, problem, out)
-		}
-	})
+	for _, foreign := range []string{"snapshots/" + snapshotOf("other", "blog"), "index/ledger"} {
+		t.Run("what is left holds "+foreign, func(t *testing.T) {
+			f := half(t)
+			b := f.account.buckets["helios-blog"]
+			b.keys = append(b.keys, foreign)
+			f.now = f.now.Add(24 * time.Hour)
+			out, err := f.sweep()
+			problem := f.tombstone("blog").Problem
+			if err != nil || !strings.Contains(problem, "deleted at the storage provider") || strings.Contains(problem, "helios storage purge") {
+				t.Fatalf("%v, problem %q\n%s", err, problem, out)
+			}
+		})
+	}
 	t.Run("the storage prefix changes", func(t *testing.T) {
 		f := half(t)
 		setStorage(t, f.secrets, "other", "key-one")

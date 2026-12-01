@@ -190,6 +190,8 @@ at the storage provider.
 Neither the sweep nor `purge` deletes anything, and the sweep raises
 `host:storage-expiry`, when any of these holds:
 
+- the bucket holds a file outside the restic repository layout, including
+  an unrelated file under a directory such as `data/` or `index/`;
 - the bucket holds a snapshot this machine has no record of making, it holds
   files but no snapshot at all, or this machine has no record of a backup of
   the app. A backup here leaves such a snapshot too when it was killed while

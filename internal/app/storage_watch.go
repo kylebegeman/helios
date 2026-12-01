@@ -640,6 +640,9 @@ type owned struct {
 	// repository's config was one of them.
 	others int
 	config bool
+	// Finish the initial inventory even after finding a foreign file: a kept
+	// bucket still needs its config checked for an interrupted deletion.
+	foreignFile bool
 }
 
 // unfinished reports whether the bucket that was read is what an
@@ -650,10 +653,36 @@ func (o *owned) unfinished() bool {
 	return o.read && !o.config
 }
 
+// resticRepositoryFile recognizes the config, metadata and packs in restic's
+// default layout. Snapshot files are checked separately against local runs.
+func resticRepositoryFile(key string) bool {
+	if key == repositoryConfig {
+		return true
+	}
+	dir, name, ok := strings.Cut(key, "/")
+	if !ok {
+		return false
+	}
+	switch dir {
+	case "data":
+		shard, pack, ok := strings.Cut(name, "/")
+		return ok && len(shard) == 2 && strings.HasPrefix(pack, shard) && fullSnapshotID.MatchString(pack)
+	case "index", "keys", "locks":
+		return fullSnapshotID.MatchString(name)
+	}
+	return false
+}
+
 func (o *owned) key(key string) error {
 	id, snapshot := strings.CutPrefix(key, snapshotKeys)
 	switch {
 	case !snapshot:
+		if !resticRepositoryFile(key) {
+			if o.read {
+				return &notThisMachines{"a file outside the restic repository layout appeared during deletion"}
+			}
+			o.foreignFile = true
+		}
 		if !o.read {
 			o.others++
 			o.config = o.config || key == repositoryConfig
@@ -679,6 +708,8 @@ func (o *owned) key(key string) error {
 func (o *owned) whole() error {
 	o.read = true
 	switch {
+	case o.foreignFile:
+		return &notThisMachines{"the bucket holds files outside the restic repository layout"}
 	case o.strangers > 0:
 		return &notThisMachines{fmt.Sprintf("%d of its %d snapshot(s) are not on record as made by this machine (the first is %s): another machine backs up to it or did, or a backup here was stopped before the snapshot it wrote was recorded; it is left for that machine, or for whoever deletes it at the storage provider", o.strangers, len(o.seen), shortID(o.first))}
 	case len(o.seen) == 0 && o.others > 0:
