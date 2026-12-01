@@ -146,7 +146,13 @@ func (x *restoring) pinned(step kernel.Step) kernel.Step {
 		if err := x.run.begin(ctx); err != nil {
 			return err
 		}
-		var err error
+		// Direct secret commands take the shared app data lock. Keep the
+		// verified values stable until this data step finishes applying.
+		unlock, err := lockAppData(ctx, x.r.Store.Path(), x.app, true)
+		if err != nil {
+			return x.run.fail(err)
+		}
+		defer unlock()
 		x.snapshot, err = readRestoreSnapshot(x.staging)
 		if err != nil {
 			return x.run.fail(err)
