@@ -163,8 +163,9 @@ that restic itself would omit. A snapshot name must match the full ID of a
 local capture. Older short receipts leave the bucket for review. Within one
 deletion attempt, B2 and S3 delete only immutable file versions present in
 the initial inventory. An added version at the same key stops deletion of
-that page. S3 aborts only uploads inspected by ID and rechecks outstanding
-uploads before requesting bucket deletion. Previously completed deletes
+that page. An unfinished upload also holds the bucket, even at a locally
+recorded snapshot name. S3 must return a complete multipart listing with
+no active uploads. Helios checks it again before requesting bucket deletion. Previously completed deletes
 stand. A retry starts a fresh inventory and applies the ownership rules
 again. Final bucket removal relies on the provider to refuse a bucket that
 has gained new contents since the last listing.
@@ -286,7 +287,7 @@ them than backups do.
 | Store | Needed |
 |---|---|
 | Backblaze B2 | `listBuckets`, `listFiles`, `deleteFiles`, `deleteBuckets`, on a key not restricted to one bucket |
-| S3 | list all buckets, list object versions and multipart uploads, delete object versions, abort multipart uploads, delete bucket. On a store without versions, list objects and delete empty buckets |
+| S3 | list all buckets, list object versions and multipart uploads, delete object versions and delete the bucket. On a store without versions, list objects and delete empty buckets |
 
 A key that may list but not delete still gives the report and the growth
 alert. The sweep then holds each expired bucket and says so in
