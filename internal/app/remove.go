@@ -367,7 +367,7 @@ func forgetApp(ctx context.Context, store *state.Store, sec *secrets.Store, stat
 			return err
 		}
 		changes := map[string]*string{}
-		for _, name := range []string{integration.WebhookSecretName(app), integration.DeployKeyName(app)} {
+		for _, name := range integration.WebhookCredentialNames(app) {
 			if _, ok := own[name]; ok {
 				changes[name] = nil
 			}

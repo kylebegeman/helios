@@ -137,7 +137,12 @@ func (r Remove) findLeftovers(ctx context.Context, app, stateDir string) (*lefto
 		if err != nil {
 			return nil, err
 		}
-		l.credentials = slices.Contains(own, integration.WebhookSecretName(app)) || slices.Contains(own, integration.DeployKeyName(app))
+		for _, name := range integration.WebhookCredentialNames(app) {
+			if slices.Contains(own, name) {
+				l.credentials = true
+				break
+			}
+		}
 	}
 	others, err := r.otherApps(ctx, app)
 	if err != nil {

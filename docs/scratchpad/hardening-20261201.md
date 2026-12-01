@@ -280,8 +280,8 @@ the starting branch. The final format appears in private snapshot metadata
 and protected machine catalogs. Ordinary reports expose snapshot identifiers
 and status. With the capture password and metadata, a repository reader can
 check guesses about a weak selected value if the others are known. The portable
-format charges each guess 600,000 PBKDF2-HMAC-SHA256 iterations. Kyle should
-approve that confidentiality trade-off and compatible readers on both hosts.
+format charges each guess 600,000 PBKDF2-HMAC-SHA256 iterations. The adopted policy for this trade-off and compatible readers appears under
+[decisions and rollout order](#decisions-and-rollout-order).
 After a change to deploy plan inputs, review the newly displayed digest before
 resuming a previously approved deployment.
 
@@ -371,3 +371,28 @@ exit status. The eight runs validate the release gate's behavior.
 All four scans of Helios itself returned 1 before analysis because the
 official database directory was absent. The offline lane cannot establish
 current Go vulnerability reachability. No Go module upgrade was applied.
+
+### Git policies implemented after the first handoff
+
+| Priority and result | Decision and evidence | Commit |
+| --- | --- | --- |
+| High, confirmed. Elevated workloads require local operator approval. | A Git push, uploaded tree or webhook can automatically deploy only when both the proposed and active revisions have unprivileged workloads with no added Linux capabilities. The policy covers cron and release workloads and remains in effect on recovery. A local operator can review the displayed plan and apply its digest. TestDeployRequiresHostApprovalForElevatedWorkloads, TestGitSocketRechecksMutableSourceAtPlanAndCapture and TestRecoverDeployChecksAuthorityOnThePrivateCapture cover planning, socket scope and recovery. | eed67bb |
+| Medium, confirmed. A signed delivery is accepted at most once per enrollment. | SQLite commits the signed-body hash before dispatch. Repeated deliveries remain claimed after failure, interruption or restart. An interrupted acceptance can leave zero completed deployments. Check operation history and review a fresh plan if a deployment is still required. TestWebhookRetainsDeliveryAfterFailureOrInterruption and TestWebhookClaimHasOneWinnerAndExpiresOnlyWithEnrollment cover the receiver and journal. | d0e1331 |
+
+Existing and machine-recovered webhook enrollments pause until they receive
+fresh signing credentials. Re-enroll each hook and update its Git provider
+secret and its read-only deploy key when used. The signing key's separate
+storage entry also prevents an older receiver from using a new enrollment.
+SQLite retains registration and body hashes for the enrollment's lifetime.
+An ordinary new push remains eligible for deployment. The two controls share
+the same webhook handler on the integration branch.
+
+### Local landing evidence
+
+On the combined Git implementation at 8df004f, the targeted Git deployment,
+app, daemon, CLI, state and integration checks passed through the isolated
+Mac wrapper. The Linux/amd64 cross-build also passed. Actionlint accepted the
+advisory workflow. The preceding full-suite results are recorded separately
+under verification at handoff. The control-specific race fixtures passed in
+the webhook checkout. All changes in this hardening review were selected for
+local next. The separate backup branch owns its combined storage integration.

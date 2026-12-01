@@ -59,7 +59,7 @@ func newDeploy(a *app) *cobra.Command {
 				}
 				return deployTo(cmd.Context(), a, source, m.App, to)
 			}
-			in := apps.DeployInput{Source: source, Revision: apps.NewRevision(time.Now())}
+			in := apps.DeployInput{AllowElevated: true, Source: source, Revision: apps.NewRevision(time.Now())}
 			// Keep an explicit selection explicit, including either default filename.
 			// The implicit selection is bound by the source capture, including filenames.
 			in.Manifest = manifestName

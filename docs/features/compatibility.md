@@ -51,6 +51,17 @@ client certificate on that host. The upgrade names those hosts and stops
 before the journal or binary changes; upgrade to a build that has it, or
 deploy those apps without `origin_pull` first.
 
+Git webhook replay claims use additional tables in state schema 1. A
+registration created before durable claims has no history of its signed
+bodies. On upgrade, `helios git webhooks` shows it as paused and retains
+its last result. To resume automatic pushes, run
+`helios git webhook <app> --repo <repository> --branch <branch>` at a
+terminal and update the GitHub webhook secret and any read-only deploy key.
+Do the same after machine recovery. The snapshot can predate deliveries on
+the source machine. Re-enrollment creates a fresh signing key in a separate
+sealed entry and removes the legacy key. On binary rollback, an older
+receiver therefore cannot authenticate deliveries for that registration.
+
 The secret-store lock now lives beside the store, at `<store>.locks/<app>.lock`,
 so deleting an app cannot unlink a lock a waiting writer already opened. When
 crossing this boundary during an upgrade or rollback, let active secret and

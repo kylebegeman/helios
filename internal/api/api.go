@@ -69,7 +69,8 @@ type RunRequest struct {
 // daemon is the single authority on its machine.
 type Server struct {
 	// Authorize receives nil for a read, or the decoded operation for a
-	// plan or run. Socket requests without an authorization policy fail closed.
+	// plan or run. It can bind the accepted input to the caller's scope before
+	// planning and journaling. Socket requests without a policy fail closed.
 	Authorize func(*http.Request, *RunRequest) bool
 	Engine    *kernel.Engine
 	Store     *state.Store

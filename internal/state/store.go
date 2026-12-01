@@ -74,6 +74,12 @@ func Open(path string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
+	// Additive for schema v1. Older receivers have no key for registrations
+	// created by this binary and cannot dispatch their deliveries.
+	if err := s.ensureWebhookReplay(context.Background()); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("webhook replay tables: %w", err)
+	}
 	if err := s.ensureStorage(context.Background()); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("storage watch tables: %w", err)

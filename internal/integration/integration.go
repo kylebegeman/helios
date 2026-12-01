@@ -161,7 +161,17 @@ func (d Definition) key(field string) string {
 // WebhookSecretName and DeployKeyName name an app's webhook secret and
 // deploy key in helios's own secrets. App names have no underscores, so
 // the mapping is one to one.
-func WebhookSecretName(app string) string { return hookSecretName("WEBHOOK_SECRET", app) }
+func WebhookSecretName(app string) string { return hookSecretName("GIT_WEBHOOK_KEY", app) }
+
+// LegacyWebhookSecretName is read by receivers that cannot enforce durable
+// claims. Re-enrollment removes this key so such receivers fail closed.
+func LegacyWebhookSecretName(app string) string { return hookSecretName("WEBHOOK_SECRET", app) }
+
+// WebhookCredentialNames includes the entries to forget on removal, even for
+// an enrollment made before replay protection.
+func WebhookCredentialNames(app string) []string {
+	return []string{WebhookSecretName(app), LegacyWebhookSecretName(app), DeployKeyName(app)}
+}
 
 // DeployKeyName is the deploy key's name; see WebhookSecretName.
 func DeployKeyName(app string) string { return hookSecretName("DEPLOY_KEY", app) }

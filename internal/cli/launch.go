@@ -125,7 +125,7 @@ func (l *launching) run(ctx context.Context, repo string) error {
 	if err != nil {
 		return err
 	}
-	in := apps.DeployInput{Source: dir, Revision: apps.NewRevision(time.Now())}
+	in := apps.DeployInput{AllowElevated: true, Source: dir, Revision: apps.NewRevision(time.Now())}
 	if err := a.operate(ctx, apps.DeployKind, in, l.planOnly); err != nil {
 		return err
 	}

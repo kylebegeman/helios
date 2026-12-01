@@ -15,6 +15,28 @@ Interactive confirmation applies the digest of the displayed plan too. A
 changed source requires reviewing a fresh plan. `--yes` approves the current
 plan without an interactive prompt.
 
+## Git pushes, `deploy --to` uploads and webhooks
+
+Helios accepts these deploys only when every workload in both the proposed
+manifest and the app's active revision is unprivileged and has an empty
+`capabilities` list. The rule covers release and cron workloads too. A valid
+commit signature authenticates the source. Each deployment involving an
+elevated workload still requires approval from the host operator, including
+one that removes the last privilege from an active app.
+
+A refused push to the deploy branch fails. For a webhook, read the refusal
+with `helios git webhooks`. To apply the change, review the source on the
+host with `helios deploy ./app --plan` and apply the displayed digest with
+`helios deploy ./app --digest <approved-plan-digest>`. After that revision
+is active, automatic updates can resume if both manifests meet the rule.
+
+The plan digest binds host operator authority as well as the source. Review a
+fresh local plan when upgrading from a version that omitted this decision.
+Recovery checks the original deployment input and the reserved manifest.
+An interrupted elevated deploy from a version that did not record operator
+approval requires a fresh local review. Steps completed before interruption
+may already have changed the host.
+
 ## Capture before execution
 
 The first execution step copies the approved tree into a private,
@@ -54,6 +76,31 @@ its external effects cannot be determined. Inspect the recorded run before
 starting another command. Cron jobs surviving a daemon restart are adopted by
 container identity, retain their original execution deadline and prevent another
 run of that workload until they finish or are safely stopped.
+
+### Git webhook deliveries
+
+Helios verifies the signature over the exact request bytes and checks the
+registered repository and branch. Before acknowledging a push or starting a
+worker, it commits a claim for that registration and the SHA-256 of the signed
+body to SQLite. A retry receives HTTP 202 with `already accepted`, including
+after a failure or a daemon restart. The delivery ID header has no effect.
+Each claim contains only the registration fingerprint and body hash. Claims
+last until that registration is replaced or removed.
+
+Distinct signed pushes can still coalesce. A busy app holds up to 128 pending
+deliveries and deploys the fetched branch tip only when a pending push named
+it. When the queue is full, a new push receives HTTP 503 and can be retried.
+The same commit can be deployed again after a distinct push returns the branch
+to it.
+
+A restart can leave an accepted push without a completed deployment or even
+an operation receipt. Helios keeps the claim and leaves that decision to the
+operator. Check `helios git webhooks` for the last recorded result and
+`helios history` for any deployment already started. Let an in-progress
+operation settle. If another deployment is needed, obtain a fresh checkout
+of the intended commit, verify the branch tip and any required signer, then
+review `helios deploy ./app --plan --json` and apply its digest as shown above.
+The local operator deploy uses the checked-out tree and the operator's authority.
 
 ## Cleanup and retention
 
