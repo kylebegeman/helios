@@ -339,3 +339,17 @@ func TestB2DeletesNothingFromABucketItsCheckRefuses(t *testing.T) {
 		t.Fatalf("config was asked about %d times, want once to examine, once to read and once to delete: %v", seen["config"], seen)
 	}
 }
+
+func TestB2ValidatesTheStorageEndpointBeforeAcceptingTheSession(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"accountId": "fixture", "authorizationToken": "fixture",
+			"apiInfo": map[string]any{"storageApi": map[string]string{"apiUrl": "https://other.example.invalid"}},
+		})
+	}))
+	defer srv.Close()
+	c := &b2{authURL: srv.URL, http: srv.Client()}
+	if _, err := c.Account(context.Background()); err == nil || c.token != "" {
+		t.Fatal("a storage address outside the authorization service's scope must refuse the session")
+	}
+}

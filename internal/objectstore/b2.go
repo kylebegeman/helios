@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -71,11 +72,27 @@ func (c *b2) authorize(ctx context.Context) error {
 		return fmt.Errorf("authorize with Backblaze: %w", err)
 	}
 	api := strings.TrimSuffix(out.APIInfo.Storage.APIURL, "/")
-	if out.AccountID == "" || out.Token == "" || !strings.HasPrefix(api, "http") {
+	if out.AccountID == "" || out.Token == "" || !c.validStorageURL(api) {
 		return errors.New("authorize with Backblaze: the answer names no account, token or API address")
 	}
 	c.account, c.token, c.api = out.AccountID, out.Token, api
 	return nil
+}
+
+// Backblaze returns a regional API origin. Bind its token to that
+// provider before storing the session. An injected authorization service
+// can issue a session only for its own origin.
+func (c *b2) validStorageURL(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
+		return false
+	}
+	if c.authURL == b2AuthURL {
+		return u.Scheme == "https" && (u.Port() == "" || u.Port() == "443") &&
+			strings.HasSuffix(strings.ToLower(u.Hostname()), ".backblazeb2.com")
+	}
+	auth, err := url.Parse(c.authURL)
+	return err == nil && u.Scheme == auth.Scheme && u.Host == auth.Host
 }
 
 // send runs one request, retrying while the store says it is busy.
