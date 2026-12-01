@@ -224,6 +224,16 @@ func TestAppRestoreCheckpointChecksKeysBeforeReplacingLiveData(t *testing.T) {
 }
 
 func TestAppRestoreMoveRehearsalChecksKeysBeforeWritingScratchVolumes(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		legacy bool
+	}{{"mismatched keys", false}, {"legacy capture without a portable proof", true}} {
+		t.Run(tc.name, func(t *testing.T) { testMoveKeyRefusal(t, tc.legacy) })
+	}
+}
+
+func testMoveKeyRefusal(t *testing.T, legacy bool) {
+	t.Helper()
 	ctx := context.Background()
 	store, m, h, dir := safeMoveFixture(t)
 	m.Secrets = &manifest.Secrets{Generate: map[string]string{"LOCAL_FLAG": "value:expected"}}
@@ -240,7 +250,11 @@ func TestAppRestoreMoveRehearsalChecksKeysBeforeWritingScratchVolumes(t *testing
 	}
 	h.Phase, h.HasData, h.Bucket, h.Snapshot, h.ManifestDigest = "rehearsal", true, "fixture-site", strings.Repeat("d", 64), manifestDigest(m)
 	target, source := newSecrets(t), newSecrets(t)
-	sourceV, err := source.Set(m.App, "DATA_KEY", "source-fixture")
+	sourceKey := "source-fixture"
+	if legacy {
+		sourceKey = "target-fixture"
+	}
+	sourceV, err := source.Set(m.App, "DATA_KEY", sourceKey)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -276,7 +290,13 @@ func TestAppRestoreMoveRehearsalChecksKeysBeforeWritingScratchVolumes(t *testing
 						if err := os.WriteFile(filepath.Join(stage, "manifest.json"), rawManifest, 0o600); err != nil {
 							t.Error(err)
 						}
-						if err := writeAppBackupProvenance(stage, rev, time.Now(), source, password); err != nil {
+						var err error
+						if legacy {
+							err = writeRecoveryJSON(filepath.Join(stage, appBackupProvenanceFile), newAppBackupProvenance(rev, time.Now()))
+						} else {
+							err = writeAppBackupProvenance(stage, rev, time.Now(), source, password)
+						}
+						if err != nil {
 							t.Error(err)
 						}
 					}
@@ -309,6 +329,9 @@ func TestAppRestoreMoveRehearsalChecksKeysBeforeWritingScratchVolumes(t *testing
 		}
 		if err != nil {
 			t.Fatalf("%s: %v", step.Name, err)
+		}
+		if current, err := target.Current(m.App); err != nil || current != targetV {
+			t.Fatal("move changed the target secret version before verifying the source keys", err)
 		}
 	}
 	t.Fatal("move rehearsal omitted restore")
