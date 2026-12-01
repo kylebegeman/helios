@@ -34,7 +34,9 @@ const (
 // incidents already open are held as unknown: no reading is not a recovery.
 func (p *Prober) storage(ctx context.Context) []Condition {
 	now := p.Now()
-	samples, err := p.Store.StorageSamples(ctx, now.Add(-app.StorageSampleWindow))
+	// The sweep already bounds its sample history. A stopped sweep leaves its
+	// last reading in the store even after the normal window has passed.
+	samples, err := p.Store.StorageSamples(ctx, time.Time{})
 	if err != nil {
 		return p.unobservedStorage(ctx)
 	}
