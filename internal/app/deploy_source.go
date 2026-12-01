@@ -438,6 +438,9 @@ func deployCapturePlan(ctx context.Context, d Deploy, in DeployInput, m *manifes
 		return nil, err
 	}
 	change := "capture approved source " + hash + " for " + m.App
+	if in.Manifest != "" {
+		change += fmt.Sprintf(" using %q", in.Manifest)
+	}
 	if commit != "" {
 		change += fmt.Sprintf(" at commit %q", commit)
 	}
