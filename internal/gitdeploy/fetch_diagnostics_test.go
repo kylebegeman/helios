@@ -31,7 +31,12 @@ func TestWebhookFetchReportsOnlyLocalDiagnostics(t *testing.T) {
 	t.Setenv("PATH", bin)
 	var logged, notice string
 	r.Log = func(format string, args ...any) { logged = fmt.Sprintf(format, args...) }
-	r.Notify = func(_ context.Context, subject, body string) { notice = subject + "\n" + body }
+	r.Notify = func(_ context.Context, app, subject, body string) {
+		if app != hook.App {
+			t.Error("notification lost its app credential scope")
+		}
+		notice = subject + "\n" + body
+	}
 	r.deployOnce(ctx, &pushBatch{hook: *hook, tips: map[string]bool{strings.Repeat("0", 40): true}})
 	updated, err := r.Store.GitHookFor(ctx, hook.App)
 	if err != nil {
