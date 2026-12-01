@@ -471,7 +471,9 @@ helios --target staging deploy . --plan
 
 Portable profiles pin the host configuration, binary version/checksum and
 integration names. `helios --target staging host bootstrap --profile
-staging.json` installs and verifies that profile with resumable client receipts.
+staging.json` verifies a staged binary against the profile, machine and existing
+state before installing it. Rejected candidates leave fresh targets ready to
+retry. Client receipts allow interrupted setup to resume.
 Selected integrations are transferred as recipient-bound age ciphertext while
 the destination keeps its own identity. See
 [named targets and bootstrap](docs/features/targets-and-bootstrap.md) for the

@@ -85,10 +85,16 @@ Linux build, use `--binary ./bin/helios-linux-arm64`; its version and bytes must
 match the profile. A development build may pin its reported development
 version and a locally reviewed checksum.
 
-Bootstrap journals the entire sequence on the client: install the pinned
-binary, verify contracts and machine identity, create the target's own secret
-identity, transfer selected integrations, apply the host profile, install the
-daemon, then verify the daemon and doctor. A different existing target binary
+On a fresh target, bootstrap stages the pinned executable in a private
+directory on the installation filesystem. It checks the checksum, runs that
+copy to verify its version, platform, machine identity and state compatibility,
+then publishes the verified bytes. A rejected candidate is removed, so the
+same target can retry with a corrected profile.
+
+Bootstrap journals the entire sequence on the client. After installation it
+checks the installed binary, creates the target's own secret
+identity, transfers selected integrations, applies the host profile, installs the
+daemon, then verifies the daemon and doctor. A different existing target binary
 is refused; use compatibility-aware `upgrade` to replace it.
 
 ```sh

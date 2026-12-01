@@ -120,3 +120,30 @@ func TestBootstrapAppliesEmptyWebPolicyAsAnyone(t *testing.T) {
 		t.Fatalf("empty profile web policy would retain a target's existing restriction: %s", commands)
 	}
 }
+
+func TestRejectedStageLeavesFreshTargetReadyToRetry(t *testing.T) {
+	def, in, record := bootstrapFixture(t)
+	install := bootstrapStep(t, bootstrapPlan(t, def, in), "install")
+	t.Setenv("BOOTSTRAP_TEST_BAD_VERSION", "yes")
+	if err := install.Apply(t.Context(), io.Discard); err == nil || !strings.Contains(err.Error(), "profile version") {
+		t.Fatalf("bad version: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Dir(in.Target.Binary)); !os.IsNotExist(err) {
+		t.Fatalf("created installation: %v", err)
+	}
+	stages, err := filepath.Glob(filepath.Join(filepath.Dir(in.BinaryPath), ".helios-bootstrap.*"))
+	if err != nil || len(stages) != 0 {
+		t.Fatalf("staging residue: %v %v", stages, err)
+	}
+	commands, err := os.ReadFile(record)
+	if err != nil || string(commands) != "capabilities --json\nversion --json\n" {
+		t.Fatalf("unexpected target actions: %s %v", commands, err)
+	}
+	t.Setenv("BOOTSTRAP_TEST_BAD_VERSION", "")
+	if err := install.Apply(t.Context(), io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(in.Target.Binary); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -14,14 +14,12 @@ import (
 
 	"filippo.io/age"
 
-	"github.com/kylebegeman/helios/internal/compat"
 	"github.com/kylebegeman/helios/internal/host"
 	"github.com/kylebegeman/helios/internal/integration"
 	"github.com/kylebegeman/helios/internal/kernel"
 	"github.com/kylebegeman/helios/internal/release"
 	"github.com/kylebegeman/helios/internal/remote"
 	"github.com/kylebegeman/helios/internal/secrets"
-	"github.com/kylebegeman/helios/internal/version"
 )
 
 const Kind = "client.bootstrap"
@@ -186,62 +184,16 @@ func (d Definition) Plan(ctx context.Context, raw json.RawMessage) (*kernel.Plan
 			return err
 		}
 		defer file.Close()
-		binary := in.Target.Binary
-		if binary == "" {
-			binary = "/usr/local/bin/bedrock"
-		}
-		// Existing differing installations require the upgrade workflow and its
-		// state compatibility checkpoint, rather than an unconditional overwrite.
-		script := `set -eu
-umask 077
-binary=` + remote.Quote(binary) + `
-want=` + remote.Quote(checksum) + `
-work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
-cat > "$work/bedrock"
-printf '%s  %s\n' "$want" "$work/bedrock" | sha256sum -c - >/dev/null
-chmod 755 "$work/bedrock"
-if test -e "$binary"; then
- test "$(sha256sum "$binary" | cut -d ' ' -f 1)" = "$want" || { printf 'Target already has a different helios build; use helios upgrade first.\n' >&2; exit 1; }
- chmod 755 "$binary"
-else
- install -d "$(dirname "$binary")"
- install -m 755 "$work/bedrock" "$binary.next"
- mv "$binary.next" "$binary"
-fi
-printf 'Pinned binary installed and checksum verified.\n'`
-		if in.Target.Sudo {
-			script = "sudo -n -- sh -c " + remote.Quote(script)
-		}
-		return d.Transport.RunScript(ctx, in.Target, script, file, out, out)
+		return d.installStaged(ctx, in, file, checksum, out)
 	})
+	// Keep this step and its recorded description for pre-staging receipts
+	// that completed install before the client stopped.
 	add("capabilities", "verify installed binary compatibility and stable machine identity", func(ctx context.Context, _ io.Writer) error {
-		var out bytes.Buffer
-		if err := d.Transport.Run(ctx, in.Target, []string{"capabilities", "--json"}, nil, &boundedResponse{buffer: &out}, io.Discard); err != nil {
-			return err
-		}
-		var c compat.Info
-		if json.Unmarshal(out.Bytes(), &c) != nil || c.MachineID != in.Target.MachineID {
-			return errors.New("installed binary capabilities or machine identity are incompatible")
-		}
-		// A missing database starts at the candidate's own schema version.
-		// An explicit zero still identifies existing unversioned state.
-		persisted := c.StateVersion
-		if c.PersistedStateVersion != nil {
-			persisted = *c.PersistedStateVersion
-		}
-		if err := c.AcceptsState(persisted); err != nil {
-			return fmt.Errorf("installed binary compatibility: %w", err)
-		}
-		out.Reset()
-		if err := d.Transport.Run(ctx, in.Target, []string{"version", "--json"}, nil, &boundedResponse{buffer: &out}, io.Discard); err != nil {
-			return err
-		}
-		var info version.Info
-		if json.Unmarshal(out.Bytes(), &info) != nil || info.Version != in.Profile.Helios.Version || info.OS != "linux" || info.Arch != in.Arch {
-			return errors.New("installed binary does not match profile version and target platform")
-		}
-		return nil
+		return verifyCandidate(in, func(command string) ([]byte, error) {
+			var out bytes.Buffer
+			err := d.Transport.Run(ctx, in.Target, []string{command, "--json"}, nil, &boundedResponse{buffer: &out}, io.Discard)
+			return out.Bytes(), err
+		})
 	})
 	add("identity", "create target-owned encryption identity; private key remains on target", func(ctx context.Context, out io.Writer) error {
 		var public bytes.Buffer

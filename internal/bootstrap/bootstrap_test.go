@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -23,6 +24,14 @@ import (
 func bootstrapFixture(t *testing.T) (Definition, Input, string) {
 	t.Helper()
 	dir := t.TempDir()
+	// Production targets have GNU coreutils. The local transport fixture only
+	// needs its bounded, deterministic script invoked on a Mac without timeout.
+	if _, err := exec.LookPath("timeout"); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, "timeout"), []byte("#!/bin/sh\nshift 3\nexec \"$@\"\n"), 0700); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
+	}
 	record := filepath.Join(dir, "commands")
 	source := filepath.Join(dir, "candidate")
 	identity, err := age.GenerateX25519Identity()
@@ -33,7 +42,7 @@ func bootstrapFixture(t *testing.T) (Definition, Input, string) {
 printf '%s\n' "$*" >> "$BOOTSTRAP_TEST_COMMANDS"
 case "$1" in
  capabilities) printf '%s\n' '{"api_version":1,"manifest_version":1,"machine_id":"linux:fixture"}' ;;
- version) printf '%s\n' '{"version":"fixture-dev","os":"linux","arch":"arm64"}' ;;
+ version) if test "${BOOTSTRAP_TEST_BAD_VERSION:-}" = yes; then printf '%s\0junk' '{"version":"fixture-dev","os":"linux","arch":"arm64"}'; exit 0; fi; printf '%s\n' '{"version":"fixture-dev","os":"linux","arch":"arm64"}' ;;
  secret) printf '%s\n' '` + identity.Recipient().String() + `' ;;
  doctor) if test "${BOOTSTRAP_TEST_FAIL:-}" = yes; then printf 'fixture doctor failed\n' >&2; exit 1; fi ;;
 esac
