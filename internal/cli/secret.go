@@ -242,6 +242,12 @@ func newSecretImport(a *app) *cobra.Command {
 	return cmd
 }
 
+// Recovery material is handed to a person at the terminal on first use.
+func (a *app) canShowRecoveryMaterial() bool {
+	output, ok := a.stderr.(*os.File)
+	return ok && term.IsTerminal(int(output.Fd())) && term.IsTerminal(int(os.Stdin.Fd())) && !a.json
+}
+
 // ensureSecretsKey creates the machine's key on first use and shows the
 // recovery identity exactly once.
 func (a *app) ensureSecretsKey(store *secrets.Store) error {
@@ -249,7 +255,9 @@ func (a *app) ensureSecretsKey(store *secrets.Store) error {
 	if err != nil {
 		return err
 	}
-	if created {
+	if created && !a.canShowRecoveryMaterial() {
+		fmt.Fprintf(a.stderr, "Back up the recovery identity in the private key file %s.\n", store.KeyPath)
+	} else if created {
 		fmt.Fprintf(a.stderr, "This machine now has a secrets key at %s.\nIts recovery identity is shown once, here, and nowhere else. Keep it in your password manager:\n\n  %s\n\n", store.KeyPath, identity)
 	}
 	return nil

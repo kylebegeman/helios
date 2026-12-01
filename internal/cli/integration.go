@@ -56,6 +56,10 @@ func newIntegration(a *app) *cobra.Command {
 				return err
 			}
 			for field, value := range generated {
+				if !a.canShowRecoveryMaterial() {
+					fmt.Fprintf(a.stderr, "Generated %s for %s and sealed it on this machine. Keep an independent recovery copy of the sealed integration and its age identity.\n", field, def.Name)
+					continue
+				}
 				fmt.Fprintf(a.stderr, "\nhelios made a %s for %s. It is shown once, here, and nowhere else. Keep it with the recovery identity in your password manager; a new machine needs it to read these backups:\n\n  %s\n\n", field, def.Name, value)
 			}
 			fmt.Fprintf(a.stdout, "%s set (helios's secrets version %d)\n", def.Name, version)

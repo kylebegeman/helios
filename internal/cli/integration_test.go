@@ -34,12 +34,16 @@ func TestIntegrationsAreSetFromStdinAndListedWithoutValues(t *testing.T) {
 	if code != 0 || !strings.Contains(out, "email set") {
 		t.Fatalf("code %d, out %q, err %q", code, out, errOut)
 	}
-	if !strings.Contains(errOut, "recovery identity is shown once") {
-		t.Fatalf("the first secret should make the machine's key: %q", errOut)
+	if strings.Contains(out+errOut, "AGE-SECRET-KEY-") {
+		t.Fatal("piped setup printed the recovery identity")
 	}
 	out, errOut, code = withStdin(t, "kind=s3\nendpoint=http://127.0.0.1:9000\nkey_id=lane\nkey=hush\nbucket_prefix=lane\n", stateDir, "integration", "set", "storage")
-	if code != 0 || !strings.Contains(out, "storage set") || !strings.Contains(errOut, "helios made a password for storage") {
-		t.Fatalf("code %d, out %q, err %q", code, out, errOut)
+	if code != 0 || !strings.Contains(out, "storage set") {
+		t.Fatal("piped storage setup failed")
+	}
+	storage, err := integration.LoadStorage(secrets.DefaultStore(stateDir))
+	if err != nil || storage.Password == "" || strings.Contains(out+errOut, storage.Password) {
+		t.Fatal("piped setup must seal the generated password without printing it")
 	}
 	out, _, code = run(t, stateDir, "integration", "list")
 	if code != 0 {

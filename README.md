@@ -1034,7 +1034,9 @@ task's webhook URL and signing secret, for
 [a thread per critical incident](#a-loom-thread-for-each-critical-incident)).
 At an interactive prompt, a blank answer keeps the current value. In piped
 input, omit a field to keep it. An explicit empty value follows the field’s
-default, optional or required rule. Storage has a separate password-generation rule. `helios integration list` shows nonsecret fields, which integrations
+default, optional or required rule. First-time storage setup can generate a password. Only an interactive terminal
+displays it. In automation, supply a password from your recovery records or
+back up the sealed integration and its age identity independently of restic. `helios integration list` shows nonsecret fields, which integrations
 are set and when each was last used. Credential values stay hidden.
 
 An email integration's `from` can include a display name, such as
