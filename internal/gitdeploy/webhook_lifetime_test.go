@@ -42,7 +42,7 @@ func TestWebhookWorkersStopAndDiscardPendingOnDaemonCancellation(t *testing.T) {
 	if err != nil || hook == nil {
 		t.Fatal("missing hook")
 	}
-	if !receiver.enqueue(*hook, commit) {
+	if !receiver.enqueue(*hook, commit, [32]byte{1}) {
 		t.Fatal("active worker refused")
 	}
 	select {
@@ -50,7 +50,7 @@ func TestWebhookWorkersStopAndDiscardPendingOnDaemonCancellation(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("webhook did not reach deploy")
 	}
-	if !receiver.enqueue(*hook, commit) {
+	if !receiver.enqueue(*hook, commit, [32]byte{2}) {
 		t.Fatal("pending worker refused")
 	}
 	cancel()
@@ -60,7 +60,7 @@ func TestWebhookWorkersStopAndDiscardPendingOnDaemonCancellation(t *testing.T) {
 	if wait.Err() != nil {
 		t.Fatal("webhook workers outlived daemon cancellation")
 	}
-	if receiver.enqueue(*hook, commit) {
+	if receiver.enqueue(*hook, commit, [32]byte{2}) {
 		t.Fatal("shutdown receiver accepted more work")
 	}
 	if deployments.Load() != 1 {

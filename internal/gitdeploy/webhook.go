@@ -212,15 +212,16 @@ type Receiver struct {
 	SigningDir string
 
 	mu      sync.Mutex
-	running map[string]bool
+	running map[string]*pushBatch
 	pending map[string]*pushBatch
 }
 
 const maxWebhookBody = 5 << 20
 
 type pushBatch struct {
-	hook state.GitHook
-	tips map[string]bool
+	hook       state.GitHook
+	tips       map[string]bool
+	deliveries map[[sha256.Size]byte]bool
 }
 
 func sameHook(a, b state.GitHook) bool {
@@ -327,12 +328,9 @@ func (r *Receiver) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	tip := strings.ToLower(ev.After)
-	if hook.LastResult == "deployed" && hook.LastCommit == tip {
-		w.WriteHeader(http.StatusAccepted)
-		fmt.Fprintln(w, "ignored: commit already deployed")
-		return
-	}
-	if !r.enqueue(*hook, tip) {
+	// The previous deployment can change before this batch starts. The worker
+	// checks the recorded result after earlier work for this app has finished.
+	if !r.enqueue(*hook, tip, sha256.Sum256(body)) {
 		http.Error(w, "webhook receiver unavailable", http.StatusServiceUnavailable)
 		return
 	}
@@ -378,7 +376,7 @@ func (r *Receiver) appFor(ctx context.Context, host string) (string, error) {
 
 // enqueue starts a deploy for an app, or marks one as wanted after the
 // deploy that is running: the branch's newest commit is what it deploys.
-func (r *Receiver) enqueue(hook state.GitHook, tip string) bool {
+func (r *Receiver) enqueue(hook state.GitHook, tip string, delivery [sha256.Size]byte) bool {
 	appName := hook.App
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -390,23 +388,31 @@ func (r *Receiver) enqueue(hook state.GitHook, tip string) bool {
 		return false
 	}
 	if r.running == nil {
-		r.running, r.pending = map[string]bool{}, map[string]*pushBatch{}
+		r.running, r.pending = map[string]*pushBatch{}, map[string]*pushBatch{}
 	}
-	if r.running[appName] {
-		pending := r.pending[appName]
-		if pending == nil || !sameHook(pending.hook, hook) {
-			pending = &pushBatch{hook: hook, tips: make(map[string]bool)}
-			r.pending[appName] = pending
-		}
-		const maxPendingTips = 128
-		if len(pending.tips) >= maxPendingTips && !pending.tips[tip] {
-			return false
-		}
-		pending.tips[tip] = true
+	active := r.running[appName]
+	if active != nil && sameHook(active.hook, hook) && active.deliveries[delivery] {
 		return true
 	}
-	r.running[appName] = true
-	go r.work(ctx, &pushBatch{hook: hook, tips: map[string]bool{tip: true}})
+	batch := r.pending[appName]
+	if batch == nil || !sameHook(batch.hook, hook) {
+		batch = &pushBatch{hook: hook, tips: map[string]bool{}, deliveries: map[[sha256.Size]byte]bool{}}
+	}
+	if batch.deliveries[delivery] {
+		return true
+	}
+	const maxPendingDeliveries = 128
+	if len(batch.deliveries) >= maxPendingDeliveries {
+		return false
+	}
+	batch.deliveries[delivery] = true
+	batch.tips[tip] = true
+	if active != nil {
+		r.pending[appName] = batch
+		return true
+	}
+	r.running[appName] = batch
+	go r.work(ctx, batch)
 	return true
 }
 
@@ -436,6 +442,8 @@ func (r *Receiver) work(ctx context.Context, batch *pushBatch) {
 		if stop {
 			delete(r.running, appName)
 			cleanupNeeded = false
+		} else {
+			r.running[appName] = batch
 		}
 		r.mu.Unlock()
 		if stop {
