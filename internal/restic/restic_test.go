@@ -84,6 +84,9 @@ func TestRunReadsTheOutputAndRemovesTheContainerOnceAfterItExits(t *testing.T) {
 					deletes++
 				}
 			}
+			if cancelled && fake.Last(func(call string) bool { return strings.HasSuffix(call, "/stop") }) < 0 {
+				t.Fatal("the running helper never got a chance to release its restic lock")
+			}
 			if deletes != 1 {
 				t.Fatalf("the container was removed %d times: %v", deletes, fake.Calls())
 			}

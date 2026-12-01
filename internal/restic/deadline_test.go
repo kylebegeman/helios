@@ -11,19 +11,6 @@ import (
 	"github.com/kylebegeman/helios/internal/docker/dockertest"
 )
 
-// A helper that never exits stands in for a repository that stops
-// answering: restic waits on it until something stops the container.
-func hangingRestic(t *testing.T) (*dockertest.Server, *[][]string) {
-	t.Helper()
-	fake := dockertest.New(t)
-	var commands [][]string
-	fake.OnCreate = func(c dockertest.Container) {
-		commands = append(commands, append([]string(nil), c.Cmd...))
-		fake.Update(c.Name, func(c *dockertest.Container) { c.Logs = `{"message_type":"status"}` })
-	}
-	return fake, &commands
-}
-
 // safetyContext ends a test whose call ignores its own deadline with a
 // plain context error, which the assertions then reject, instead of
 // letting the call hang until go test's own timeout.
@@ -34,73 +21,70 @@ func safetyContext(t *testing.T) context.Context {
 	return ctx
 }
 
-func TestRepositoryCallsAreStoppedAtTheirDeadline(t *testing.T) {
-	const limit = 50 * time.Millisecond
+// Expire each operation's own budget immediately. Startup and network
+// scheduling can take longer than a short deadline; expiring before
+// create is as valid as expiring while restic runs. The helper lifecycle
+// test interrupts one that has actually started.
+func TestRepositoryCallsReturnTheirOwnDeadline(t *testing.T) {
+	d := Deadlines{
+		Ensure: time.Nanosecond, Unlock: 2 * time.Nanosecond, Backup: 3 * time.Nanosecond,
+		Forget: 4 * time.Nanosecond, Prune: 5 * time.Nanosecond, Restore: 6 * time.Nanosecond,
+	}
 	for _, tc := range []struct {
 		action string
+		limit  time.Duration
 		call   func(context.Context, Runner) error
 	}{
-		{"init", func(ctx context.Context, r Runner) error { _, err := r.Ensure(ctx); return err }},
-		{"unlock", func(ctx context.Context, r Runner) error { return r.Unlock(ctx) }},
-		{"backup", func(ctx context.Context, r Runner) error {
+		{"init", d.Ensure, func(ctx context.Context, r Runner) error { _, err := r.Ensure(ctx); return err }},
+		{"unlock", d.Unlock, func(ctx context.Context, r Runner) error { return r.Unlock(ctx) }},
+		{"backup", d.Backup, func(ctx context.Context, r Runner) error {
 			_, err := r.Backup(ctx, "site", nil, DataRoot)
 			return err
 		}},
-		{"forget", func(ctx context.Context, r Runner) error {
+		{"forget", d.Forget, func(ctx context.Context, r Runner) error {
 			_, err := r.Forget(ctx, "site", Keep{Daily: 7}, nil)
 			return err
 		}},
-		{"prune", func(ctx context.Context, r Runner) error { return r.Prune(ctx, false) }},
-		{"restore", func(ctx context.Context, r Runner) error {
+		{"prune", d.Prune, func(ctx context.Context, r Runner) error { return r.Prune(ctx, false) }},
+		{"restore", d.Restore, func(ctx context.Context, r Runner) error {
 			_, err := r.Restore(ctx, "latest", "site", nil)
 			return err
 		}},
 	} {
 		t.Run(tc.action, func(t *testing.T) {
-			fake, commands := hangingRestic(t)
+			dockertest.New(t)
 			r := runner(t)
-			r.Deadlines = Deadlines{Ensure: limit, Unlock: limit, Backup: limit, Forget: limit, Prune: limit, Restore: limit}
+			r.Deadlines = d
 			err := tc.call(safetyContext(t), r)
 			var deadline *DeadlineError
 			if !errors.As(err, &deadline) || !errors.Is(err, context.DeadlineExceeded) {
 				t.Fatalf("a stopped call must say it ran out of time: %v", err)
 			}
-			if deadline.Action != tc.action || deadline.Limit != limit || !strings.Contains(err.Error(), "restic "+tc.action+" did not finish within 50ms") {
-				t.Fatalf("unclear deadline error: %v", err)
-			}
-			if len(*commands) != 1 || (*commands)[0][0] != tc.action {
-				t.Fatalf("unexpected restic runs: %v", *commands)
-			}
-			// The helper is stopped, so restic gets to release its lock, and removed.
-			if fake.Last(func(c string) bool { return strings.HasSuffix(c, "/stop") }) < 0 {
-				t.Fatalf("the helper was not stopped: %v", fake.Calls())
-			}
-			if fake.Last(func(c string) bool { return strings.HasPrefix(c, "DELETE ") }) < 0 {
-				t.Fatalf("the helper was not removed: %v", fake.Calls())
+			if deadline.Action != tc.action || deadline.Limit != tc.limit || !strings.Contains(err.Error(), "restic "+tc.action+" did not finish within "+tc.limit.String()) {
+				t.Fatalf("%s should report its own %s deadline: %v", tc.action, tc.limit, err)
 			}
 		})
 	}
 }
 
-func TestPruneIsCappedUnlessFullAndHasItsOwnDeadline(t *testing.T) {
+func TestPruneRewritesAtMostTwoGigabytesExceptOnAFullPrune(t *testing.T) {
 	for _, full := range []bool{false, true} {
 		t.Run(map[bool]string{false: "after a backup", true: "the weekly full prune"}[full], func(t *testing.T) {
-			_, commands := hangingRestic(t)
-			r := runner(t)
-			r.Deadlines = Deadlines{Forget: time.Hour, Prune: 50 * time.Millisecond}
-			err := r.Prune(safetyContext(t), full)
-			var deadline *DeadlineError
-			if !errors.As(err, &deadline) || deadline.Action != "prune" {
-				t.Fatalf("a prune out of time must say so: %v", err)
+			fake := dockertest.New(t)
+			var command []string
+			fake.OnCreate = func(c dockertest.Container) {
+				command = c.Cmd
+				fake.Update(c.Name, func(c *dockertest.Container) { c.ExitAfter = 1 })
 			}
-			want := []string{"prune", "--max-repack-size", PruneMaxRepack}
+			if err := runner(t).Prune(safetyContext(t), full); err != nil {
+				t.Fatal(err)
+			}
+			want := []string{"prune", "--max-repack-size", "2G"}
 			if full {
-				// No cap, and nothing that forces a lock: a full prune stopped
-				// here leaves a stale lock for the next backup's unlock.
 				want = []string{"prune"}
 			}
-			if len(*commands) != 1 || !slices.Equal((*commands)[0], want) {
-				t.Fatalf("unexpected restic runs: %v", *commands)
+			if !slices.Equal(command, want) {
+				t.Fatalf("unexpected prune command: %v", command)
 			}
 		})
 	}
@@ -123,7 +107,7 @@ func TestTheCallersCancellationIsNotReportedAsADeadline(t *testing.T) {
 }
 
 func TestTheCallersDeadlineIsNotReportedAsTheCallsOwn(t *testing.T) {
-	hangingRestic(t)
+	dockertest.New(t)
 	// An app capture runs inside its maintenance window: when that window
 	// ends first, the upload did not run out of its own two hours.
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
