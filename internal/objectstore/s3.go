@@ -221,48 +221,47 @@ func unsupported(err error) bool {
 	return errors.As(err, &refusal) && (refusal.Status == http.StatusNotImplemented || refusal.Code == "NotImplemented")
 }
 
-type s3Buckets struct {
-	Owner struct {
-		ID string `xml:"ID"`
-	} `xml:"Owner"`
-	Buckets []struct {
-		Name string `xml:"Name"`
-	} `xml:"Buckets>Bucket"`
-}
-
-func (c *s3) list(ctx context.Context) (*s3Buckets, error) {
-	var out s3Buckets
+func (c *s3) list(ctx context.Context) (string, []Bucket, error) {
+	var out struct {
+		XMLName xml.Name `xml:"ListAllMyBucketsResult"`
+		OwnerID string   `xml:"Owner>ID"`
+		Buckets *struct {
+			Entries []struct {
+				Name string `xml:"Name"`
+			} `xml:"Bucket"`
+		} `xml:"Buckets"`
+		ContinuationToken string `xml:"ContinuationToken"`
+	}
 	if err := c.do(ctx, http.MethodGet, "/", nil, &out); err != nil {
-		return nil, fmt.Errorf("list buckets: %w", err)
+		return "", nil, fmt.Errorf("list buckets: %w", err)
 	}
-	return &out, nil
-}
-
-func (c *s3) Account(ctx context.Context) (string, error) {
-	out, err := c.list(ctx)
-	if err != nil {
-		return "", err
+	if strings.TrimSpace(out.OwnerID) == "" {
+		return "", nil, errors.New("list buckets: the store did not identify the account owner")
 	}
-	account := "s3:" + c.base.Host + strings.TrimSuffix(c.base.Path, "/")
-	if out.Owner.ID != "" {
-		account += "#" + out.Owner.ID
+	if out.Buckets == nil || out.ContinuationToken != "" {
+		return "", nil, errors.New("list buckets: the store did not return the complete bucket list")
 	}
-	return account, nil
-}
-
-func (c *s3) Buckets(ctx context.Context) ([]Bucket, error) {
-	out, err := c.list(ctx)
-	if err != nil {
-		return nil, err
-	}
-	buckets := make([]Bucket, 0, len(out.Buckets))
-	for _, b := range out.Buckets {
-		if b.Name == "" {
-			return nil, errors.New("list buckets: a bucket without a name")
+	buckets := make([]Bucket, 0, len(out.Buckets.Entries))
+	for _, b := range out.Buckets.Entries {
+		if strings.TrimSpace(b.Name) == "" {
+			return "", nil, errors.New("list buckets: a bucket without a name")
 		}
 		buckets = append(buckets, Bucket{Name: b.Name})
 	}
-	return buckets, nil
+	return out.OwnerID, buckets, nil
+}
+
+func (c *s3) Account(ctx context.Context) (string, error) {
+	owner, _, err := c.list(ctx)
+	if err != nil {
+		return "", err
+	}
+	return "s3:" + c.base.Host + strings.TrimSuffix(c.base.Path, "/") + "#" + owner, nil
+}
+
+func (c *s3) Buckets(ctx context.Context) ([]Bucket, error) {
+	_, buckets, err := c.list(ctx)
+	return buckets, err
 }
 
 // s3Object is one file version, delete marker or plain object.

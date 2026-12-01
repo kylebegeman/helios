@@ -61,15 +61,17 @@ type fakeObject struct {
 // fakeS3 is a path-style S3 server over a map, checking every signature
 // with the signer under test's own key.
 type fakeS3 struct {
-	t        *testing.T
-	mu       sync.Mutex
-	buckets  map[string][]fakeObject
-	uploads  map[string][]s3Upload
-	region   string
-	versions bool
-	page     int
-	deletes  []string
-	busy     int
+	keyID, key   string
+	bucketAnswer *string
+	t            *testing.T
+	mu           sync.Mutex
+	buckets      map[string][]fakeObject
+	uploads      map[string][]s3Upload
+	region       string
+	versions     bool
+	page         int
+	deletes      []string
+	busy         int
 	// noCancel refuses to cancel an unfinished upload.
 	noCancel bool
 	// sticky answers a deletion with success and keeps the file.
@@ -119,7 +121,7 @@ func (f *fakeS3) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprintf(w, `<Error><Code>AuthorizationHeaderMalformed</Code><Message>wrong region</Message><Region>%s</Region></Error>`, f.region)
 		return
 	}
-	want := sign("id", "secret", f.region, r.Method, r.Host, r.URL.EscapedPath(), canonicalQuery(r.URL.Query()), at)
+	want := sign(f.keyID, f.key, f.region, r.Method, r.Host, r.URL.EscapedPath(), canonicalQuery(r.URL.Query()), at)
 	if r.Header.Get("Authorization") != want {
 		w.WriteHeader(http.StatusForbidden)
 		fmt.Fprint(w, `<Error><Code>SignatureDoesNotMatch</Code><Message>bad signature</Message></Error>`)
@@ -135,6 +137,10 @@ func (f *fakeS3) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	switch {
 	case bucket == "" && r.Method == http.MethodGet:
+		if f.bucketAnswer != nil {
+			fmt.Fprint(w, *f.bucketAnswer)
+			return
+		}
 		names := make([]string, 0, len(f.buckets))
 		for name := range f.buckets {
 			names = append(names, name)
@@ -314,7 +320,7 @@ var removedAt = time.Date(2026, 10, 1, 12, 0, 0, 0, time.UTC)
 func s3Fixture(t *testing.T) (*fakeS3, Store) {
 	t.Helper()
 	old := removedAt.Add(-24 * time.Hour)
-	fake := &fakeS3{t: t, region: "us-east-1", versions: true, page: 2, buckets: map[string][]fakeObject{
+	fake := &fakeS3{t: t, keyID: "id", key: "secret", region: "us-east-1", versions: true, page: 2, buckets: map[string][]fakeObject{
 		// Unique keys, so a page boundary never splits one key's versions:
 		// the fake pages by key alone.
 		"helios-site": {
@@ -1013,5 +1019,54 @@ func TestS3PreservesALateForeignSnapshot(t *testing.T) {
 				t.Fatalf("deletion %+v, error %v, remaining objects %+v", done, err, fake.buckets[bucket.Name])
 			}
 		})
+	}
+}
+
+func TestS3AccountNeedsAnOwnerAcrossCredentialChanges(t *testing.T) {
+	fake, first := s3Fixture(t)
+	endpoint := first.(*s3).base.String()
+	for _, keyID := range []string{"first", "rotated"} {
+		fake.keyID = keyID
+		store, err := New(Config{Kind: "s3", Endpoint: endpoint, KeyID: keyID, Key: fake.key})
+		if err != nil {
+			t.Fatal(err)
+		}
+		answer := `<ListAllMyBucketsResult><Buckets/></ListAllMyBucketsResult>`
+		fake.bucketAnswer = &answer
+		if account, err := store.Account(t.Context()); err == nil || account != "" {
+			t.Errorf("missing owner with %s key gave account %q, error %v", keyID, account, err)
+		}
+		fake.bucketAnswer = nil
+		if account, err := store.Account(t.Context()); err != nil || account != "s3:"+first.(*s3).base.Host+"#owner-1" {
+			t.Errorf("reported owner with %s key gave account %q, error %v", keyID, account, err)
+		}
+	}
+}
+
+func TestS3BucketListingNeedsACompleteAccountResponse(t *testing.T) {
+	const owner = `<Owner><ID>owner-1</ID></Owner>`
+	for name, answer := range map[string]string{
+		"empty body":      "",
+		"wrong root":      `<Error/>`,
+		"missing buckets": `<ListAllMyBucketsResult>` + owner + `</ListAllMyBucketsResult>`,
+		"blank owner":     `<ListAllMyBucketsResult><Owner><ID> </ID></Owner><Buckets/></ListAllMyBucketsResult>`,
+		"missing name":    `<ListAllMyBucketsResult>` + owner + `<Buckets><Bucket/></Buckets></ListAllMyBucketsResult>`,
+		"incomplete page": `<ListAllMyBucketsResult>` + owner + `<Buckets/><ContinuationToken>more</ContinuationToken></ListAllMyBucketsResult>`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			fake, store := s3Fixture(t)
+			fake.bucketAnswer = &answer
+			if id, err := store.Account(t.Context()); err == nil || id != "" {
+				t.Errorf("account %q, error %v", id, err)
+			}
+			if buckets, err := store.Buckets(t.Context()); err == nil || buckets != nil {
+				t.Errorf("buckets %v, error %v", buckets, err)
+			}
+		})
+	}
+	fake, store := s3Fixture(t)
+	clear(fake.buckets)
+	if buckets, err := store.Buckets(t.Context()); err != nil || len(buckets) != 0 {
+		t.Fatalf("empty account: buckets %v, error %v", buckets, err)
 	}
 }
