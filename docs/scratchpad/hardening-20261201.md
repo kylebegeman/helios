@@ -51,3 +51,33 @@ traffic isolation and recoverability as described in SECURITY.md.
 The first make check stopped in two Python fixture deadline tests before Go
 verification. A focused rerun also caught the fake transport being interrupted
 during a non-atomic rewrite of its own JSON state. Both are fixture checks.
+
+## Verified changes through socket authorization
+
+The isolated full check passed through 8b8fd5f (Go packages, vet, formatting,
+ShellCheck and Python fixtures). The earlier deadline and local socket fixture
+failures were corrected in aae6483 and aebadd5. Security test evidence follows.
+
+| Control and priority | Fixture evidence | Commit |
+| --- | --- | --- |
+| Medium, confirmed. Manifest byte and nesting limits on both load and offline check | TestManifestResourceLimitsAtEachEntryPoint | 79cbf3b |
+| Medium, confirmed. CI third-party references are immutable, checkout credentials discarded, workflow permissions read-only | ActionPolicy.test_external_actions_use_full_commits and ci.yml | eab3c2d |
+| High, confirmed. First-use identity and storage recovery output require interactive handling | internal/cli/integration_test.go | 6526c39 |
+| High, confirmed. Enrolled and stored origin-pull CAs must name the route host | TestStoredOriginPullTrustOnlyUsesTheHostsOwnCA | 3f9105f |
+| High, confirmed. Provider records must match the requested DNS name before reconciliation | TestScopedListingChecksEveryReturnedRecordName | f645a78 |
+| High, confirmed. Authenticate the B2 session endpoint before accepting its token | TestB2ValidatesTheStorageEndpointBeforeAcceptingTheSession | 6196fed |
+| High, confirmed. Keep outbound provider and notification calls at configured endpoints | TestPhoneNotificationsRequireTheConfiguredEndpoint and shared redirect policy | bcc5820 |
+| High, confirmed. Check age identity permissions on the same open descriptor used to read | TestAllStoreIdentityReadsRequirePrivatePermissions | b5ff69c |
+| High, confirmed. Check signed webhook body, registered repo and branch, fetched tip and duplicate successful tip | TestAWebhookFetchesTheBranchAndDeploysIt, webhook_lifetime_test.go | 8b8fd5f |
+| High, confirmed. Authorize HTTP reads, plans and runs against the local Unix peer UID | TestSocketHandlerRequiresAnIdentifiedCaller, TestSocketRolesAndGitRequestScope, TestSocketIdentifiesLocalOperator | d55a289 |
+
+The socket permits root and the daemon owner to operate. The Git service account
+can read the version and submit a deploy from its app export with the input
+fields its hook produces. Other UIDs receive no API grant. The service account
+remains trusted to implement its per-key SSH restrictions and attest which
+commit it exported. A Mac peer-credential fixture passed; Linux runtime
+ownership and service configuration require the owner's host-side check.
+
+The lane contains govulncheck but no official vulnerability database snapshot.
+The scan stopped at database initialization. Reachability and dependency upgrade
+decisions remain open until the database is staged.
