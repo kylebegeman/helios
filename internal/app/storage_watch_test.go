@@ -675,8 +675,9 @@ func TestATombstoneWithoutABackupMadeHereDeletesNothing(t *testing.T) {
 	if got := f.tombstone("blog"); len(f.account.deleted) != 0 || got == nil || !strings.Contains(got.Problem, want) {
 		t.Fatalf("deleted %v, tombstone %+v\n%s", f.account.deleted, got, out)
 	}
-	// An empty repository changes nothing: there is still no proof.
-	f.holds("helios-blog")
+	// Even a genuinely empty bucket needs local capture history before
+	// this tombstone can authorize deleting it.
+	f.snapshotRemainder("helios-blog")
 	if _, err := f.run(StoragePurgeKind, StorageAppInput{App: "blog"}); err == nil || !strings.Contains(err.Error(), want) || len(f.account.deleted) != 0 {
 		t.Fatalf("purge without a backup made here: %v, deleted %v", err, f.account.deleted)
 	}
