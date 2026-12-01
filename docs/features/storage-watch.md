@@ -131,19 +131,19 @@ id, apart from how the run ends. So a backup that failed or was abandoned
 after its capture, and a release checkpoint whose release boundary could not
 be recorded, still count for the snapshot they left in the repository. A run
 that is stopped and taken up again may leave more than one, and each counts.
-Such a run stays a failed run with no snapshot everywhere else: `helios
-backups`, restores and drills read nothing from it. Retention reads it for
-one thing: a checkpoint that a failed run left and no release boundary
-records is no longer exempt, because nothing can name it.
+Such a run stays failed in `helios backups`, and restores and drills use
+completed runs. Retention can use its full capture ID to establish ownership.
+A checkpoint that a failed run left without a release boundary can lose
+protection because no rollback can name it.
 
 Nor does the history a machine recovery brings with it. `helios recover`
 copies the source machine's backup runs into this machine's state, and they
 stay that machine's record. While a repository still holds one of the
 source's snapshots, the bucket of an app removed on the recovered machine is
-held, and deleting it is done at the storage provider. Retention forgets
-those snapshots in time; on a store that keeps old versions of a deleted
-file, the forgotten snapshot's file stays listed, and so does the hold,
-unless a lifecycle rule clears old versions. An import made by a release from
+held for review at the storage provider. The recovered machine also leaves
+those snapshots in place during ordinary retention. If the source removes
+one, a store that preserves old object versions can still list its snapshot
+file and keep the hold active. An import made by a release from
 before this rule cannot tell which runs came with it, so no run on record
 when this release first opens the store that started before that import, or
 within a day after it, counts.
@@ -239,9 +239,15 @@ No tombstone is recorded when:
 
 ## The weekly full prune
 
-Every backup forgets old snapshots and then prunes. That prune rewrites at
-most 2 GB, so a backup stays short. A repository with more than that to
-reclaim never caught up.
+Before forgetting anything, Helios checks restic's retention proposal against
+the full snapshot IDs this machine recorded capturing. When restic counts a
+foreign snapshot toward a day, week or month, it may have displaced a local
+restore point. Helios then defers all retention. When restic proposes
+removing a foreign snapshot, Helios leaves it in place and defers pruning.
+Imported, abbreviated and missing capture records all require this care.
+
+After a successful retention decision Helios prunes even if it forgot zero
+snapshots. The ordinary prune rewrites at most 2 GB to keep backups short.
 
 Once a week per repository, the prune after a backup runs without that cap.
 The state store records when it was last attempted, so a week in which no
