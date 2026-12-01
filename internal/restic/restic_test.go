@@ -51,7 +51,9 @@ func TestRunReadsTheOutputAndRemovesTheContainerOnceAfterItExits(t *testing.T) {
 			fake := dockertest.New(t)
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
+			var id string
 			fake.OnCreate = func(c dockertest.Container) {
+				id = c.ID
 				fake.Update(c.Name, func(c *dockertest.Container) {
 					c.Logs = summary
 					if !cancelled {
@@ -91,7 +93,12 @@ func TestRunReadsTheOutputAndRemovesTheContainerOnceAfterItExits(t *testing.T) {
 				t.Fatalf("the container was removed %d times: %v", deletes, fake.Calls())
 			}
 			poll := fake.Last(func(c string) bool { return strings.Contains(c, "/containers/") && strings.HasSuffix(c, "/json") })
-			logs := fake.Last(func(c string) bool { return strings.HasSuffix(c, "/logs") })
+			// Names can be reused. Read the output from the same container
+			// whose ownership was inspected and which is about to be removed.
+			logs := fake.Last(func(c string) bool { return c == "GET /containers/"+id+"/logs" })
+			if logs < 0 {
+				t.Fatalf("the validated helper ID was not used to read its output: %v", fake.Calls())
+			}
 			removal := fake.Last(func(c string) bool { return strings.HasPrefix(c, "DELETE ") })
 			if !(poll < logs && logs < removal) {
 				t.Fatalf("output read and removal must follow the last poll: %v", fake.Calls())
