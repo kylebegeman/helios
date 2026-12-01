@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -181,21 +182,44 @@ func sumFor(sums, asset string) (string, error) {
 
 var errNotPublished = errors.New("not published")
 
-func open(ctx context.Context, url string) (io.ReadCloser, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+// GitHub serves release downloads from a separate asset origin. Check every
+// hop before following it, including redirects from the asset server.
+func releaseRedirect(next *http.Request, via []*http.Request) error {
+	first := via[0].URL
+	if len(via) >= 10 || next.URL.User != nil {
+		return errors.New("invalid release redirect")
+	}
+	if next.URL.Scheme == first.Scheme && strings.EqualFold(next.URL.Host, first.Host) {
+		return nil
+	}
+	if first.Scheme == "https" && first.Host == "github.com" && next.URL.Scheme == "https" {
+		switch next.URL.Host {
+		case "release-assets.githubusercontent.com", "objects.githubusercontent.com", "github-releases.githubusercontent.com":
+			return nil
+		}
+	}
+	return errors.New("release download redirected outside its distribution origins")
+}
+
+func open(ctx context.Context, location string) (io.ReadCloser, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, location, nil)
 	if err != nil {
 		return nil, err
 	}
-	resp, err := (&http.Client{Timeout: 10 * time.Minute}).Do(req)
+	resp, err := (&http.Client{Timeout: 10 * time.Minute, CheckRedirect: releaseRedirect}).Do(req)
 	if err != nil {
+		var requestError *url.Error
+		if errors.As(err, &requestError) {
+			return nil, requestError.Err
+		}
 		return nil, err
 	}
 	if resp.StatusCode != http.StatusOK {
 		resp.Body.Close()
 		if resp.StatusCode == http.StatusNotFound {
-			return nil, fmt.Errorf("%w at %s", errNotPublished, url)
+			return nil, fmt.Errorf("%w at %s", errNotPublished, location)
 		}
-		return nil, fmt.Errorf("%s answered %s", url, resp.Status)
+		return nil, fmt.Errorf("%s answered %s", location, http.StatusText(resp.StatusCode))
 	}
 	return resp.Body, nil
 }

@@ -317,3 +317,23 @@ func TestAPinnedChecksumStillNamesTheReleaseKeyThatSignedIt(t *testing.T) {
 		t.Fatalf("want signed by %s, got %+v", signer, d)
 	}
 }
+
+func TestReleaseDownloadStaysAtItsExpectedOrigin(t *testing.T) {
+	var otherRequests atomic.Int32
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		otherRequests.Add(1)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer other.Close()
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, other.URL, http.StatusFound)
+	}))
+	defer origin.Close()
+	body, err := open(context.Background(), origin.URL)
+	if body != nil {
+		body.Close()
+	}
+	if err == nil || otherRequests.Load() != 0 {
+		t.Fatal("release request must stay at an approved origin")
+	}
+}
