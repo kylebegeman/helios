@@ -10,7 +10,7 @@ during local work. A command's `--plan` may fetch source or inspect the host.
 | Daemon API, journal, operation approval or upgrades | [Compatibility and upgrades](../features/compatibility.md) | `internal/api`, `internal/kernel`, `internal/daemon/daemon.go`, `internal/state`, `internal/host` |
 | Manifests, validation, workloads and schema | [Manifest editor schema](../../schema/README.md), [manifest examples](../../README.md#an-apps-manifest) | `internal/manifest`, `cmd/helios-schema`, `lane/fixtures` |
 | Git push, webhook, preview or source capture | [Approved deployment sources](../features/deployment-sources.md) | `internal/gitdeploy`, `internal/app/deploy_source.go`, `internal/cli/preview.go` |
-| Edge, routes, DNS, origin pulls or firewall | [Origin pulls](../../README.md#authenticated-origin-pulls), [security policy](../../SECURITY.md) | `internal/edge`, `internal/dns`, `internal/cloudflare`, `internal/host/webguard.go` |
+| Edge, routes, DNS, origin pulls or firewall | [Route sign-in](../../README.md#a-sign-in-in-front-of-a-route), [origin pulls](../../README.md#authenticated-origin-pulls), [security policy](../../SECURITY.md) | `internal/edge`, `internal/dns`, `internal/cloudflare`, `internal/host/webguard.go` |
 | Secrets, storage credentials or other integrations | [Secrets](../../README.md#secrets) | `internal/secrets`, `internal/integration`, `internal/objectstore`, `internal/mail` |
 | Backups, restores, storage, moves and rollback | [Machine recovery](../features/machine-recovery.md), [storage watch](../features/storage-watch.md), [safe moves](../features/safe-moves.md), [release safety](../features/release-safety.md) | `internal/restic`, `internal/app`, `internal/state` |
 | Exec, one-off jobs and cron | [Command reference](../../README.md#commands) | `internal/cli/exec.go`, `internal/app/jobs.go`, `internal/daemon/schedule.go`, `internal/docker` |
@@ -48,3 +48,10 @@ For a new command, inspect `internal/cli` and its callees before choosing a
 fixture. The offline manifest check above omits `--host`. Release downloads,
 host setup, remote targets, daemon recovery on Linux and netfilter enforcement
 are checked from source or through fakes here.
+
+For a static app with a protected route, the bundled site exercises an ordinary
+public route. Check a sanitized local copy of the app directory to validate
+its own manifest and files. Run
+`lane/check-macos.sh go test ./internal/edge -run 'Guard'` to check the generated
+authorization rules against fixtures. The operator verifies the deployed
+version, active edge configuration and actual access decisions on the host.
