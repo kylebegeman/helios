@@ -18,8 +18,15 @@ make linux   # bin/helios-linux-amd64 for the machines
 ```
 
 CI runs `make check` and cross-builds for linux/amd64 and darwin/arm64 on
-pushes to `next` and on pull requests. The default tests use temporary SQLite
-stores, local Git repositories, Unix sockets and loopback HTTP fixtures.
+pushes to `next` and on pull requests. Separate CI jobs use a pinned
+`govulncheck` against the official Go vulnerability database for every
+published Linux and macOS architecture. The logs record the scanner, Go
+version and database update date. Release review requires all four jobs to
+pass on the candidate source. A reachable advisory or scanner error blocks
+that release. The offline `make check` runs independently of these jobs.
+
+The default tests use temporary SQLite stores, local Git repositories, Unix
+sockets and loopback HTTP fixtures.
 Use the [isolated Mac recipe](docs/llm/START_HERE.md#local-verification)
 to keep host resources and external services out of local checks. Operational behavior is proven on a disposable Linux machine. Provisioning
 is separate from running proofs, and no proof assumes the historical
