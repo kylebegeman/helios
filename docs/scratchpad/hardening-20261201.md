@@ -5,6 +5,12 @@ Local review of branch `burn/hardening-20261201`, starting at `ddd30c0` on
 the Mac, disposable files and fixture providers. Live infrastructure, release
 artifacts and publication are outside its scope.
 
+The branch is waiting for review. The final isolated Mac check passed 108
+Python fixtures and all 28 Go packages with tests, plus vet, formatting and
+shell checks. Darwin/arm64 and Linux/amd64 builds passed. The release decision
+still needs an offline advisory scan and the host checks listed under
+[Needs Kyle](#proposals-and-needs-kyle).
+
 ## Agent documentation
 
 Read the command entrypoints, CLI routing, daemon registry, edge admin client,
@@ -297,3 +303,31 @@ The provider's final emptiness check and bucket delete are separate requests;
 the two production providers' semantics and retained-storage cost are owner
 decisions. The VM proof harness also constructs its own SSH options. Review its
 known-hosts paths with the owner if a guest lane path contains special characters.
+
+### Verification at handoff
+
+- `lane/check-macos.sh make check` exited 0. Its run used the final production
+  sources at a3caed2 and the startup fixture correction in 0fbd95d. All 108
+  Python fixtures passed, as did formatting, vet and the 28 Go packages with
+  tests. ShellCheck was installed. The capture is in
+  `$LOOM_LANE_TMP/helios-final-check.paV2CE`.
+- The preceding integration run caught the machine recovery comparison test
+  while its implementation was in progress and a startup fixture that stopped
+  waiting for cleanup before the server's own shutdown budget elapsed. The test
+  now joins the server before releasing its store and notification socket. It
+  passed twice independently and in the full check. Retention timeout, retry
+  and cleanup fixtures also passed three times after c4fc0c4.
+- `make build`, the built binary's version command and the bundled offline site
+  check passed through the same wrapper. The site returned `valid: true`. The
+  final Linux/amd64 CGO-disabled cross-build passed. Package tests used the
+  Docker and provider fakes. The review did not run the optional real Docker
+  test, a Linux guest, netfilter, real provider calls, SSH connections or a release.
+- Public-provider and release trust configuration, DNS, mesh, real container
+  isolation and actual edge enforcement require host-side confirmation.
+  The explicit checksum path in the standalone installer remains a proposal.
+  No Go module upgrade was applied. Advisory reachability is open pending the
+  database described above.
+- The review branch and the five delegated documentation, provider, runtime,
+  notification and restore worktrees retain their commits for local review.
+  The recovery follow-up intentionally keeps inventory verification for full
+  snapshot IDs. Review both branches together before selecting release commits.
