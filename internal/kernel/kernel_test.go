@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/kylebegeman/helios/internal/state"
@@ -411,47 +412,62 @@ func (d leaseRecoveryPlan) Plan(ctx context.Context, _ json.RawMessage) (*Plan, 
 	}}}}, nil
 }
 func TestRecoveryRenewsLeaseWhilePlanningAndCompensating(t *testing.T) {
+	const ttl = 60 * time.Millisecond
 	for _, phase := range []string{"plan", "undo"} {
 		t.Run(phase, func(t *testing.T) {
-			store := newStore(t)
-			reg := Registry{}
-			reg.Add(leaseRecoveryPlan{})
-			first := New(store, reg, "first", WithClock(func() time.Time { return time.Now().Add(-time.Hour) }))
-			first.crashAfterStep = func(int) bool { return true }
-			if _, err := first.Run(context.Background(), "test.lease-recovery", nil, func(Event) {}); !errors.Is(err, errCrashed) {
-				t.Fatal(err)
-			}
-			ops, err := store.List(context.Background(), 1)
-			if err != nil || len(ops) != 1 {
-				t.Fatalf("operations: %v %v", ops, err)
-			}
-			id := ops[0].ID
-			var claimErr error
-			wait := func(ctx context.Context) error {
-				timer := time.NewTimer(150 * time.Millisecond)
-				defer timer.Stop()
-				select {
-				case <-ctx.Done():
-					return ctx.Err()
-				case <-timer.C:
+			synctest.Test(t, func(t *testing.T) {
+				store := newStore(t)
+				competitor, err := state.Open(store.Path())
+				if err != nil {
+					t.Fatal(err)
 				}
-				_, claimErr = store.Claim(ctx, id, "competitor", time.Now(), time.Now().Add(time.Hour))
-				return nil
-			}
-			d := leaseRecoveryPlan{}
-			if phase == "plan" {
-				d.planWait = wait
-			} else {
-				d.undoWait = wait
-			}
-			reg.Add(d)
-			later := New(store, reg, "later", WithLeaseTTL(60*time.Millisecond))
-			if n, err := later.Recover(context.Background(), func(Event) {}); err != nil || n != 1 {
-				t.Fatalf("recover: %d %v", n, err)
-			}
-			if !errors.Is(claimErr, state.ErrLeased) {
-				t.Fatalf("recovery lost its lease during %s: %v", phase, claimErr)
-			}
+				defer competitor.Close()
+
+				reg := Registry{}
+				reg.Add(leaseRecoveryPlan{})
+				first := New(store, reg, "first", WithClock(func() time.Time { return time.Now().Add(-time.Hour) }))
+				first.crashAfterStep = func(int) bool { return true }
+				if _, err := first.Run(t.Context(), "test.lease-recovery", nil, func(Event) {}); !errors.Is(err, errCrashed) {
+					t.Fatal(err)
+				}
+				ops, err := store.List(t.Context(), 1)
+				if err != nil || len(ops) != 1 {
+					t.Fatalf("operations: %v %v", ops, err)
+				}
+				id := ops[0].ID
+				checks := 0
+				wait := func(ctx context.Context) error {
+					// Probe between heartbeat ticks in two successive lease periods.
+					// Virtual time lets each earlier renewal finish its SQLite
+					// write even when the host is slow.
+					for range 2 {
+						if err := sleep(ctx, ttl+ttl/4); err != nil {
+							return err
+						}
+						now := time.Now()
+						_, err := competitor.Claim(ctx, id, "competitor", now, now.Add(ttl))
+						if !errors.Is(err, state.ErrLeased) {
+							t.Fatalf("competing claim during %s returned %v, want an existing lease", phase, err)
+						}
+						checks++
+					}
+					return nil
+				}
+				d := leaseRecoveryPlan{}
+				if phase == "plan" {
+					d.planWait = wait
+				} else {
+					d.undoWait = wait
+				}
+				reg.Add(d)
+				later := New(store, reg, "later", WithLeaseTTL(ttl))
+				if n, err := later.Recover(t.Context(), func(Event) {}); err != nil || n != 1 {
+					t.Fatalf("recover: %d %v", n, err)
+				}
+				if checks != 2 {
+					t.Fatalf("recovery made %d competing claims during %s, want 2", checks, phase)
+				}
+			})
 		})
 	}
 }
