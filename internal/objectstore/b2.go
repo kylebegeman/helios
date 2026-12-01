@@ -75,6 +75,9 @@ func (c *b2) authorize(ctx context.Context) error {
 	if out.AccountID == "" || out.Token == "" || !c.validStorageURL(api) {
 		return errors.New("authorize with Backblaze: the answer names no account, token or API address")
 	}
+	if c.account != "" && out.AccountID != c.account {
+		return errors.New("authorize with Backblaze: the renewed session names a different account")
+	}
 	c.account, c.token, c.api = out.AccountID, out.Token, api
 	return nil
 }
@@ -194,29 +197,43 @@ func (c *b2) Buckets(ctx context.Context) ([]Bucket, error) {
 	}
 	var out struct {
 		Buckets []struct {
-			ID   string `json:"bucketId"`
-			Name string `json:"bucketName"`
+			AccountID string `json:"accountId"`
+			ID        string `json:"bucketId"`
+			Name      string `json:"bucketName"`
 		} `json:"buckets"`
 	}
 	if err := c.call(ctx, "b2_list_buckets", map[string]any{"accountId": c.account}, &out); err != nil {
 		return nil, err
 	}
+	if out.Buckets == nil {
+		return nil, errors.New("b2_list_buckets: missing bucket listing")
+	}
 	buckets := make([]Bucket, 0, len(out.Buckets))
+	ids, names := map[string]bool{}, map[string]bool{}
 	for _, b := range out.Buckets {
+		if b.AccountID != c.account {
+			return nil, errors.New("b2_list_buckets: bucket does not identify the requested account")
+		}
 		if b.ID == "" || b.Name == "" {
 			return nil, errors.New("b2_list_buckets: a bucket without a name or an id")
 		}
+		if ids[b.ID] || names[b.Name] {
+			return nil, errors.New("b2_list_buckets: duplicate bucket name or id")
+		}
+		ids[b.ID], names[b.Name] = true, true
 		buckets = append(buckets, Bucket{Name: b.Name, ID: b.ID})
 	}
 	return buckets, nil
 }
 
 type b2File struct {
-	ID       string `json:"fileId"`
-	Name     string `json:"fileName"`
-	Action   string `json:"action"`
-	Length   b2Int  `json:"contentLength"`
-	Uploaded b2Int  `json:"uploadTimestamp"`
+	AccountID string `json:"accountId"`
+	BucketID  string `json:"bucketId"`
+	ID        string `json:"fileId"`
+	Name      string `json:"fileName"`
+	Action    string `json:"action"`
+	Length    b2Int  `json:"contentLength"`
+	Uploaded  b2Int  `json:"uploadTimestamp"`
 }
 
 // versions walks every file version in a bucket: uploads, hide markers and
@@ -234,6 +251,16 @@ func (c *b2) versions(ctx context.Context, b Bucket, each func([]b2File) error) 
 		}
 		if err := c.call(ctx, "b2_list_file_versions", in, &out); err != nil {
 			return err
+		}
+		if out.Files == nil {
+			return errors.New("b2_list_file_versions: missing file listing")
+		}
+		// A delete identifies a version by name and ID alone. Require the
+		// listing to bind every version to this bucket before using the page.
+		for _, f := range out.Files {
+			if f.AccountID != c.account || f.BucketID != b.ID || f.ID == "" || f.Name == "" {
+				return errors.New("b2_list_file_versions: version does not identify a file in the requested bucket and account")
+			}
 		}
 		if err := each(out.Files); err != nil {
 			return err
@@ -296,9 +323,6 @@ func (c *b2) DeleteBucket(ctx context.Context, b Bucket, check Check) (Deleted, 
 			return err
 		}
 		for _, f := range files {
-			if f.ID == "" {
-				continue // a folder entry, which a listing without a delimiter never returns
-			}
 			err := c.call(ctx, "b2_delete_file_version", map[string]any{"fileName": f.Name, "fileId": f.ID}, nil)
 			var refusal *APIError
 			if errors.As(err, &refusal) && refusal.Code == "file_not_present" {

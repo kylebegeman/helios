@@ -95,7 +95,7 @@ func (f *fakeB2) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			f.fail(w, http.StatusBadRequest, "bad_request")
 			return
 		}
-		var out []map[string]any
+		out := make([]map[string]any, 0, len(f.buckets))
 		for id, name := range f.buckets {
 			out = append(out, map[string]any{"accountId": "acct-1", "bucketId": id, "bucketName": name, "bucketType": "allPrivate"})
 		}
@@ -119,11 +119,12 @@ func (f *fakeB2) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		end := min(start+f.page, len(sorted))
-		var out []map[string]any
+		out := make([]map[string]any, 0, end-start)
 		for _, file := range sorted[start:end] {
 			// Backblaze's own examples quote these integers; the schema
 			// says they are numbers. The client reads both.
-			out = append(out, map[string]any{"fileId": file.id, "fileName": file.name, "action": file.action,
+			out = append(out, map[string]any{"accountId": "acct-1", "bucketId": in.BucketID,
+				"fileId": file.id, "fileName": file.name, "action": file.action,
 				"contentLength": file.size, "uploadTimestamp": fmt.Sprint(file.at.UnixMilli())})
 		}
 		answer := map[string]any{"files": out, "nextFileName": nil, "nextFileId": nil}
