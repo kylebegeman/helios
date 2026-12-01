@@ -1088,21 +1088,27 @@ func firstLine(s string) string {
 
 // dumpDatabase writes an app's database as a pg_dump custom-format file.
 func dumpDatabase(ctx context.Context, e *docker.Engine, p pgService, path string) (int64, error) {
-	f, err := os.OpenFile(path+".tmp", os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	f, err := os.CreateTemp(filepath.Dir(path), ".pg-dump-*")
 	if err != nil {
 		return 0, err
 	}
-	stderr, err := e.ExecToEnv(ctx, p.Container, map[string]string{"PGPASSWORD": p.Password}, f, "pg_dump", "-Fc", "-h", "127.0.0.1", "-U", p.User, "-d", p.Database)
-	f.Close()
-	if err != nil {
-		_ = os.Remove(path + ".tmp")
-		return 0, fmt.Errorf("pg_dump: %w\n%s", err, tail(stderr, 3))
+	defer os.Remove(f.Name())
+	stderr, dumpErr := e.ExecToEnv(ctx, p.Container, map[string]string{"PGPASSWORD": p.Password}, f, "pg_dump", "-Fc", "-h", "127.0.0.1", "-U", p.User, "-d", p.Database)
+	closeErr := f.Close()
+	if dumpErr != nil {
+		return 0, fmt.Errorf("pg_dump: %w\n%s", dumpErr, tail(stderr, 3))
 	}
-	if err := os.Rename(path+".tmp", path); err != nil {
+	if closeErr != nil {
+		return 0, closeErr
+	}
+	info, err := os.Stat(f.Name())
+	if err != nil {
 		return 0, err
 	}
-	info, err := os.Stat(path)
-	if err != nil {
+	if info.Size() == 0 {
+		return 0, errors.New("pg_dump produced an empty archive")
+	}
+	if err := os.Rename(f.Name(), path); err != nil {
 		return 0, err
 	}
 	return info.Size(), nil
