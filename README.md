@@ -86,9 +86,11 @@ helios integration set email        # SMTP, for alerts
 helios integration set pushover     # or ntfy: alerts that reach a phone
 helios integration set loom_webhook # a Loom thread per critical incident
 
-mkdir my-app && cd my-app
-helios init my-app --host app.example.com  # write a starting helios.yaml
-helios deploy .                     # build, check, switch the edge
+mkdir -p my-app/public && cd my-app
+echo '<h1>Hello from Helios</h1>' > public/index.html
+helios init my-app --kind static --host app.example.com
+helios check .                      # validate the manifest and site files
+helios deploy .                     # deploy the site and switch the edge
 helios status                       # health, traffic, errors, backups
 
 helios launch https://github.com/you/site --host site.example.com  # or from a repository
