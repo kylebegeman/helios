@@ -993,7 +993,10 @@ Before restoring app data, import the original secrets used by the revision
 that made the snapshot. Each new app backup keeps a private comparison of
 that revision's application and service credentials inside the encrypted
 snapshot. Restore checks the destination values before restoring volumes or a
-database and checks again on resume. The destination can use a different
+database and checks again on resume. Someone with the encrypted snapshot's
+metadata and backup password can test guesses about weak application secrets.
+Each guess costs 600,000 PBKDF2-HMAC-SHA256 iterations. Both hosts need the
+updated reader and writer for this verification. The destination can use a different
 local secret version number. Helios can rebuild manifest literals, derived
 values and the conventional database URL from matching inputs.
 

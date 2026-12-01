@@ -2,6 +2,7 @@ package app
 
 import (
 	"crypto/hmac"
+	"crypto/pbkdf2"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -20,7 +21,7 @@ import (
 // public move handoff retain their existing revision metadata.
 type appSnapshotMetadata struct {
 	appBackupProvenance
-	SecretMAC string `json:"restore_secrets_hmac_sha256_v1,omitempty"`
+	SecretMAC string `json:"restore_keys_mac,omitempty"`
 }
 
 // Include the values that can reach app data, including overrides of generated
@@ -59,22 +60,28 @@ func snapshotSecretMAC(p appBackupProvenance, names []string, values map[string]
 	if password == "" {
 		return nil, errors.New("the snapshot needs its original storage backup password to verify application secrets")
 	}
-	mac := hmac.New(sha256.New, []byte(password))
-	mac.Write([]byte("helios/app-snapshot/restore-secrets/v1\x00"))
-	enc := json.NewEncoder(mac)
-	if err := enc.Encode(p); err != nil {
-		return nil, err
-	}
+	selected := make(map[string]string, len(names))
 	for _, name := range names {
-		value, ok := values[name]
-		if !ok {
+		value := values[name]
+		if value == "" {
 			return nil, fmt.Errorf("%s's original secret %s is missing", p.App, name)
 		}
-		if err := enc.Encode([2]string{name, value}); err != nil {
-			return nil, err
-		}
+		selected[name] = value
 	}
-	return mac.Sum(nil), nil
+	mac := hmac.New(sha256.New, []byte(password))
+	if err := json.NewEncoder(mac).Encode(selected); err != nil {
+		return nil, err
+	}
+	metadata, err := json.Marshal(p)
+	if err != nil {
+		return nil, err
+	}
+	salt := append([]byte("helios app restore keys v1\x00"), metadata...)
+	// This work factor and the canonical JSON above form the portable v1
+	// format. A repository reader who knows all but one value still has
+	// to pay this cost for each guess at the missing credential.
+	const iterations = 600_000
+	return pbkdf2.Key(sha256.New, string(mac.Sum(nil)), salt, iterations, sha256.Size)
 }
 
 // restoreSecretValues only rebuilds deterministic values. The database and
@@ -102,7 +109,12 @@ func restoreSecretValues(m *manifest.Manifest, current map[string]string) (map[s
 		if err != nil {
 			return nil, fmt.Errorf("rebuilding original secrets for %s: %w", m.App, err)
 		}
-		maps.Copy(values, derived)
+		for name, value := range derived {
+			if old, ok := values[name]; ok && old != value {
+				return nil, fmt.Errorf("restore %s's original secrets: %s differs from its derived value", m.App, name)
+			}
+			values[name] = value
+		}
 	}
 	return values, nil
 }

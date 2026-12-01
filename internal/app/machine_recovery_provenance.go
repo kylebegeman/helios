@@ -99,6 +99,10 @@ func writeAppBackupProvenance(dir string, rev state.Revision, captured time.Time
 		if err != nil {
 			return err
 		}
+		values, err = restoreSecretValues(&m, values)
+		if err != nil {
+			return err
+		}
 		mac, err := snapshotSecretMAC(p, names, values, password)
 		if err != nil {
 			return err

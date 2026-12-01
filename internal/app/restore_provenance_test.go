@@ -149,6 +149,11 @@ func TestRestoreComparesServiceCredentialsAndRebuiltDerivedValues(t *testing.T) 
 	if err := writeAppBackupProvenance(x.staging, rev, time.Now(), source, "same-backup-password"); err != nil {
 		t.Fatal(err)
 	}
+	// The ordinary fixture already holds a value for ENCRYPTION_KEY. In
+	// this manifest it is derived, so test both absence and a stale value.
+	if _, err := x.r.Secrets.Remove(m.App, "ENCRYPTION_KEY"); err != nil {
+		t.Fatal(err)
+	}
 	for name, value := range base {
 		if _, err := x.r.Secrets.Set(m.App, name, value); err != nil {
 			t.Fatal(err)
@@ -158,7 +163,7 @@ func TestRestoreComparesServiceCredentialsAndRebuiltDerivedValues(t *testing.T) 
 	if err != nil || values["DSN"] != sourceValues["DSN"] || values["ENCRYPTION_KEY"] != sourceValues["ENCRYPTION_KEY"] {
 		t.Fatalf("database initialization did not receive verified derived values: %v", err)
 	}
-	for _, name := range []string{"TOKEN", "EXTERNAL", postgresPasswordName, ObjectsPasswordName, ObjectsUserName, "MODE", DatabaseURLName} {
+	for _, name := range []string{"TOKEN", "EXTERNAL", postgresPasswordName, ObjectsPasswordName, ObjectsUserName, "MODE", DatabaseURLName, "ENCRYPTION_KEY"} {
 		if _, err := x.r.Secrets.Set(m.App, name, "other-fixture"); err != nil {
 			t.Fatal(err)
 		}
