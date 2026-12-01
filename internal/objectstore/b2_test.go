@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -337,5 +338,20 @@ func TestB2DeletesNothingFromABucketItsCheckRefuses(t *testing.T) {
 	}
 	if seen["config"] != 3 {
 		t.Fatalf("config was asked about %d times, want once to examine, once to read and once to delete: %v", seen["config"], seen)
+	}
+}
+
+func TestB2PreservesALateForeignSnapshot(t *testing.T) {
+	fake, store := b2Fixture(t)
+	bucket := Bucket{Name: "helios-site", ID: "b-site"}
+	late := fakeB2File{id: "late-upload", name: "snapshots/foreign", action: "upload", at: removedAt}
+	check := lateSnapshotCheck(late.name, func() {
+		fake.mu.Lock()
+		defer fake.mu.Unlock()
+		fake.files[bucket.ID] = append(fake.files[bucket.ID], late)
+	})
+	done, err := store.DeleteBucket(t.Context(), bucket, check)
+	if !errors.Is(err, errForeignSnapshot) || done.Bucket || !slices.Contains(fake.files[bucket.ID], late) {
+		t.Fatalf("deletion %+v, error %v, remaining versions %+v", done, err, fake.files[bucket.ID])
 	}
 }

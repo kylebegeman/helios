@@ -301,8 +301,9 @@ func TestARemovedAppsBucketIsDeletedOnlyAfterThirtyDays(t *testing.T) {
 		t.Fatalf("after the first sweep: %+v", got)
 	}
 
-	// One minute short of thirty days.
-	f.now = removedAt.Add(BucketExpiry - time.Minute)
+	// The contract is thirty days, including the instant the sweep becomes due.
+	const thirtyDays = 30 * 24 * time.Hour
+	f.now = removedAt.Add(thirtyDays - time.Nanosecond)
 	out, err := f.sweep()
 	if err != nil {
 		t.Fatal(err, out)
@@ -311,8 +312,8 @@ func TestARemovedAppsBucketIsDeletedOnlyAfterThirtyDays(t *testing.T) {
 		t.Fatalf("deleted before its 30 days: %v\n%s", f.account.deleted, out)
 	}
 
-	// Thirty days to the minute.
-	f.now = removedAt.Add(BucketExpiry)
+	// Exactly thirty days.
+	f.now = removedAt.Add(thirtyDays)
 	out, err = f.sweep()
 	if err != nil {
 		t.Fatal(err, out)
@@ -1263,4 +1264,62 @@ func TestAKeptBucketsRecordIsOnlyEverAnUnfinishedDeletion(t *testing.T) {
 			t.Fatalf("%v, problem %q\n%s", err, f.tombstone("blog").Problem, out)
 		}
 	})
+}
+
+func TestTheStorageWatchUsesTheWholeBucketAndAccountIdentity(t *testing.T) {
+	ctx := context.Background()
+	for _, cause := range []string{"longer bucket name", "longer account name", "too short snapshot ID"} {
+		t.Run(cause, func(t *testing.T) {
+			f := newStorageFixture(t)
+			app, bucket, account := "blog", "helios-blog", f.account.id
+			snapshot := snapshotOf("vps", app)
+			recorded := snapshot
+			switch cause {
+			case "longer bucket name":
+				// Removing blog under the former prefix "helios-blog-archive"
+				// produced a name starting with today's full bucket name.
+				bucket = "helios-blog-archive-blog"
+			case "longer account name":
+				f.account.id += "-archive"
+			case "too short snapshot ID":
+				recorded = snapshot[:7]
+			}
+			f.ran(app, state.BackupRunBackup, recorded)
+			if err := f.store.RemoveAppLeavingTombstone(ctx, app, bucket, account, storageDay); err != nil {
+				t.Fatal(err)
+			}
+			f.bucket(bucket, 100, storageDay)
+			f.holds(bucket, snapshot)
+			f.now = storageDay.Add(31 * 24 * time.Hour)
+			if out, err := f.sweep(); err != nil {
+				t.Fatal(err, out)
+			}
+			checkHeld := func() {
+				t.Helper()
+				left := f.account.buckets[bucket]
+				hold := f.tombstone(app)
+				if left == nil || !slices.Equal(left.keys, repository(snapshot)) || hold == nil || hold.Problem == "" {
+					t.Fatalf("bucket %s after ownership check: %+v, tombstone %+v", bucket, left, hold)
+				}
+			}
+			checkHeld()
+			if _, err := f.run(StoragePurgeKind, StorageAppInput{App: app}); err == nil {
+				t.Fatal("manual purge authorized the bucket")
+			}
+			checkHeld()
+		})
+	}
+}
+
+func TestTheStorageWatchReportsOnlyTheExactPrefixNamespace(t *testing.T) {
+	f := newStorageFixture(t)
+	f.bucket("helios-external", 10, storageDay)
+	f.bucket("heliostat-external", 20, storageDay)
+	if out, err := f.sweep(); err != nil {
+		t.Fatal(err, out)
+	}
+	samples, err := f.store.StorageSamples(context.Background(), time.Time{})
+	if err != nil || len(samples) != 1 || samples[0].Bucket != "helios-external" || samples[0].Kind != state.StorageForeign {
+		t.Fatalf("samples = %+v, error = %v", samples, err)
+	}
 }

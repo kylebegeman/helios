@@ -7,8 +7,10 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	"github.com/kylebegeman/helios/internal/docker"
 	"github.com/kylebegeman/helios/internal/docker/dockertest"
 	"github.com/kylebegeman/helios/internal/kernel"
 	"github.com/kylebegeman/helios/internal/manifest"
@@ -314,6 +316,69 @@ func TestACompletedReleasesCheckpointAgesOutAndRollbackRefusesItFirst(t *testing
 		if !strings.Contains(err.Error(), want) {
 			t.Fatalf("refusal does not say %q: %v", want, err)
 		}
+	}
+}
+
+// Run the production rollback planner and retention rule at the same instant.
+func TestCompletedCheckpointAgeBoundaries(t *testing.T) {
+	const day = 24 * time.Hour
+	for _, tc := range []struct {
+		age              time.Duration
+		rollback, forget bool
+	}{
+		{30*day - time.Nanosecond, true, false},
+		{30 * day, true, false},
+		{30*day + time.Nanosecond, false, false},
+		{31 * day, false, false},
+		{31*day + time.Nanosecond, false, true},
+	} {
+		t.Run(tc.age.String(), func(t *testing.T) {
+			var rule func(restic.Snapshot) bool
+			synctest.Test(t, func(t *testing.T) {
+				s := newCheckpointScenario(t)
+				// Start the release now, one hour after the earlier revision.
+				s.boundary(t, "new-rev", "old-rev", checkpointA, time.Hour, state.ReleaseCompleted)
+				time.Sleep(tc.age)
+				raw, err := json.Marshal(RollbackInput{App: s.m.App, RestoreData: checkpointA})
+				if err != nil {
+					t.Fatal(err)
+				}
+				plan, err := s.rollback.Plan(t.Context(), raw)
+				if tc.rollback {
+					if err != nil || plan == nil || len(plan.Steps) == 0 || plan.Steps[0].Name != "restore-release-checkpoint" {
+						t.Fatalf("rollback did not plan the checkpoint restore: %v", err)
+					}
+				} else if err == nil || !strings.Contains(err.Error(), "more than 30 days") {
+					t.Fatalf("rollback did not refuse the aged checkpoint: %v", err)
+				}
+				rule, err = releaseCheckpointRule(t.Context(), s.store, s.m.App)
+				if err != nil {
+					t.Fatal(err)
+				}
+			})
+
+			// The ordinary snapshot makes every dry run lead to a real forget.
+			// Inspect the IDs the fake restic backend actually receives.
+			dryRun := `[{"remove":[{"id":"` + checkpointB + `","tags":["bedrock"]},{"id":"` + checkpointA + `","tags":["bedrock","bedrock-release-checkpoint"]}]}]`
+			commands := resticRuns(t, restic.Summary{}, dryRun, nil)
+			engine, err := docker.Connect(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer engine.Close()
+			repo := restic.Runner{Engine: engine, Owner: "site"}
+			if _, err := repo.Forget(t.Context(), "site", restic.Keep{Daily: 1}, rule); err != nil {
+				t.Fatal(err)
+			}
+			want := []string{"forget", "--json", checkpointB}
+			if tc.forget {
+				want = append(want, checkpointA)
+			}
+			forgets := commandsNamed(*commands, "forget")
+			if len(forgets) != 2 || !slices.Equal(forgets[1], want) {
+				t.Fatalf("forget commands %v, want final command %v", forgets, want)
+			}
+		})
 	}
 }
 

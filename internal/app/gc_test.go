@@ -329,3 +329,23 @@ func TestGCTrimsFailedDeploymentsBeforeAnAppEverBecomesActive(t *testing.T) {
 		t.Fatal("GC kept the oldest failed deployment")
 	}
 }
+
+func TestGarbageCollectionPreservesForeignOwnerLabelsWithTheSamePrefix(t *testing.T) {
+	store := releaseTestStore(t)
+	fake := dockertest.New(t)
+	owned := imageLabels("site", "web", "old")
+	foreign := imageLabels("site", "web", "old")
+	foreign[docker.LabelOwner] = docker.OwnerValue + "-external"
+	fake.Add(dockertest.Container{Name: "own-retired", Labels: owned})
+	fake.Add(dockertest.Container{Name: "external-retired", Labels: foreign})
+	imageExists := gcImageFixture(t, fake, map[string]map[string]string{
+		"sha256:own": owned, "sha256:external": foreign,
+	})
+	runCollection(t, store)
+	if _, exists := fake.Container("own-retired"); exists || imageExists("sha256:own") {
+		t.Fatal("collection left owned garbage")
+	}
+	if _, exists := fake.Container("external-retired"); !exists || !imageExists("sha256:external") {
+		t.Fatal("collection removed a foreign container or image with otherwise identical labels")
+	}
+}

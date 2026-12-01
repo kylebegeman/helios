@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -987,5 +988,30 @@ func TestS3AnswerThatIsNotAListingIsNotAnEmptyBucket(t *testing.T) {
 				t.Fatalf("%s (plain %t): deleted %+v %v, error %v", name, plain, deleted, fake.deletes, err)
 			}
 		}
+	}
+}
+
+func TestS3PreservesALateForeignSnapshot(t *testing.T) {
+	for _, versioned := range []bool{true, false} {
+		t.Run(fmt.Sprintf("versions=%t", versioned), func(t *testing.T) {
+			fixture := s3Fixture
+			version := "late-upload"
+			if !versioned {
+				fixture, version = plainFixture, ""
+			}
+			fake, store := fixture(t)
+			fake.versions = versioned
+			bucket := Bucket{Name: "helios-site"}
+			late := fakeObject{key: "snapshots/foreign", version: version, at: removedAt}
+			check := lateSnapshotCheck(late.key, func() {
+				fake.mu.Lock()
+				defer fake.mu.Unlock()
+				fake.buckets[bucket.Name] = append(fake.buckets[bucket.Name], late)
+			})
+			done, err := store.DeleteBucket(t.Context(), bucket, check)
+			if !errors.Is(err, errForeignSnapshot) || done.Bucket || !slices.Contains(fake.buckets[bucket.Name], late) {
+				t.Fatalf("deletion %+v, error %v, remaining objects %+v", done, err, fake.buckets[bucket.Name])
+			}
+		})
 	}
 }
