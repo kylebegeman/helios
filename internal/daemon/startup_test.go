@@ -156,13 +156,10 @@ func TestStartupRecoveryExtendsDeadlineBeforeEventsAndDuringSilentSteps(t *testi
 	go func() { serving <- d.serveAPI(ctx, &gitdeploy.Receiver{}) }()
 	t.Cleanup(func() {
 		cancel()
-		select {
-		case err := <-serving:
-			if err != nil {
-				t.Errorf("serve API: %v", err)
-			}
-		case <-time.After(time.Second):
-			t.Error("API did not stop")
+		// Join the server before closing its store and notification socket.
+		// serveAPI has separate deadlines for HTTP shutdown and worker drain.
+		if err := <-serving; err != nil {
+			t.Errorf("serve API: %v", err)
 		}
 	})
 	awaitNotification(t, sd, len(messages), "READY=1", time.Second)
