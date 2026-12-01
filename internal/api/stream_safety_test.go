@@ -52,7 +52,7 @@ func TestNonreadingEventClientCannotBlockAnOperation(t *testing.T) {
 	reg := kernel.Registry{}
 	reg.Add(def)
 	api := &Server{Store: store, Engine: kernel.New(store, reg, "test")}
-	server := &http.Server{Handler: api.Handler()}
+	server := &http.Server{Handler: fixtureHandler(api)}
 	defer server.Close()
 	go server.Serve(listener)
 	conn, err := net.DialUnix("unix", nil, &net.UnixAddr{Name: listener.Addr().String(), Net: "unix"})

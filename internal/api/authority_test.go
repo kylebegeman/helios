@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"testing"
 	"time"
@@ -70,5 +72,14 @@ func TestQueuedDaemonWorkHonorsCancellation(t *testing.T) {
 				t.Fatal("queued work ignored cancellation")
 			}
 		})
+	}
+}
+
+func TestSocketHandlerRequiresAnIdentifiedCaller(t *testing.T) {
+	req := httptest.NewRequest(http.MethodGet, "/v1/version", nil)
+	w := httptest.NewRecorder()
+	(&Server{}).Handler().ServeHTTP(w, req)
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("request without a caller got HTTP %d", w.Code)
 	}
 }

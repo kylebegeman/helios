@@ -68,8 +68,11 @@ type RunRequest struct {
 // Server serves the API for one engine. Operations run one at a time: the
 // daemon is the single authority on its machine.
 type Server struct {
-	Engine *kernel.Engine
-	Store  *state.Store
+	// Authorize receives nil for a read, or the decoded operation for a
+	// plan or run. Socket requests without an authorization policy fail closed.
+	Authorize func(*http.Request, *RunRequest) bool
+	Engine    *kernel.Engine
+	Store     *state.Store
 	// Lifetime bounds work to the daemon rather than an individual client.
 	// Nil retains the standalone server's caller-controlled lifetime.
 	Lifetime context.Context
@@ -228,7 +231,13 @@ func (s *Server) Handler() http.Handler {
 		writeJSON(w, http.StatusOK, receipt)
 	})
 	mux.HandleFunc("POST /v1/operations", s.runOperation)
-	return mux
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if s.Authorize == nil || (r.Method != http.MethodPost && !s.Authorize(r, nil)) {
+			writeError(w, http.StatusForbidden, errors.New("socket caller is not authorized"))
+			return
+		}
+		mux.ServeHTTP(w, r)
+	})
 }
 
 func (s *Server) listOperations(w http.ResponseWriter, r *http.Request) {
@@ -279,6 +288,10 @@ func (s *Server) runOperation(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := decoder.Decode(new(any)); !errors.Is(err, io.EOF) {
 		writeError(w, http.StatusBadRequest, errors.New("bad request: expected one JSON object"))
+		return
+	}
+	if !s.Authorize(r, &req) {
+		writeError(w, http.StatusForbidden, errors.New("socket caller is not authorized for this operation"))
 		return
 	}
 	if req.PlanOnly {

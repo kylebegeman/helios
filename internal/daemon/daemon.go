@@ -447,7 +447,8 @@ func (d *daemon) serveAPI(ctx context.Context, receiver *gitdeploy.Receiver) err
 		_ = listener.Close()
 		return err
 	}
-	server := &http.Server{Handler: d.api.Handler(), ReadHeaderTimeout: 10 * time.Second,
+	d.api.Authorize = authorizeSocket
+	server := &http.Server{ConnContext: socketCaller, Handler: d.api.Handler(), ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout: 30 * time.Second, IdleTimeout: time.Minute,
 		BaseContext: func(net.Listener) context.Context { return ctx }}
 	serveErr := make(chan error, 1)
