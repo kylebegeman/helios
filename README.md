@@ -228,13 +228,13 @@ secrets:
     MIGRATION_DATABASE_URL: "postgres://core_admin:{BEDROCK_POSTGRES_PASSWORD}@{postgres}:5432/core"
 ```
 
-Generated and derived values stay on the machine; only their names appear
-anywhere. `{postgres}` and `{objects}` are the data services' names on the
+Helios seals generated and derived values at rest. Workloads that request
+them receive the values in their environment, visible to Docker administrators. `{postgres}` and `{objects}` are the data services' names on the
 app's network, the object store's root user is `MINIO_ROOT_USER` and
 `MINIO_ROOT_PASSWORD`, and `{sha256:NAME}` is the hex SHA-256 of a secret.
 A release that fails stops the deploy before anything new starts. A
 singleton that fails to come up is replaced by its predecessor again. A
-backup holds the database, every volume, the object store's files and the
+backup holds the database, volumes included in backups, the object store's files and the
 first-run scripts, so a restore on a new machine rebuilds the same roles
 before it loads the dump. `helios run --secret NAME` gives a one-off command
 one more secret, and `helios run --stdin` hands it this terminal's input
@@ -358,13 +358,12 @@ is the visitor Cloudflare names, believed only on connections from
 Cloudflare's own ranges, which `helios host setup` keeps on every machine.
 
 A proxied record hides the machine's address, but only until someone learns
-it. `helios host setup --web-from cloudflare` makes that not matter: only
-Cloudflare's proxy may reach 80 and 443, so the address answers nobody else
-on the web. Setup reads Cloudflare's published ranges and allows them in ufw
+it. `helios host setup --web-from cloudflare` makes that not matter: public web traffic on ports 80 and 443 must come from Cloudflare's proxies.
+The guard also permits its built-in private, mesh and loopback ranges. Setup reads Cloudflare's published ranges and allows them in ufw
 before it removes the open rules. Docker forwards the edge's published ports
 past ufw, so setup also puts a guard in Docker's `DOCKER-USER` chain, run
 again at every boot before Docker starts. It keeps a copy of the ranges in
-`/etc/helios` for when the list can't be read, and `helios host
+`/etc/bedrock/cloudflare-ranges.json` for when the list can't be read, and `helios host
 reconcile` keeps it current. Every route must
 then be `dns: proxied`: setup refuses while an app routes a host any other
 way, and `deploy`, `rollback` and `dns point` refuse to add one. SSH stays
@@ -415,8 +414,8 @@ suggestion.
 runs a branch as its own app beside the one it is a branch of: a derived
 name, its own containers and an empty database, at hostnames under the
 preview domain, with every route behind a sign-in (`auth: loom`, below).
-Pushing the same branch again updates it; `helios preview ls` lists them,
-`helios preview down <preview> --data` removes one and its data.
+Run `preview up` again for the same branch to update it. `helios preview ls`
+lists previews. `helios preview down <preview>` removes one and its data.
 Use `helios preview pin <preview>` to retain a branch, then review
 `helios preview prune --older-than 7d --plan` to clean up unpinned previews.
 Pins survive updates and rollbacks. Preview checks retain application and
@@ -1033,8 +1032,9 @@ kept), `helios integration set loom` (a Loom Core's verify endpoint, for
 routes behind a sign-in) and `helios integration set loom_webhook` (a Loom
 task's webhook URL and signing secret, for
 [a thread per critical incident](#a-loom-thread-for-each-critical-incident)).
-Setting one again changes only what is answered; a blank answer keeps the
-current value. `helios integration list` shows nonsecret fields, which integrations
+At an interactive prompt, a blank answer keeps the current value. In piped
+input, omit a field to keep it. An explicit empty value follows the field’s
+default, optional or required rule. Storage has a separate password-generation rule. `helios integration list` shows nonsecret fields, which integrations
 are set and when each was last used. Credential values stay hidden.
 
 An email integration's `from` can include a display name, such as
@@ -1154,8 +1154,8 @@ observation can confirm recovery.
 ## Build
 
 ```sh
-make check   # gofmt, vet, test
-make build   # bin/helios for this Mac
+make check   # lane fixture checks, gofmt, vet, Go tests
+make build   # bin/helios for the build host
 make linux   # bin/helios-linux-amd64 for the machines
 ```
 
@@ -1224,16 +1224,15 @@ tag, and stays there.
 Helios stays on 0.7.x. There is no 0.8 or 0.9: a finished feature is a patch
 release, cut when that feature is done rather than when a group of them is.
 
-A machine already running helios upgrades itself. Helios 0.7.15 and later
-take the download only when a Helios release key signed the checksums
-published beside it:
+A machine already running helios upgrades itself. For a signed release (0.7.16 onward), the default download verifies the
+checksums against a pinned Helios release key. For example:
 
 ```sh
-helios upgrade --version 0.7.15
+helios upgrade --version 0.7.16
 ```
 
 `helios --target <name> host bootstrap --profile <file>` provisions a machine
-from a reviewed portable profile. `scripts/install-release.sh 0.7.5 <host>...`
+from a reviewed portable profile. `scripts/install-release.sh 0.7.16 <host>...`
 remains available for initial binary installation.
 
 | Document | What it covers |
