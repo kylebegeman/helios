@@ -77,8 +77,8 @@ func (r RestoreDef) Plan(ctx context.Context, raw json.RawMessage) (*kernel.Plan
 	}
 	if in.Snapshot == "" {
 		in.Snapshot = "latest"
-	} else if in.Snapshot != "latest" && !snapshotPrefix.MatchString(in.Snapshot) {
-		return nil, errors.New("restore needs latest or a snapshot ID of 8 to 64 lowercase hexadecimal characters")
+	} else if in.Snapshot != "latest" && !appRestorePrefix.MatchString(in.Snapshot) {
+		return nil, errors.New("restore needs latest or a snapshot ID or prefix of 1 to 64 lowercase hexadecimal characters")
 	}
 	if rev, err := r.Store.RevisionWithStatus(ctx, in.App, state.RevisionActive); err != nil {
 		return nil, err
@@ -275,7 +275,7 @@ func (x *restoring) fetchStep() kernel.Step {
 					var snaps []restic.Snapshot
 					snaps, err = rs.Snapshots(ctx, x.app)
 					if err == nil {
-						x.snapshot, err = resolveRecoverySnapshot(snaps, x.asked)
+						x.snapshot, err = findSnapshotPrefix(snaps, x.asked)
 					}
 				}
 				if errors.Is(err, restic.ErrNoRepository) {

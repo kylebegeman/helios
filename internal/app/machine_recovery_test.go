@@ -67,6 +67,9 @@ func TestRecoveryPinsExplicitUnambiguousSnapshots(t *testing.T) {
 	if _, err := resolveRecoverySnapshot([]restic.Snapshot{a, b}, "deadbeef"); err == nil {
 		t.Fatal("an ambiguous prefix must refuse")
 	}
+	if _, err := resolveRecoverySnapshot([]restic.Snapshot{a}, "deadbe"); err == nil {
+		t.Fatal("machine recovery requires at least eight characters even for a unique prefix")
+	}
 	if _, err := resolveRecoverySnapshot([]restic.Snapshot{a}, "latest"); err == nil {
 		t.Fatal("latest cannot be a recovery identity")
 	}

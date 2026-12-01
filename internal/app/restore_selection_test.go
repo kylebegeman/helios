@@ -25,6 +25,8 @@ func TestAppRestoreFetchSelectsAnExactSnapshotBeforeStaging(t *testing.T) {
 	}{
 		{"default takes newest", "", newer, "", []string{older, newer}},
 		{"prefix takes requested older backup", "deadbeef", older, "", []string{older, newer}},
+		{"unique six-character prefix", "deadbe", older, "", []string{older, newer}},
+		{"ambiguous six-character prefix", "deadbe", "", "ambiguous", []string{older, collision}},
 		{"full ID despite shared prefix", older, older, "", []string{older, collision}},
 		{"ambiguous prefix", "deadbeef", "", "ambiguous", []string{older, collision}},
 		{"absent ID", newer, "", "not found", []string{older}},

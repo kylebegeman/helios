@@ -53,12 +53,18 @@ type machineRecoveryCatalog struct {
 }
 
 var fullSnapshotID = regexp.MustCompile(`^[a-f0-9]{64}$`)
+var appRestorePrefix = regexp.MustCompile(`^[a-f0-9]{1,64}$`)
 var snapshotPrefix = regexp.MustCompile(`^[a-f0-9]{8,64}$`)
 
 func resolveRecoverySnapshot(snaps []restic.Snapshot, asked string) (*restic.Snapshot, error) {
 	if !snapshotPrefix.MatchString(asked) {
 		return nil, errors.New("recovery needs an explicit snapshot ID of at least eight hexadecimal characters")
 	}
+	return findSnapshotPrefix(snaps, asked)
+}
+
+// Callers validate the selector for their operation before matching the repository inventory.
+func findSnapshotPrefix(snaps []restic.Snapshot, asked string) (*restic.Snapshot, error) {
 	var found *restic.Snapshot
 	for i := range snaps {
 		if strings.HasPrefix(snaps[i].ID, asked) {
