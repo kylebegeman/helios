@@ -248,7 +248,10 @@ func (c *Client) Records(ctx context.Context, zoneID, name string) ([]Record, er
 		if name != "" {
 			q.Set("name", name)
 		}
-		var records []Record
+		var records []struct {
+			Record
+			ZoneID json.RawMessage `json:"zone_id"`
+		}
 		env, err := c.do(ctx, http.MethodGet, "/zones/"+zoneID+"/dns_records?"+q.Encode(), nil, &records)
 		if err != nil {
 			return nil, err
@@ -258,11 +261,19 @@ func (c *Client) Records(ctx context.Context, zoneID, name string) ([]Record, er
 			return nil, err
 		}
 		for _, r := range records {
+			// Some API versions omit zone_id. If supplied it must agree with
+			// the endpoint, including for unfiltered zone-wide listings.
+			if r.ZoneID != nil {
+				var returnedID string
+				if json.Unmarshal(r.ZoneID, &returnedID) != nil || returnedID != zoneID {
+					return nil, errors.New("cloudflare returned a record outside the requested zone")
+				}
+			}
 			if !validID(r.ID) || (name != "" && !strings.EqualFold(r.Name, name)) {
 				return nil, errors.New("cloudflare returned a record outside the requested scope")
 			}
+			all = append(all, r.Record)
 		}
-		all = append(all, records...)
 		if !more {
 			return all, nil
 		}

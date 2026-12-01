@@ -67,3 +67,37 @@ func TestCloudflareListsValidatePageBounds(t *testing.T) {
 		}
 	}
 }
+
+func TestRecordListChecksOptionalZoneIdentity(t *testing.T) {
+	for _, tc := range []struct {
+		name, metadata string
+		wantValid      bool
+	}{
+		{"omitted", "", true},
+		{"selected zone", `,"zone_id":"zone-a"`, true},
+		{"other zone", `,"zone_id":"zone-b"`, false},
+		{"empty value", `,"zone_id":""`, false},
+		{"null value", `,"zone_id":null`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/zones/zone-a/dns_records" {
+					t.Errorf("unexpected list path %s", r.URL.Path)
+				}
+				fmt.Fprintf(w, `{"success":true,"result":[{"id":"r1","name":"site.example.com","type":"A","content":"192.0.2.1"%s}]}`, tc.metadata)
+			}))
+			defer srv.Close()
+			c := cloudflare.New("")
+			c.Base = srv.URL
+			for _, name := range []string{"site.example.com", ""} {
+				records, err := c.Records(t.Context(), "zone-a", name)
+				if tc.wantValid && (err != nil || len(records) != 1 || records[0].ID != "r1") {
+					t.Errorf("valid listing = %+v, %v", records, err)
+				}
+				if !tc.wantValid && (err == nil || len(records) != 0) {
+					t.Errorf("inconsistent zone returned %d records, %v", len(records), err)
+				}
+			}
+		})
+	}
+}
