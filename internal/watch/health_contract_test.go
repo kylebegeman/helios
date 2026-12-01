@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/kylebegeman/helios/internal/docker"
 	"github.com/kylebegeman/helios/internal/manifest"
@@ -121,6 +122,61 @@ func TestPublicWatchesRequire200AndMayFollowPublicRedirects(t *testing.T) {
 		c := byKey["watch:"+server.URL+path]
 		if c.Key == "" || c.Unknown || c.Severity != state.SeverityCritical || !strings.Contains(c.Message, "want 200") {
 			t.Errorf("watch %s did not report its failed status assertion: %+v", path, c)
+		}
+	}
+}
+
+func TestWatchProbeAndStoredRecoveryExposeOnlyPublicDiagnostics(t *testing.T) {
+	const marker = "fixture-probe-detail"
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		http.Redirect(w, r, "/next?version="+marker, http.StatusFound)
+	}))
+	defer server.Close()
+	n := &fakeNotifier{}
+	w, now := newWatcher(t, n)
+	if err := w.Store.AddWatch(t.Context(), server.URL, *now); err != nil {
+		t.Fatal(err)
+	}
+	alterState(t, w.Store, "INSERT INTO watches VALUES ('"+server.URL+"/old?version="+marker+"', 0)")
+	found := NewProber(w.Store).watches(t.Context())
+	if requests.Load() != 1 || len(found) != 2 {
+		t.Error("the prober must skip a disabled registration and stop at an invalid redirect")
+	}
+	for _, c := range found {
+		if strings.Contains(c.Key+c.Subject+c.Message, marker) {
+			t.Error("the prober returned private request or transport text")
+		}
+	}
+	for _, raw := range []string{server.URL, server.URL + "?version=" + marker} {
+		inc := state.Incident{Key: "watch:" + raw, Subject: raw, Severity: state.SeverityCritical, Message: "previous probe detail " + marker, OpenedAt: *now}
+		var err error
+		inc.ID, err = w.Store.OpenIncident(t.Context(), inc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		inc.ResolvedAt, inc.NotifyError = now.Add(time.Minute), "retry fixture"
+		if err := w.Store.UpdateIncident(t.Context(), inc); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := w.Round(t.Context(), nil); err != nil {
+		t.Fatal(err)
+	}
+	if len(n.sent) != 2 {
+		t.Fatal("both stored recovery notices must be delivered")
+	}
+	for _, notice := range n.sent {
+		original := server.URL
+		if notice.IncidentID == 2 {
+			original += "?version=" + marker
+		}
+		if pushoverTag(notice) != pushoverTag(Notice{Host: w.Hostname, Key: "watch:" + original}) {
+			t.Error("recovery lost the original emergency tag")
+		}
+		if strings.Contains(notice.Key+notice.Body+notice.Subject+notice.Message, marker) {
+			t.Error("recovery replayed private fields from the stored incident")
 		}
 	}
 }

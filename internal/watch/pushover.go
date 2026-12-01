@@ -87,7 +87,10 @@ func (p *PushoverNotifier) Notify(ctx context.Context, n Notice) error {
 // it. It is made from the machine and the incident's key, which can hold
 // a URL, so it is always safe in a path.
 func pushoverTag(n Notice) string {
-	sum := sha256.Sum256([]byte(n.Host + "\n" + n.Key))
+	sum := n.legacyWatchDigest
+	if sum == ([32]byte{}) {
+		sum = sha256.Sum256([]byte(n.Host + "\n" + n.Key))
+	}
 	return "helios-" + hex.EncodeToString(sum[:])[:20]
 }
 

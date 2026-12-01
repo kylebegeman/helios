@@ -738,6 +738,12 @@ rounds too, rather than at the next daily repeat. One that eases, an outage
 back to a warning, stays the outage until the milder state has held two
 rounds, so an outage that flaps is told once.
 
+A URL registered with `helios watch add` must use HTTP or HTTPS and a public
+path. Paths appear in the watch list and alerts. User information, queries
+and fragments are refused, including on redirects. An older registration
+with one of these fields is disabled. Use the identifier shown by
+`helios watch` with `helios watch remove`, then register a public health URL.
+
 A machine that is down can't say so, so machines that run Helios watch each
 other with `helios peer`. Every minute each server asks the others for a
 short summary over the mesh, checks their edge over the mesh, and checks their

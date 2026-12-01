@@ -29,6 +29,7 @@ import (
 	"github.com/kylebegeman/helios/internal/integration"
 	"github.com/kylebegeman/helios/internal/kernel"
 	"github.com/kylebegeman/helios/internal/manifest"
+	"github.com/kylebegeman/helios/internal/publicwatch"
 	"github.com/kylebegeman/helios/internal/secrets"
 	"github.com/kylebegeman/helios/internal/state"
 )
@@ -828,6 +829,46 @@ func checkTimeout(c manifest.Check) time.Duration {
 // edge, the way the watcher does between deploys.
 func RunCheck(ctx context.Context, c manifest.Check) error { return runCheck(ctx, c) }
 
+// PublicWatchProblem checks a registered watch and returns a diagnostic safe
+// to persist and deliver. Redirects must also name public watch URLs.
+func PublicWatchProblem(ctx context.Context, raw string) string {
+	if publicwatch.Validate(raw) != nil {
+		return publicwatch.Disabled
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, raw, nil)
+	if err != nil {
+		return publicwatch.Failed
+	}
+	transport := publicTransport()
+	defer transport.CloseIdleConnections()
+	c := manifest.Check{URL: raw}
+	within := checkTimeout(c)
+	client := &http.Client{Timeout: within, Transport: transport, CheckRedirect: func(next *http.Request, via []*http.Request) error {
+		if len(via) >= 10 || publicwatch.Validate(next.URL.String()) != nil {
+			return http.ErrUseLastResponse
+		}
+		return nil
+	}}
+	err = evaluateCheck(c, client, req, within)
+	switch {
+	case err == nil:
+		return ""
+	case errors.Is(err, context.DeadlineExceeded):
+		return publicwatch.TimedOut
+	}
+	var status checkStatus
+	if errors.As(err, &status) {
+		return publicwatch.Status(status.code)
+	}
+	return publicwatch.Failed
+}
+
+type checkStatus struct{ code, want int }
+
+func (s checkStatus) Error() string {
+	return fmt.Sprintf("answered %d %s, want %d", s.code, http.StatusText(s.code), s.want)
+}
+
 // runCheck performs one manifest check against the live URL, through the
 // edge, resolving the name the way the world does.
 func runCheck(ctx context.Context, c manifest.Check) error {
@@ -896,7 +937,7 @@ func evaluateCheck(c manifest.Check, client *http.Client, req *http.Request, wit
 		want = http.StatusOK
 	}
 	if resp.StatusCode != want {
-		return fmt.Errorf("check %s: answered %s, want %d", c.URL, resp.Status, want)
+		return fmt.Errorf("check %s: %w", c.URL, checkStatus{resp.StatusCode, want})
 	}
 	if c.Contains != "" && !strings.Contains(string(body), c.Contains) {
 		return fmt.Errorf("check %s: the page doesn't contain %q", c.URL, c.Contains)
