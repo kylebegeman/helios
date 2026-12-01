@@ -5,11 +5,11 @@ Local review of branch `burn/hardening-20261201`, starting at `ddd30c0` on
 the Mac, disposable files and fixture providers. Live infrastructure, release
 artifacts and publication are outside its scope.
 
-The branch is waiting for review. The final isolated Mac check passed 108
+At the first handoff, the isolated Mac check passed 108
 Python fixtures and all 28 Go packages with tests, plus vet, formatting and
-shell checks. Darwin/arm64 and Linux/amd64 builds passed. The release decision
-still needs an offline advisory scan and the host checks listed under
-[Needs Kyle](#proposals-and-needs-kyle).
+shell checks. Darwin/arm64 and Linux/amd64 builds passed. The [decisions and rollout order](#decisions-and-rollout-order) settle the
+policy questions raised at that handoff. The official advisory results and
+host evidence remain release prerequisites.
 
 ## Agent documentation
 
@@ -226,7 +226,7 @@ a credentialed edge check (43f26f7). Historical release notes describe older
 versions. SSH, Linux host, provider and publishing examples were checked from
 source only.
 
-## Proposals and Needs Kyle
+## Proposals at the first handoff
 
 | Priority and label | Disposition and evidence |
 | --- | --- |
@@ -331,3 +331,43 @@ known-hosts paths with the owner if a guest lane path contains special character
   notification and restore worktrees retain their commits for local review.
   The recovery follow-up intentionally keeps inventory verification for full
   snapshot IDs. Review both branches together before selecting release commits.
+
+## Decisions and rollout order
+
+These decisions supersede the open policy questions in the first handoff.
+The two production machines and their provider accounts were outside the review.
+
+| Decision | Consequence for the two hosts |
+| --- | --- |
+| Require a release signature from the pinned key. Use the CLI or bootstrap for an additional digest pin. | Both overrides on the standalone installer must be unset. Its checksum-only path still exists. Requiring both checks in that script remains a release-maintenance change. See e1936de and 4a002f0. |
+| Hold a release on a reachable Go advisory or a scanner error on any published platform. | CI uses govulncheck v1.10.0 for Linux and macOS on amd64 and arm64. Review all four results for the exact candidate before release. The job definition and release policy are in 7854ce4 and 47ccf7d. |
+| Adopt the shared v1 restore proof on compatible readers and writers. Retain the capture password with the recovery materials. | Use generated, high-entropy application credentials. The proof lets a repository reader with the password and the other selected values check a guess for a weak remaining value. The 600,000-iteration cost raises the cost of each guess. Keep weak or unverified legacy captures on the independently verified whole-machine recovery path. |
+| Preserve held storage and pay the retention cost when ownership or inventory is ambiguous. | Keep expiry on hold across mixed host versions. The parallel backup branch owns the full writer-history, immutable-version and unfinished-upload checks. Even an empty tombstoned bucket needs writer history. Before enabling raw deletion, require those checks in the candidate and provider assurance that a bucket with new contents cannot be deleted. |
+| Use receiver-specific peer credentials over the authenticated, encrypted mesh. | Today a sender has one token and a receiver has one fingerprint per observer. Two servers can use distinct tokens in opposite directions. An observer monitoring both still reuses its token. Add per-receiver selection and a bounded overlap for two fingerprints under the same observer name before rotating anything. |
+| Migrate workloads to native secret-file consumption, one compatible image at a time. | Today Docker receives selected values through its environment. Add per-revision and per-job read-only mounts, readable by the intended workload UID, outside backups. Cover restart, rollback, jobs and recovery before turning the option on. Check the exact Postgres, MinIO and application images. Start on one host and migrate the second after a successful rehearsal. |
+| Prevent sensitive output before the process writes stdout or stderr. | Docker and journald see output before Helios filters it. Use an allowlist of diagnostic fields in each application. Retain the existing 1 GB / 14 day journal configuration and five 20 MB Docker JSON files where that driver is in use. SQLite tails, backup copies and delivered notifications follow separate retention policies. Rotate confirmed exposed credentials and retain protected recovery material for historical snapshots. |
+
+For a recovery rollout, preserve full snapshot IDs and working recovery
+materials. Upgrade the destination reader first, then the source writer.
+Take fresh app and machine captures, verify the source keys, and rehearse
+on the destination. Keep routes, DNS and source writes on their existing
+path until a separately approved move reaches cutover. Signing, publication,
+host validation and rollout take place in the normal release process.
+
+For peer migration, install compatible readers on both endpoints. Stage the
+new fingerprint at its receiver, switch the sender for that receiver alone,
+and verify a fresh authenticated summary or observation. Repeat in the
+opposite direction with an independent credential. Remove the old pin after
+verification. During overlap, roll back the sender before withdrawing its
+receiver registration. A revoked or compromised credential stays revoked.
+
+### Advisory gate evidence
+
+The pinned scanner returned 0 for a clean fixture and 3 for a harmless
+fixture that called a symbol listed in a synthetic advisory, on all four
+target platforms. The first synthetic entry lacked the URL metadata expected
+by the scanner's text renderer. Completing the fixture produced the intended
+exit status. The eight runs validate the release gate's behavior.
+All four scans of Helios itself returned 1 before analysis because the
+official database directory was absent. The offline lane cannot establish
+current Go vulnerability reachability. No Go module upgrade was applied.
