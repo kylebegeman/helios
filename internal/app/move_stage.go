@@ -213,7 +213,7 @@ func (s MoveStage) Plan(ctx context.Context, raw json.RawMessage) (*kernel.Plan,
 			if err := apply(ctx, out); err != nil {
 				return err
 			}
-			snapshotManifest, err := x.manifest()
+			snapshotManifest, err := x.manifest(ctx)
 			if err != nil {
 				return err
 			}
@@ -224,7 +224,7 @@ func (s MoveStage) Plan(ctx context.Context, raw json.RawMessage) (*kernel.Plan,
 		}
 		plan.Steps = append(plan.Steps, fetch, x.pinned(moveRestoreVolumes(x, h, in.Revision)), x.pinned(moveRestoreDatabase(x, h, in.Revision)))
 		plan.Steps = append(plan.Steps, x.pinned(kernel.Step{Name: "restore-record", Change: "record completion of exact final restore " + h.Snapshot, Apply: func(ctx context.Context, out io.Writer) error {
-			mf, err := x.manifest()
+			mf, err := x.manifest(ctx)
 			if err != nil {
 				return err
 			}

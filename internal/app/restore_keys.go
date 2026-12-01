@@ -117,7 +117,7 @@ func (p appBackupProvenance) keyMAC(repoPassword string, keys map[string]string)
 	return hex.EncodeToString(proof), nil
 }
 
-func verifyStagedRestoreKeys(dir, manifestHash string, m *manifest.Manifest, store *secrets.Store, values map[string]string) error {
+func verifyStagedRestoreKeys(dir, manifestHash string, m *manifest.Manifest, store *secrets.Store, values map[string]string, legacy func(*appBackupProvenance, map[string]string) error) error {
 	keys, err := restoreSecretValues(m, values)
 	if err != nil {
 		return err
@@ -128,6 +128,12 @@ func verifyStagedRestoreKeys(dir, manifestHash string, m *manifest.Manifest, sto
 	}
 	if p.RestoreKeysMAC != "" && (p.Format != appBackupProvenanceFormat || p.App != m.App || p.ManifestSHA256 != manifestHash) {
 		return errors.New("snapshot key evidence does not match its manifest")
+	}
+	if p.RestoreKeysMAC == "" && len(keys) > 0 && legacy != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return legacy(nil, keys)
+		}
+		return legacy(&p, keys)
 	}
 	return checkRestoreKeyEvidence(p, m.App, store, keys)
 }

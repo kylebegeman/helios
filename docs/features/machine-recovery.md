@@ -21,10 +21,30 @@ and local secret version numbers. It needs the original app values and the
 repository password used at capture. Restic password changes require a fresh
 app backup for verification with the new password.
 
-Older app snapshots and release checkpoints lack this value check. If the app
-uses secrets, take a new capture on the source or use an existing whole-machine
-recovery point, which carries the sealed source histories. Older snapshots of
-apps without secrets still restore directly.
+The check runs on the destination. Upgrade both the capturing host and the
+destination before relying on portable verification. An older destination
+ignores the additional metadata and can accept different values under the same
+names. Anyone who obtains the metadata and repository password can test guesses
+for the **complete** credential set offline. Knowing every value except a weak
+password lets that reader test guesses for the password. Each guess costs
+600,000 PBKDF2-HMAC-SHA256 iterations. The metadata contains one check for the
+set and no individual value digests.
+
+Older app snapshots and release checkpoints can still be used on their
+original machine. Helios requires a local writer receipt for the full snapshot
+ID, a matching revision and manifest, and the original sealed secret version
+already in existence at capture. For an old checkpoint that predates app
+provenance, its local release boundary identifies the rollback revision.
+Ordinary app restore compares the current effective credentials with those
+original values. Checkpoint rollback uses the historical pinned values even
+when the current revision uses newer ones. A machine backup checks the sealed
+copy it will archive. Importing backup history from another machine or
+previously reading a snapshot grants no local capture authority.
+
+For a different machine, or after loss of the required local history, use a
+fresh capture on an upgraded source or an existing whole-machine recovery
+point with its sealed source histories. Older snapshots of apps without
+secrets still restore directly.
 
 The recorded app recovery points can be older than the machine snapshot;
 inspect the app backup history when choosing how much data loss is acceptable.

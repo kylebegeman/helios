@@ -51,6 +51,7 @@ type restoring struct {
 	snapshot     *restic.Snapshot
 	m            *manifest.Manifest
 	manifestHash string
+	localKeys    *localRestoreHistory
 }
 
 // Plan implements kernel.Definition.
@@ -85,7 +86,8 @@ func (r RestoreDef) Plan(ctx context.Context, raw json.RawMessage) (*kernel.Plan
 		return nil, fmt.Errorf("%s is deployed on this machine; a restore is for a machine that doesn't run it yet (helios remove %s --data first), or run helios drill %s to test the backup", in.App, in.App, in.App)
 	}
 	x := &restoring{r: r, app: in.App, asked: in.Snapshot, staging: filepath.Join(r.StateDir, "restore", in.App),
-		run: &backupRun{store: r.Store, app: in.App, kind: state.BackupRunRestore}}
+		localKeys: &localRestoreHistory{db: r.Store, secrets: r.Secrets},
+		run:       &backupRun{store: r.Store, app: in.App, kind: state.BackupRunRestore}}
 	// Recovery must use the same snapshot as fetch, even if a newer backup
 	// appeared while the daemon was down, so every step after it reads the
 	// one fetch pinned, and adopts the backup run again.
@@ -109,7 +111,7 @@ func (x *restoring) id() string {
 
 // Each data step checks the staged manifest against the target's current
 // keys again. A completed fetch does not authorize later secret changes.
-func (x *restoring) manifest() (*manifest.Manifest, error) {
+func (x *restoring) manifest(ctx context.Context) (*manifest.Manifest, error) {
 	if x.m == nil {
 		data, err := os.ReadFile(filepath.Join(x.staging, "manifest.json"))
 		if err != nil {
@@ -132,7 +134,10 @@ func (x *restoring) manifest() (*manifest.Manifest, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := verifyStagedRestoreKeys(x.staging, x.manifestHash, x.m, x.r.Secrets, values); err != nil {
+	legacy := func(p *appBackupProvenance, keys map[string]string) error {
+		return x.localKeys.verify(ctx, x.snapshot, x.m, x.manifestHash, p, keys)
+	}
+	if err := verifyStagedRestoreKeys(x.staging, x.manifestHash, x.m, x.r.Secrets, values, legacy); err != nil {
 		return nil, err
 	}
 	return x.m, nil
@@ -215,7 +220,7 @@ func (x *restoring) fetchStep() kernel.Step {
 				return x.run.fail(err)
 			}
 			x.m = nil
-			mf, err := x.manifest()
+			mf, err := x.manifest(ctx)
 			if err != nil {
 				return x.run.fail(err)
 			}
@@ -236,7 +241,7 @@ func (x *restoring) volumesStep() kernel.Step {
 	return kernel.Step{
 		Name: "volumes", Change: "restore the volumes the snapshot holds into empty volumes",
 		Apply: func(ctx context.Context, out io.Writer) error {
-			mf, err := x.manifest()
+			mf, err := x.manifest(ctx)
 			if err != nil {
 				return x.run.fail(err)
 			}
@@ -387,7 +392,7 @@ func (x *restoring) databaseStep() kernel.Step {
 	return kernel.Step{
 		Name: "database", Change: "start the app's database and load the dump, when the snapshot holds one",
 		Apply: func(ctx context.Context, out io.Writer) error {
-			mf, err := x.manifest()
+			mf, err := x.manifest(ctx)
 			if err != nil {
 				return x.run.fail(err)
 			}
@@ -431,7 +436,7 @@ func (x *restoring) doneStep() kernel.Step {
 	return kernel.Step{
 		Name: "done", Change: "record the restore; the app is ready to deploy",
 		Apply: func(ctx context.Context, out io.Writer) error {
-			mf, err := x.manifest()
+			mf, err := x.manifest(ctx)
 			if err != nil {
 				return x.run.fail(err)
 			}

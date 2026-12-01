@@ -428,7 +428,10 @@ func rollbackCheckpointStep(d Deploy, target *state.Revision, b state.ReleaseBou
 		if err != nil {
 			return err
 		}
-		if existing != nil && existing.Status == state.ReleaseRestored {
+		if existing == nil || existing.Snapshot != b.Snapshot || existing.PreviousRevision != target.ID {
+			return errors.New("release checkpoint no longer matches the selected rollback revision")
+		}
+		if existing.Status == state.ReleaseRestored {
 			return nil
 		}
 		unlock, err := lockAppData(ctx, store.Path(), b.App, true)
@@ -445,7 +448,7 @@ func rollbackCheckpointStep(d Deploy, target *state.Revision, b state.ReleaseBou
 		if err != nil {
 			return err
 		}
-		x := &restoring{r: RestoreDef{Store: store, Secrets: pinned, StateDir: stateDir}, app: b.App, asked: b.Snapshot, staging: filepath.Join(workspace, "restore"), run: &backupRun{store: store, app: b.App, kind: "rollback-restore"}}
+		x := &restoring{r: RestoreDef{Store: store, Secrets: pinned, StateDir: stateDir}, app: b.App, asked: b.Snapshot, localKeys: &localRestoreHistory{db: store, secrets: d.Secrets, checkpoint: existing}, staging: filepath.Join(workspace, "restore"), run: &backupRun{store: store, app: b.App, kind: "rollback-restore"}}
 		e, err := docker.Connect(ctx)
 		if err != nil {
 			return err
@@ -472,7 +475,7 @@ func rollbackCheckpointStep(d Deploy, target *state.Revision, b state.ReleaseBou
 		if err := x.fetchStep().Apply(ctx, out); err != nil {
 			return err
 		}
-		m, err := x.manifest()
+		m, err := x.manifest(ctx)
 		if err != nil {
 			return err
 		}

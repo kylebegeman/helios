@@ -12,6 +12,7 @@ import (
 
 	"github.com/kylebegeman/helios/internal/manifest"
 	"github.com/kylebegeman/helios/internal/restic"
+	"github.com/kylebegeman/helios/internal/secrets"
 	"github.com/kylebegeman/helios/internal/state"
 )
 
@@ -108,6 +109,67 @@ func TestAppRestoreLegacyNeedsLocalCaptureAndOriginalSealedVersion(t *testing.T)
 			wantOK := name == "local original" || name == "same values renumbered"
 			if (err == nil) != wantOK {
 				t.Fatalf("legacy restore success = %v, want %v: %v", err == nil, wantOK, err)
+			}
+		})
+	}
+}
+
+func TestAppRestoreLegacyMachineBackupChecksTheArchivedSecretCopy(t *testing.T) {
+	ctx := context.Background()
+	for _, mismatch := range []bool{false, true} {
+		name := "original sealed copy"
+		if mismatch {
+			name = "differently keyed copy"
+		}
+		t.Run(name, func(t *testing.T) {
+			r, _ := recoveryFixture(t)
+			version, err := r.Secrets.Set("hello", "DATA_KEY", "original-value")
+			if err != nil {
+				t.Fatal(err)
+			}
+			size := restic.Size{Bytes: 64, Files: 1}
+			activateApps(t, r, stagedApp{name: "hello", data: true, size: size})
+			rev, err := r.Store.GetRevision(ctx, "hello", "active-code")
+			if err != nil {
+				t.Fatal(err)
+			}
+			var m manifest.Manifest
+			if err := json.Unmarshal(rev.Manifest, &m); err != nil {
+				t.Fatal(err)
+			}
+			w := m.Workloads["web"]
+			w.Secrets = []string{"DATA_KEY"}
+			m.Workloads["web"] = w
+			rev.Manifest, _ = json.Marshal(m)
+			rev.SecretsVersion = version
+			if err := r.Store.SaveRevision(ctx, *rev); err != nil {
+				t.Fatal(err)
+			}
+			stage := t.TempDir()
+			if err := r.Store.BackupTo(ctx, filepath.Join(stage, "state.db")); err != nil {
+				t.Fatal(err)
+			}
+			archived := secrets.Store{Dir: filepath.Join(stage, "secrets"), KeyPath: r.Secrets.KeyPath}
+			if err := os.CopyFS(archived.Dir, os.DirFS(r.Secrets.Dir)); err != nil {
+				t.Fatal(err)
+			}
+			if mismatch {
+				if err := archived.RemoveApp("hello"); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := archived.Set("hello", "DATA_KEY", "changed-value!"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			backedUpRepository(t, stage, *rev, size)
+			roomToRestore(t)
+			err = prepareCatalog(r, stage)
+			if mismatch {
+				if err == nil || !strings.Contains(err.Error(), "original secrets") {
+					t.Fatalf("machine backup accepted a differently keyed archive: %v", err)
+				}
+			} else if err != nil {
+				t.Fatalf("machine backup refused its local capture and keys: %v", err)
 			}
 		})
 	}

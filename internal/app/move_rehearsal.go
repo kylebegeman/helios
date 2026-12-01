@@ -159,7 +159,7 @@ func (t MoveTest) Plan(ctx context.Context, raw json.RawMessage) (*kernel.Plan, 
 		if manifestDigestFromRaw(data) != h.ManifestDigest {
 			return errors.New("rehearsal snapshot manifest does not match source")
 		}
-		return verifyStagedRestoreKeys(keyStage, backupManifestHash(data), m, t.Deploy.Secrets, values)
+		return verifyStagedRestoreKeys(keyStage, backupManifestHash(data), m, t.Deploy.Secrets, values, nil)
 	}
 	if h.HasData {
 		plan.Steps = append(plan.Steps, kernel.Step{Name: "verify-source-keys", Change: "verify the destination credentials against exact rehearsal snapshot " + h.Snapshot, Apply: func(ctx context.Context, out io.Writer) error {

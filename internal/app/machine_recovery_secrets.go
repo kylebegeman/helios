@@ -254,6 +254,37 @@ func openRecoveryIdentity(sec *secrets.Store, stateDir, id, expected string) (*a
 	return parseRecoveryIdentity([]byte(envelope.Identity))
 }
 
+type recoverySecretVersion struct {
+	Version int               `json:"version"`
+	At      time.Time         `json:"at"`
+	Values  map[string]string `json:"values"`
+}
+
+// The creation time and values come from the same authenticated envelope.
+func readSealedRecoveryVersion(path string, identity *age.X25519Identity, app string, version int) ([]byte, recoverySecretVersion, error) {
+	var bundle recoverySecretVersion
+	if err := recoveryPlainFile(path); err != nil {
+		return nil, bundle, err
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, bundle, err
+	}
+	defer f.Close()
+	r, err := age.Decrypt(f, identity)
+	if err != nil {
+		return nil, bundle, fmt.Errorf("the recovery identity cannot open %s's secrets", app)
+	}
+	plain, err := io.ReadAll(io.LimitReader(r, maxRecoverySecretBundle+1))
+	if err != nil || len(plain) > maxRecoverySecretBundle {
+		return nil, bundle, errors.New("cannot read the source sealed secret bundle")
+	}
+	if json.Unmarshal(plain, &bundle) != nil || bundle.Version != version {
+		return nil, bundle, errors.New("source secret bundle has an invalid version")
+	}
+	return plain, bundle, nil
+}
+
 // resealRecoverySecrets decrypts only in memory and writes each source
 // version sealed to the target. Preserved numbers keep historical rollback
 // and revision secret references meaningful.
@@ -288,34 +319,11 @@ func resealRecoverySecrets(sourceDir, destination string, source, target *age.X2
 				continue
 			}
 			path := filepath.Join(dir, file.Name())
-			if err := recoveryPlainFile(path); err != nil {
-				cleanup()
-				return nil, err
-			}
-			ciphertext, err := os.ReadFile(path)
-			if err != nil {
-				cleanup()
-				return nil, err
-			}
-			r, err := age.Decrypt(bytes.NewReader(ciphertext), source)
-			if err != nil {
-				cleanup()
-				return nil, fmt.Errorf("the recovery identity cannot open %s's secrets", app)
-			}
-			plain, err := io.ReadAll(io.LimitReader(r, maxRecoverySecretBundle+1))
-			if err != nil || len(plain) > maxRecoverySecretBundle {
-				cleanup()
-				return nil, errors.New("cannot read the source sealed secret bundle")
-			}
-			var bundle struct {
-				Version int               `json:"version"`
-				At      time.Time         `json:"at"`
-				Values  map[string]string `json:"values"`
-			}
 			version, _ := strconv.Atoi(match[1])
-			if json.Unmarshal(plain, &bundle) != nil || bundle.Version != version {
+			plain, bundle, err := readSealedRecoveryVersion(path, source, app, version)
+			if err != nil {
 				cleanup()
-				return nil, errors.New("source secret bundle has an invalid version")
+				return nil, err
 			}
 			names := make([]string, 0, len(bundle.Values))
 			for name := range bundle.Values {

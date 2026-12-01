@@ -19,6 +19,7 @@ import (
 	"github.com/kylebegeman/helios/internal/docker"
 	"github.com/kylebegeman/helios/internal/manifest"
 	"github.com/kylebegeman/helios/internal/restic"
+	"github.com/kylebegeman/helios/internal/secrets"
 	"github.com/kylebegeman/helios/internal/state"
 	"github.com/kylebegeman/helios/internal/version"
 )
@@ -524,11 +525,18 @@ func (b Backup) prepareMachineRecoveryCatalog(ctx context.Context, hostname, sta
 		if err != nil {
 			return err
 		}
-		keys, err := pinnedRestoreKeys(b.Secrets, *rev)
+		archived := &secrets.Store{Dir: filepath.Join(staging, "secrets"), KeyPath: b.Secrets.KeyPath}
+		keys, err := pinnedRestoreKeys(archived, *rev)
 		if err != nil {
 			return err
 		}
-		if err := checkRestoreKeyEvidence(provenance, rev.App, b.Secrets, keys); err != nil {
+		if len(keys) > 0 && provenance.RestoreKeysMAC == "" {
+			history := localRestoreHistory{db: source, secrets: b.Secrets}
+			err = history.verify(ctx, pin.snap, &pin.m, backupManifestHash(data), &provenance, keys)
+		} else {
+			err = checkRestoreKeyEvidence(provenance, rev.App, b.Secrets, keys)
+		}
+		if err != nil {
 			return fmt.Errorf("verify %s before embedding its data: %w", rev.App, err)
 		}
 		c.AppData[rev.App] = provenance

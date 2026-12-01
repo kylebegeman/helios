@@ -17,7 +17,7 @@ import (
 // writer is admitted until restoration and staging finish.
 func moveRestoreVolumes(x *restoring, h Handoff, revision string) kernel.Step {
 	return kernel.Step{Name: "restore-volumes", Change: "restore exact final snapshot " + h.Snapshot + " into reserved empty target volumes", Apply: func(ctx context.Context, out io.Writer) error {
-		m, err := x.manifest()
+		m, err := x.manifest(ctx)
 		if err != nil {
 			return err
 		}
@@ -95,7 +95,7 @@ func moveRestoreVolumes(x *restoring, h Handoff, revision string) kernel.Step {
 
 func moveRestoreDatabase(x *restoring, h Handoff, revision string) kernel.Step {
 	return kernel.Step{Name: "restore-database", Change: "restore the final database in one transaction while target writers remain fenced", Apply: func(ctx context.Context, out io.Writer) error {
-		m, err := x.manifest()
+		m, err := x.manifest(ctx)
 		if err != nil {
 			return err
 		}
