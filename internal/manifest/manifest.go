@@ -14,6 +14,7 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -1213,6 +1214,20 @@ func (m *Manifest) validatePreview(fail func(format string, args ...any)) {
 	}
 }
 
+// CredentialRoute identifies the app route allowed to receive a check header.
+func (m *Manifest) CredentialRoute(u *url.URL) (Route, bool) {
+	if u == nil || u.Scheme != "https" || u.User != nil || (u.Port() != "" && u.Port() != "443") {
+		return Route{}, false
+	}
+	// Caddy normalizes paths before matching. Require an unambiguous path
+	// so the request and our ownership lookup select the same route.
+	if u.RawPath != "" || strings.Contains(u.Path, "\\") || (u.Path != "" && path.Clean(u.Path) != strings.TrimSuffix(u.Path, "/") && u.Path != "/") {
+		return Route{}, false
+	}
+	_, _, route, ok := m.RouteFor(strings.ToLower(u.Hostname()), u.Path)
+	return route, ok
+}
+
 // validateChecks checks the checks run after a deploy.
 func (m *Manifest) validateChecks(fail func(format string, args ...any)) {
 	for i, c := range m.Checks {
@@ -1233,6 +1248,8 @@ func (m *Manifest) validateChecks(fail func(format string, args ...any)) {
 			}
 			if u == nil || u.Scheme != "https" {
 				fail("checks[%d].headers_from_secrets: credentials require an https url", i)
+			} else if _, ok := m.CredentialRoute(u); !ok {
+				fail("checks[%d].headers_from_secrets: credentials require an app route on the HTTPS edge", i)
 			}
 			seen := map[string]bool{}
 			for _, header := range sortedKeys(c.HeadersFromSecrets) {

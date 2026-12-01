@@ -119,17 +119,17 @@ func TestCredentialedEdgeCheckUsesNamedSecretsWithoutExposingThem(t *testing.T) 
 	defer srv.Close()
 	check := manifest.Check{URL: srv.URL + "/start", Context: manifest.CheckEdge, Contains: "protected content", HeadersFromSecrets: map[string]string{"Cookie": "CHECK_COOKIE", "Authorization": "CHECK_AUTHORIZATION"}}
 	values := map[string]string{"CHECK_COOKIE": cookie, "CHECK_AUTHORIZATION": authorization}
-	if err := credentialCheck(context.Background(), check, values, srv.Client().Transport); err != nil {
+	if err := credentialCheck(context.Background(), check, values, srv.Client().Transport, func(*url.URL) error { return nil }); err != nil {
 		t.Fatal(err)
 	}
 	if err := guardCheck(context.Background(), manifest.Check{URL: srv.URL + "/protected"}, srv.Client().Transport); err != nil {
 		t.Fatal(err)
 	}
-	if err := credentialCheck(context.Background(), check, nil, srv.Client().Transport); err == nil || !strings.Contains(err.Error(), "not set") {
+	if err := credentialCheck(context.Background(), check, nil, srv.Client().Transport, func(*url.URL) error { return nil }); err == nil || !strings.Contains(err.Error(), "not set") {
 		t.Fatalf("missing credential: %v", err)
 	}
 	values["CHECK_COOKIE"] = "bad\r\nCookie: injected"
-	if err := credentialCheck(context.Background(), check, values, srv.Client().Transport); err == nil || strings.Contains(err.Error(), "injected") {
+	if err := credentialCheck(context.Background(), check, values, srv.Client().Transport, func(*url.URL) error { return nil }); err == nil || strings.Contains(err.Error(), "injected") {
 		t.Fatalf("unsafe header: %v", err)
 	}
 }
@@ -148,7 +148,7 @@ func TestCredentialedCheckNeverForwardsSecretsToAnotherOrigin(t *testing.T) {
 	}))
 	defer origin.Close()
 	c := manifest.Check{URL: origin.URL, Context: manifest.CheckEdge, HeadersFromSecrets: map[string]string{"X-Check-Credential": "CHECK_TOKEN"}}
-	err := credentialCheck(context.Background(), c, map[string]string{"CHECK_TOKEN": value}, origin.Client().Transport)
+	err := credentialCheck(context.Background(), c, map[string]string{"CHECK_TOKEN": value}, origin.Client().Transport, func(*url.URL) error { return nil })
 	if err == nil || !strings.Contains(err.Error(), "another origin") || strings.Contains(err.Error(), value) {
 		t.Fatalf("redirect result: %v", err)
 	}

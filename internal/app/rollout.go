@@ -679,7 +679,7 @@ func (r *rollout) verifyStep() kernel.Step {
 				values = loaded
 			}
 			for _, c := range checks.edge {
-				if err := runEdgeCheck(ctx, c, values); err != nil {
+				if err := runEdgeCheck(ctx, r.store, r.m, c, values); err != nil {
 					return err
 				}
 				fmt.Fprintf(out, "%s ok\n", c.URL)

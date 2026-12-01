@@ -10,6 +10,8 @@ const checkedApp = "app: site\nworkloads:\n  web:\n    kind: web\n    image: ima
 func TestCheckContextsAndCredentialNamesAreValidated(t *testing.T) {
 	for _, tc := range []struct{ check, want string }{
 		{"{url: https://site.example.com/, context: edge, headers_from_secrets: {Cookie: CHECK_COOKIE, Authorization: CHECK_AUTHORIZATION}}", ""},
+		{"{url: https://other.example.com/, context: edge, headers_from_secrets: {Cookie: CHECK_COOKIE}}", "app route"},
+		{"{url: https://site.example.com:8443/, context: edge, headers_from_secrets: {Cookie: CHECK_COOKIE}}", "app route"},
 		{"{url: https://site.example.com/, context: application}", ""},
 		{"{url: https://site.example.com/}", ""},
 		{"{url: https://site.example.com/, context: both}", "context"},

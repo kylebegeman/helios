@@ -197,7 +197,7 @@ func (c MoveCutover) Plan(ctx context.Context, raw json.RawMessage) (*kernel.Pla
 				}
 			}
 			for _, check := range verification.edge {
-				if err := runEdgeCheck(ctx, check, values); err != nil {
+				if err := runEdgeCheck(ctx, r.store, r.m, check, values); err != nil {
 					return err
 				}
 			}

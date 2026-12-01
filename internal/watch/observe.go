@@ -459,7 +459,7 @@ func (p *Prober) app(ctx context.Context, e *docker.Engine, rev state.Revision) 
 	}
 	// An app's checks can't pass while its writers are paused.
 	if pause == nil {
-		for _, err := range app.RunAppChecks(ctx, e, &m, rev.Containers, values) {
+		for _, err := range app.RunAppChecks(ctx, e, p.Store, &m, rev.Containers, values) {
 			problems = append(problems, strings.TrimPrefix(err.Error(), "check "))
 			worse(state.SeverityCritical)
 		}

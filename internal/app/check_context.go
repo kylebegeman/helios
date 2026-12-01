@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/kylebegeman/helios/internal/docker"
 	"github.com/kylebegeman/helios/internal/manifest"
+	"github.com/kylebegeman/helios/internal/state"
 )
 
 type checkInspector interface {
@@ -92,7 +94,7 @@ func checkVerificationSecrets(m *manifest.Manifest, values map[string]string) er
 
 // RunAppChecks runs the same assertions used by deploys against an active app.
 // Credential values come from the active revision's pinned secrets version.
-func RunAppChecks(ctx context.Context, e *docker.Engine, m *manifest.Manifest, containers, values map[string]string) []error {
+func RunAppChecks(ctx context.Context, e *docker.Engine, store *state.Store, m *manifest.Manifest, containers, values map[string]string) []error {
 	checks := verificationChecks(m)
 	var failures []error
 	for _, c := range checks.application {
@@ -106,29 +108,54 @@ func RunAppChecks(ctx context.Context, e *docker.Engine, m *manifest.Manifest, c
 		}
 	}
 	for _, c := range checks.edge {
-		if err := runEdgeCheck(ctx, c, values); err != nil {
+		if err := runEdgeCheck(ctx, store, m, c, values); err != nil {
 			failures = append(failures, err)
 		}
 	}
 	return failures
 }
 
-func runEdgeCheck(ctx context.Context, c manifest.Check, values map[string]string) error {
+func runEdgeCheck(ctx context.Context, store *state.Store, m *manifest.Manifest, c manifest.Check, values map[string]string) error {
 	if len(c.HeadersFromSecrets) == 0 {
 		return runCheck(ctx, c)
 	}
 	transport := publicTransport()
 	defer transport.CloseIdleConnections()
-	return credentialCheck(ctx, c, values, transport)
+	return credentialCheck(ctx, c, values, transport, func(u *url.URL) error {
+		route, ok := m.CredentialRoute(u)
+		if !ok {
+			return fmt.Errorf("credentials require an app route on the HTTPS edge")
+		}
+		active, err := store.ActiveRevisions(ctx)
+		if err != nil {
+			return err
+		}
+		for _, rev := range active {
+			if rev.App == m.App {
+				continue
+			}
+			var other manifest.Manifest
+			if err := json.Unmarshal(rev.Manifest, &other); err != nil {
+				return err
+			}
+			if match, ok := other.CredentialRoute(u); ok && len(match.NormalizedPath()) >= len(route.NormalizedPath()) {
+				return fmt.Errorf("another app owns the credential check route")
+			}
+		}
+		return nil
+	})
 }
 
-func credentialCheck(ctx context.Context, c manifest.Check, values map[string]string, transport http.RoundTripper) error {
+func credentialCheck(ctx context.Context, c manifest.Check, values map[string]string, transport http.RoundTripper, authorize func(*url.URL) error) error {
 	if c.Context != manifest.CheckEdge {
 		return fmt.Errorf("check %s: credentials require context: edge", c.URL)
 	}
 	u, err := url.Parse(c.URL)
 	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil {
 		return fmt.Errorf("credential check requires an https url without embedded credentials")
+	}
+	if err := authorize(u); err != nil {
+		return err
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.URL, nil)
 	if err != nil {
@@ -158,7 +185,7 @@ func credentialCheck(ctx context.Context, c manifest.Check, values map[string]st
 		if len(via) >= 10 {
 			return fmt.Errorf("credential check stopped after ten redirects")
 		}
-		return nil
+		return authorize(next.URL)
 	}}
 	err = evaluateCheck(c, client, req, within)
 	if err != nil {
