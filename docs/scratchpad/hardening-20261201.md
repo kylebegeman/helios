@@ -106,7 +106,7 @@ the candidate on switch. A compatible older version can be explicitly approved.
   requires a command string. The target builder quotes each remote argument,
   enforces batch mode and host-key checking. Local evidence includes
   TestShellArgumentsRemainData and TestKnownHostsPathIsOneLiteralSSHConfigurationValue.
-  Git over SSH uses a private per-source known-hosts file with first-use enrollment.
+  Webhook Git fetches share a private known-hosts file in the configured sources directory and enroll a host key on first use.
 - Source captures check regular files and links within an opened root. Docker
   checks the chosen Dockerfile in its build context. See
   TestDeploySourceCaptureRefusesEscapingLinksAndItsOwnStateTree,
@@ -224,7 +224,7 @@ source only.
 
 | Priority and label | Disposition and evidence |
 | --- | --- |
-| High, confirmed design exposure. Workload secrets can be persisted in Docker configuration or raw journald output. | Docker container creation supplies selected values in Config.Env, logging uses journald, and the CLI can read those logs directly. The synthetic job fixture confirms the selected-value path. Helios now filters its own job records and alerts. Introduce read-only secret files for applications and service images that support them, filter before durable host logging, migrate the two hosts and retire old copies under their retention policies. Inspect historical access and rotate affected credentials if warranted. |
+| High, confirmed design exposure. Workload secrets can be persisted in Docker configuration or raw journald output. | Docker container creation supplies selected values in Config.Env, logging uses journald, and the CLI can read those logs directly. TestTheDefaultDatabaseURLNamesTheAppsOwnUser inspects the generated Docker environment; the job-output fixtures cover later Helios-owned records. Helios now filters its own job records and alerts. Introduce read-only secret files for applications and service images that support them, filter before durable host logging, migrate the two hosts and retire old copies under their retention policies. Inspect historical access and rotate affected credentials if warranted. |
 | High, plausible. A peer credential is reusable at other registered receivers. | The observer presents its bearer token over mesh HTTP and recipients store its fingerprint. The application depends on the mesh for transport encryption and peer endpoint identity. Provision receiver-specific credentials or authenticated mutual TLS with an overlap period. Cross-host credential rotation, ACLs and receiver impersonation were not exercised here. |
 | Medium, plausible. Webhook replay protection after a restart is limited to the last successful commit. | The SQLite git_hooks row retains one result. The receiver checks the signed body, branch tip, enrollment and active deliveries. Persist a receipt keyed by enrollment and the digest of the signed body, link it to the accepted operation and resume by operation ID. A failed or uncertain receipt needs an explicit retry policy. Delivery GUIDs are unsigned. A schema/retry decision is needed before implementing durable delivery receipts. |
 | High, plausible. The standalone installer accepts a checksum-only override. | Source inspection of scripts/install-release.sh shows that a supplied pin bypasses the signed-sums path. Require both checks in the installer when release-script changes are authorized. The CLI and bootstrap have a passing signature-plus-pin fixture. |
@@ -244,3 +244,18 @@ source only.
   per-host origin-pull enrollment, private mesh ACLs and provider scopes on
   the intended hosts. Release and rollout of the next 0.7.x patch are the
   maintainer's steps.
+
+### Repeating the offline advisory checks
+
+Both commands below exited at database initialization. The scanner binary was
+built with Go 1.27.1 and reports `golang.org/x/vuln (devel)`. Its SHA-256 is
+`1b7df739324342bbc06f695a3c570e666cfdd52ea1016469e65df72bb112cc15`.
+The target build selected Go 1.27.3. Stage the official v1 database with
+`index/db.json`, `index/modules.json` and the corresponding uncompressed
+`ID/GO-*.json` files directly beneath the directory passed to the scanner.
+Record the snapshot date alongside the result.
+
+```sh
+lane/check-macos.sh env GOOS=linux GOARCH=amd64 CGO_ENABLED=0 "$LOOM_LANE_TMP/review/bin/govulncheck" -db "file://${LOOM_LANE_TMP%/tmp}/data/vulndb" ./...
+lane/check-macos.sh env GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 "$LOOM_LANE_TMP/review/bin/govulncheck" -db "file://${LOOM_LANE_TMP%/tmp}/data/vulndb" ./...
+```
