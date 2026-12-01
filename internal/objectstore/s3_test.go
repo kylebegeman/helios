@@ -61,6 +61,7 @@ type fakeObject struct {
 // fakeS3 is a path-style S3 server over a map, checking every signature
 // with the signer under test's own key.
 type fakeS3 struct {
+	afterList      func() // runs after the next response listing files, under mu
 	deleteRequests int
 	keyID, key     string
 	bucketAnswer   *string
@@ -245,6 +246,10 @@ func (f *fakeS3) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // listPage serves a page of at most f.page entries after marker, in key
 // order. The marker is the last key of the page before.
 func (f *fakeS3) listPage(w http.ResponseWriter, bucket, marker string, versions bool) {
+	if f.afterList != nil {
+		defer f.afterList()
+		f.afterList = nil
+	}
 	objects, ok := f.buckets[bucket]
 	if !ok {
 		w.WriteHeader(http.StatusNotFound)
