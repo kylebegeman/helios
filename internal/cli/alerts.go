@@ -221,6 +221,9 @@ func newAlertsReview(a *app) *cobra.Command {
 			}
 			r := incident.Review{Incident: *inc}
 			r.Host, _ = os.Hostname()
+			if r.OpeningFailed, err = incident.OpeningFailed(a.stateDir, *inc); err != nil {
+				fmt.Fprintln(a.stderr, "could not read the opening capture status")
+			}
 			if r.Evidence, err = a.incidentEvidence(ctx, store, *inc); err != nil {
 				fmt.Fprintf(a.stderr, "written without evidence: %v\n", err)
 			}
@@ -268,10 +271,12 @@ func (a *app) incidentEvidence(ctx context.Context, store *state.Store, inc stat
 	if err != nil {
 		return nil, err
 	}
-	if err := incident.Save(a.stateDir, e); err != nil {
+	if err := incident.SaveIfMissing(a.stateDir, e); err != nil {
 		fmt.Fprintf(a.stderr, "the evidence can't be saved: %v\n", err)
+	} else if saved, err := incident.Load(a.stateDir, inc); err == nil {
+		e = saved
 	}
-	if strings.HasPrefix(inc.Key, "app:") && e.Redaction.Status == incident.RedactionApplied && !slices.ContainsFunc(e.Logs, func(l incident.Log) bool { return len(l.Lines) > 0 }) {
+	if e.Late && strings.HasPrefix(inc.Key, "app:") && e.Redaction.Status == incident.RedactionApplied && !slices.ContainsFunc(e.Logs, func(l incident.Log) bool { return len(l.Lines) > 0 }) {
 		fmt.Fprintln(a.stderr, "collected now; logs older than the journal's retention are gone")
 	}
 	return e, nil

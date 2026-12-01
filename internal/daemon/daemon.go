@@ -25,6 +25,7 @@ import (
 	"github.com/kylebegeman/helios/internal/edge"
 	"github.com/kylebegeman/helios/internal/gitdeploy"
 	"github.com/kylebegeman/helios/internal/host"
+	"github.com/kylebegeman/helios/internal/incident"
 	"github.com/kylebegeman/helios/internal/integration"
 	"github.com/kylebegeman/helios/internal/kernel"
 	"github.com/kylebegeman/helios/internal/manifest"
@@ -358,6 +359,11 @@ func (d *daemon) startLoops(ctx context.Context, edgeLoaded time.Time) {
 	d.jobs = jobs
 	d.every(ctx, 30*time.Second, false, func(now time.Time) {
 		guarded(logf, "cron", func() { jobs.Tick(ctx, now, logf) })
+	})
+	d.every(ctx, 24*time.Hour, true, func(now time.Time) {
+		if err := incident.ExpireEvidence(d.cfg.StateDir, now); err != nil {
+			logf("expire incident evidence: %v", err)
+		}
 	})
 	watcher := d.newWatcher()
 	prober := watch.NewProber(d.store)

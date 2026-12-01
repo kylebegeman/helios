@@ -107,6 +107,8 @@ type Watcher struct {
 	Store *state.Store
 	// Notifier tells a person; nil records incidents and tells no one.
 	Notifier Notifier
+	// Capture records local evidence when the watcher first opens an incident.
+	Capture  func(context.Context, state.Incident) error
 	Hostname string
 	Now      func() time.Time
 	// OpenAfter is how many rounds in a row a condition must hold before
@@ -190,7 +192,8 @@ func (w *Watcher) Round(ctx context.Context, conditions []Condition) error {
 // telling is an incident the round saves, with the notice it is told, if
 // any, and what came of it.
 type telling struct {
-	inc state.Incident
+	inc    state.Incident
+	opened bool
 	// notice is nil for an incident saved without being told.
 	notice *Notice
 	err    error
@@ -247,9 +250,10 @@ func (w *Watcher) weigh(ctx context.Context, conditions []Condition, now time.Ti
 				return round, err
 			}
 			inc.ID = id
+			inc.OpenedAt = now.UTC().Truncate(time.Millisecond)
 			w.Log("alert: %s: %s", c.Subject, c.Message)
 			n := w.openNotice(inc)
-			round = append(round, telling{inc: inc, notice: &n})
+			round = append(round, telling{inc: inc, notice: &n, opened: true})
 			continue
 		}
 		inc.Observations++
@@ -330,13 +334,26 @@ func (w *Watcher) weigh(ctx context.Context, conditions []Condition, now time.Ti
 // on another's: a page never waits on an earlier incident's Loom leg and
 // the evidence it collects.
 func (w *Watcher) tell(ctx context.Context, round []telling) {
-	if w.Notifier == nil {
-		return
-	}
+	// Capture alongside delivery so a slow journal cannot delay a page.
+	slots := make(chan struct{}, 4)
 	var wg sync.WaitGroup
 	for i := range round {
 		t := &round[i]
-		if t.notice == nil {
+		if t.opened && w.Capture != nil {
+			wg.Go(func() {
+				slots <- struct{}{}
+				defer func() {
+					<-slots
+					if recover() != nil {
+						w.Log("opening evidence for incident %d failed unexpectedly", t.inc.ID)
+					}
+				}()
+				if err := w.Capture(ctx, t.inc); err != nil {
+					w.Log("opening evidence for incident %d: %v", t.inc.ID, err)
+				}
+			})
+		}
+		if t.notice == nil || w.Notifier == nil {
 			continue
 		}
 		wg.Add(1)

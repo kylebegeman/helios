@@ -349,3 +349,37 @@ func saveLoomMarker(t *testing.T, stateDir string, id int64, m incident.LoomMark
 		t.Fatal(err)
 	}
 }
+
+func TestReviewReportsOpeningFailureAfterLateCollection(t *testing.T) {
+	dir := t.TempDir()
+	store, err := state.Open(filepath.Join(dir, "state.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	inc := state.Incident{Key: "host:disk", Severity: state.SeverityWarning, OpenedAt: time.Now().UTC().Truncate(time.Millisecond)}
+	inc.ID, err = store.OpenIncident(t.Context(), inc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A directory in the file's place forces just the evidence write to fail.
+	path := filepath.Join(incident.Dir(dir, inc.ID), incident.EvidenceFile)
+	if err := os.MkdirAll(path, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := incident.CaptureOpening(t.Context(), inc, incident.Sources{Store: store}); err == nil {
+		t.Fatal("expected write failure")
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	was := evidenceSources
+	evidenceSources = func(src *incident.Sources) func() { src.Secrets = nil; return func() {} }
+	t.Cleanup(func() { evidenceSources = was })
+	out, stderr, code := run(t, dir, "alerts", "review", strconv.FormatInt(inc.ID, 10))
+	for _, want := range []string{"Opening evidence collection failed.", "Evidence was collected later.", "Evidence sources with errors: secrets."} {
+		if code != 0 || !strings.Contains(out, want) {
+			t.Fatalf("missing %q: %s %s", want, out, stderr)
+		}
+	}
+}

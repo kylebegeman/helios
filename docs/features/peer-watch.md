@@ -87,6 +87,10 @@ A machine recovered from a backup or set up again starts without peer watch.
 Run `helios peer init` there, add its peers again, and register its new key
 on each of them.
 
+Each server saves local evidence when a peer incident opens, including a warning
+that another observer is elected to deliver. Use `helios alerts review <id>` on
+the observing machine to see the opening context and any collection failures.
+
 ## What each server checks
 
 | Path | What it asks |

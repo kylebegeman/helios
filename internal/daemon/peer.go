@@ -7,8 +7,10 @@ import (
 	"sync"
 	"time"
 
+	"github.com/kylebegeman/helios/internal/incident"
 	"github.com/kylebegeman/helios/internal/peer"
 	"github.com/kylebegeman/helios/internal/secrets"
+	"github.com/kylebegeman/helios/internal/state"
 	"github.com/kylebegeman/helios/internal/watch"
 )
 
@@ -16,7 +18,13 @@ import (
 // the peer gate, which sends each notice about a peer from one machine
 // and passes the rest straight to the daemon's fan-out.
 func (d *daemon) newWatcher() *watch.Watcher {
-	return &watch.Watcher{Store: d.store, Notifier: &peer.Gate{Next: d.alerts, Source: d.peers}, Hostname: d.machine, Log: d.logf}
+	return &watch.Watcher{Capture: func(ctx context.Context, inc state.Incident) error {
+		src := incident.Sources{Store: d.store, Secrets: d.sec, Host: d.machine, CollectedBy: "daemon"}
+		release := incident.Local(&src)
+		defer release()
+		src.Upstream = nil
+		return incident.CaptureOpening(ctx, inc, src)
+	}, Store: d.store, Notifier: &peer.Gate{Next: d.alerts, Source: d.peers}, Hostname: d.machine, Log: d.logf}
 }
 
 // watchRound runs one round of the watch. observePeers looks at the

@@ -43,7 +43,8 @@ type Review struct {
 	Host string
 	// Evidence is the incident's, or nil when there is none. Its key,
 	// subject and message are redacted, so they are used when it is there.
-	Evidence *Evidence
+	Evidence      *Evidence
+	OpeningFailed bool
 	// Loom is the incident's send to Loom, or nil when there was none.
 	Loom *LoomMarker
 	// Operations are those around the incident, as OperationsAround reads
@@ -195,6 +196,7 @@ type reviewPage struct {
 	Blank                                                       bool
 	ID, Subject, Key, Severity, Host, Opened, Resolved, Message string
 	Timeline                                                    []reviewRow
+	EvidenceNotes                                               []string
 }
 
 type reviewRow struct{ At, What string }
@@ -213,6 +215,30 @@ func (r *Review) Write(w io.Writer) error {
 		p.Subject, p.Key, p.Message = e.Incident.Subject, e.Incident.Key, e.Incident.Message
 		if e.Host != "" {
 			p.Host = e.Host
+		}
+	}
+	if r.OpeningFailed {
+		p.EvidenceNotes = append(p.EvidenceNotes, "Opening evidence collection failed.")
+	}
+	if e := r.Evidence; e == nil {
+		p.EvidenceNotes = append(p.EvidenceNotes, "No evidence was available for this review.")
+	} else {
+		if e.Late {
+			p.EvidenceNotes = append(p.EvidenceNotes, "Evidence was collected later. Opening logs may have expired.")
+		}
+		var failed []string
+		for _, issue := range e.Errors {
+			if !slices.Contains(failed, issue.Source) {
+				failed = append(failed, issue.Source)
+			}
+		}
+		for _, page := range e.Upstream {
+			if page.Error != "" {
+				failed = append(failed, page.Name)
+			}
+		}
+		if len(failed) > 0 {
+			p.EvidenceNotes = append(p.EvidenceNotes, "Evidence sources with errors: "+oneLine(strings.Join(failed, ", "))+".")
 		}
 	}
 	if !inc.ResolvedAt.IsZero() {

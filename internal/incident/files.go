@@ -119,6 +119,16 @@ func (m *LoomMarker) Outcome() string {
 // there only once the new file is on disk. Evidence over FileMax is
 // refused; Collect fits it first.
 func Save(stateDir string, e *Evidence) error {
+	return saveEvidence(stateDir, e, false)
+}
+
+// SaveIfMissing lets a late CLI collection or an outgoing Loom body supply
+// missing evidence without replacing a snapshot taken when the incident opened.
+func SaveIfMissing(stateDir string, e *Evidence) error {
+	return saveEvidence(stateDir, e, true)
+}
+
+func saveEvidence(stateDir string, e *Evidence, onlyMissing bool) error {
 	data, err := json.MarshalIndent(e, "", "  ")
 	if err != nil {
 		return err
@@ -127,10 +137,18 @@ func Save(stateDir string, e *Evidence) error {
 		return fmt.Errorf("the evidence is %d bytes, over %d KiB", len(data), FileMax>>10)
 	}
 	dir := Dir(stateDir, e.Incident.ID)
-	if err := ensureDir(dir); err != nil {
-		return err
-	}
-	return WriteFile(filepath.Join(dir, EvidenceFile), data)
+	return updateIncidentFiles(dir, func() error {
+		if onlyMissing {
+			_, err := Load(stateDir, state.Incident{ID: e.Incident.ID, OpenedAt: e.Incident.OpenedAt})
+			if err == nil {
+				return nil
+			}
+			if !errors.Is(err, ErrStale) && !errors.Is(err, fs.ErrNotExist) {
+				return err
+			}
+		}
+		return WriteFile(filepath.Join(dir, EvidenceFile), data)
+	})
 }
 
 // Load reads inc's evidence. It returns an error satisfying
@@ -209,23 +227,22 @@ func WriteFile(path string, data []byte) error {
 // are on disk before it returns. A file whose write fails is left
 // behind, so a caller that takes the file as a claim still holds it.
 func CreateExclusive(path string, data []byte) error {
-	if err := ensureDir(filepath.Dir(path)); err != nil {
-		return err
-	}
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if err != nil {
-		return err
-	}
-	if _, err = f.Write(data); err == nil {
-		err = f.Sync()
-	}
-	if closeErr := f.Close(); err == nil {
-		err = closeErr
-	}
-	if err != nil {
-		return err
-	}
-	return syncDir(filepath.Dir(path))
+	return updateIncidentFiles(filepath.Dir(path), func() error {
+		f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		if err != nil {
+			return err
+		}
+		if _, err = f.Write(data); err == nil {
+			err = f.Sync()
+		}
+		if closeErr := f.Close(); err == nil {
+			err = closeErr
+		}
+		if err != nil {
+			return err
+		}
+		return syncDir(filepath.Dir(path))
+	})
 }
 
 // Remove deletes those of paths that exist, in order, and syncs their

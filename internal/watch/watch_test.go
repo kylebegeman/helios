@@ -540,3 +540,29 @@ func TestAHeldNoticeIsLoggedOnceAndNeverAsUndelivered(t *testing.T) {
 		t.Fatalf("logged %q, want %q", heldLines, want)
 	}
 }
+
+func TestOpeningEvidenceAtEverySeverityWithoutNotification(t *testing.T) {
+	w, now := newWatcher(t, nil)
+	*now = now.Add(123 * time.Nanosecond)
+	w.OpenAfter = 1
+	openings := make(chan state.Incident, 9)
+	w.Capture = func(_ context.Context, inc state.Incident) error { openings <- inc; return nil }
+	conditions := []Condition{down("one"), stale("two"), {Key: "hold:three", Severity: state.SeverityNotice}}
+	for range 2 {
+		if err := w.Round(t.Context(), conditions); err != nil {
+			t.Fatal(err)
+		}
+	}
+	close(openings)
+	seen := map[string]bool{}
+	for inc := range openings {
+		stored, err := w.Store.Incident(t.Context(), inc.ID)
+		if err != nil || !stored.OpenedAt.Equal(inc.OpenedAt) || seen[inc.Severity] {
+			t.Fatalf("duplicate or mismatched opening: %+v, %v", inc, err)
+		}
+		seen[inc.Severity] = true
+	}
+	if len(seen) != 3 {
+		t.Fatalf("captured %v", seen)
+	}
+}

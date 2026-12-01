@@ -124,7 +124,7 @@ func (l *LoomNotifier) Notify(ctx context.Context, n Notice) error {
 	}
 	stateDir := filepath.Dir(l.Store.Path())
 	dir := incident.Dir(stateDir, n.IncidentID)
-	markerPath, evidencePath := filepath.Join(dir, incident.LoomFile), filepath.Join(dir, incident.EvidenceFile)
+	markerPath := filepath.Join(dir, incident.LoomFile)
 	// The state keeps times to the millisecond, so the incident read back
 	// after a restart has to match the notice that was sent.
 	openedAt := n.OpenedAt.UTC().Truncate(time.Millisecond)
@@ -136,7 +136,7 @@ func (l *LoomNotifier) Notify(ctx context.Context, n Notice) error {
 	case err == nil:
 		// The id was given out again after the state was replaced: the
 		// marker and evidence are an earlier incident's.
-		if err := incident.Remove(evidencePath, markerPath); err != nil {
+		if err := incident.Remove(markerPath); err != nil {
 			return fmt.Errorf("remove an earlier incident's Loom marker: %w", err)
 		}
 	case !errors.Is(err, fs.ErrNotExist):
@@ -252,7 +252,7 @@ func (l *LoomNotifier) body(ctx context.Context, n Notice, eventID string, opene
 	if err != nil {
 		notes = append(notes, "sent without evidence: "+err.Error())
 	} else {
-		if err := incident.Save(stateDir, e); err != nil {
+		if err := incident.SaveIfMissing(stateDir, e); err != nil {
 			notes = append(notes, "the evidence can't be saved: "+err.Error())
 		}
 		b.Key, b.Message = e.Incident.Key, e.Incident.Message

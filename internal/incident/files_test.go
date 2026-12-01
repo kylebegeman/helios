@@ -117,3 +117,67 @@ func assertPrivate(t *testing.T, dir, file string) {
 		t.Fatalf("the directory holds %v", entries)
 	}
 }
+
+func TestOpeningSnapshotSurvivesLaterCollectionUntilRetentionExpires(t *testing.T) {
+	dir := t.TempDir()
+	e := full()
+	if err := Save(dir, e); err != nil {
+		t.Fatal(err)
+	}
+	late := e.Clone()
+	late.Incident.Message = "later observation"
+	if err := SaveIfMissing(dir, late); err != nil {
+		t.Fatal(err)
+	}
+	inc := state.Incident{ID: e.Incident.ID, OpenedAt: e.Incident.OpenedAt}
+	got, err := Load(dir, inc)
+	if err != nil || got.Incident.Message != e.Incident.Message {
+		t.Fatalf("opening replaced: %v", err)
+	}
+	d := Dir(dir, inc.ID)
+	marker := filepath.Join(d, LoomFile)
+	if err := CreateExclusive(marker, []byte("delivered")); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	path := filepath.Join(d, EvidenceFile)
+	if err := ExpireEvidence(dir, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatal(err)
+	}
+	old := now.Add(-evidenceRetention - time.Second)
+	if err := os.Chtimes(path, old, old); err != nil {
+		t.Fatal(err)
+	}
+	if err := ExpireEvidence(dir, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("expired evidence: %v", err)
+	}
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestEvidenceExpiryRefusesLinkedIncidentTree(t *testing.T) {
+	dir, elsewhere := t.TempDir(), t.TempDir()
+	if err := os.Symlink(elsewhere, filepath.Join(dir, "incidents")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(elsewhere, "1"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(elsewhere, "1", EvidenceFile)
+	if err := os.WriteFile(path, []byte("external"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := ExpireEvidence(dir, time.Now().Add(2*evidenceRetention)); err == nil {
+		t.Fatal("followed linked incidents directory")
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatal(err)
+	}
+}

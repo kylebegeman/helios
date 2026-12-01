@@ -1,6 +1,6 @@
 # Incident [id]: [subject]
 
-`helios alerts review <id>` prints this review filled in from the incident, its evidence and the operations around it. Keep a copy with the incident's notes and write the parts it leaves open.
+`helios alerts review <id>` prints this review filled in from the incident, its evidence and the operations around it. It identifies late evidence and any collection failures. Keep a copy with the incident's notes and write the parts it leaves open.
 
 Blameless review. Describe systems and decisions, not people.
 
