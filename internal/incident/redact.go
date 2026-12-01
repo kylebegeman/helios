@@ -38,6 +38,9 @@ const (
 // private addresses, in text. Its zero value knows no values and still
 // replaces the shapes.
 type redactor struct {
+	// Short sealed values can match a large fraction of ordinary text. If
+	// one survives in a diagnostic, omit that diagnostic at the final check.
+	shortSecrets forms
 	// raw are the forms a value takes in text: as it is, and as Go and
 	// URLs escape it.
 	raw forms
@@ -510,7 +513,7 @@ func (r *redactor) change(c *Change) {
 // such as 2026 would match, and not helios's own words, which an env value
 // such as cloudflare or critical can be.
 func (r *redactor) leaks(e *Evidence) []string {
-	if len(r.raw.list) == 0 {
+	if len(r.raw.list) == 0 && len(r.shortSecrets.list) == 0 {
 		return nil
 	}
 	b, err := json.Marshal(withoutOwnWords(e))
@@ -537,22 +540,7 @@ func (r *redactor) leaks(e *Evidence) []string {
 			if _, err := time.Parse(time.RFC3339Nano, v); err == nil {
 				return
 			}
-			for _, form := range r.raw.list {
-				if strings.Contains(v, form) {
-					found[r.raw.names[form]] = true
-				}
-			}
-			levels, ok := folds(v)
-			if !ok {
-				found[escapedTooOftenLeak] = true
-			}
-			for _, folded := range levels[1:] {
-				for _, form := range r.folded.list {
-					if strings.Contains(folded, form) {
-						found[r.folded.names[form]] = true
-					}
-				}
-			}
+			r.findTextLeaks(v, found)
 		}
 	}
 	walk(v)
@@ -562,6 +550,34 @@ func (r *redactor) leaks(e *Evidence) []string {
 	}
 	slices.Sort(names)
 	return names
+}
+
+// findTextLeaks checks a single diagnostic after replacement. Notice text
+// uses the same final check as the string fields of serialized evidence.
+func (r *redactor) findTextLeaks(v string, found map[string]bool) {
+	for _, form := range r.raw.list {
+		if strings.Contains(v, form) {
+			found[r.raw.names[form]] = true
+		}
+	}
+	levels, ok := folds(v)
+	if !ok {
+		found[escapedTooOftenLeak] = true
+	}
+	for _, level := range levels {
+		for _, form := range r.shortSecrets.list {
+			if strings.Contains(level, form) {
+				found[r.shortSecrets.names[form]] = true
+			}
+		}
+	}
+	for _, folded := range levels[1:] {
+		for _, form := range r.folded.list {
+			if strings.Contains(folded, form) {
+				found[r.folded.names[form]] = true
+			}
+		}
+	}
 }
 
 // withoutOwnWords is a copy of e without the words helios writes itself:

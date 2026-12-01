@@ -59,6 +59,15 @@ type Notice struct {
 	legacyWatchDigest [32]byte
 }
 
+// purpose identifies a delivery in the integration history without copying
+// arbitrary notice text into another durable record.
+func (n Notice) purpose() string {
+	if n.IncidentID != 0 {
+		return fmt.Sprintf("alert for incident %d", n.IncidentID)
+	}
+	return "alert"
+}
+
 // What kind of test a notice is.
 const (
 	// TestProbe checks the way to a leg without having it arrive: the Loom

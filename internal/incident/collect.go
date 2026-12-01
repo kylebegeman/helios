@@ -104,7 +104,7 @@ func Collect(ctx context.Context, inc state.Incident, src Sources) (*Evidence, e
 	if !isApp {
 		app = ""
 	}
-	c.loadRedactor(ctx, app)
+	c.loadRedactor(ctx, noticeApp(inc.Key))
 	switch {
 	case isApp:
 		c.lastChange(ctx, app)
@@ -139,11 +139,9 @@ func (c *collection) fail(source string, err error) {
 	c.e.Errors = append(c.e.Errors, SourceError{Source: source, Error: err.Error()})
 }
 
-// loadRedactor learns the values to redact: the reserved app's current
-// secrets and, for an app, every secrets version it has kept, which
-// covers the versions its revisions pinned even after gc removed them,
-// and the env values of the revisions it still has. A set that can't be
-// read leaves logs, step notes and messages out.
+// loadRedactor reads retained machine and app secret versions, including
+// versions older incidents could have observed, and retained revision env
+// values. An unreadable set leaves logs, step notes and messages out.
 func (c *collection) loadRedactor(ctx context.Context, app string) {
 	c.redact = &redactor{}
 	unreadable := func(source string, err error) {
@@ -155,11 +153,7 @@ func (c *collection) loadRedactor(ctx context.Context, app string) {
 	if c.src.Secrets == nil {
 		unreadable("secrets", errors.New("no secret store to redact with"))
 	} else {
-		values, _, err := c.src.Secrets.LoadCurrent(manifest.ReservedApp)
-		if err != nil {
-			unreadable("secrets", err)
-		}
-		c.addSecrets(values)
+		c.loadAppSecrets(manifest.ReservedApp, unreadable)
 		if app != "" && app != manifest.ReservedApp {
 			c.loadAppSecrets(app, unreadable)
 		}
@@ -214,7 +208,14 @@ func (c *collection) loadAppSecrets(app string, unreadable func(string, error)) 
 
 func (c *collection) addSecrets(values map[string]string) {
 	for _, name := range slices.Sorted(maps.Keys(values)) {
-		c.redact.add(name, values[name], minSecretValue)
+		value := values[name]
+		c.redact.add(name, value, minSecretValue)
+		for line := range strings.SplitSeq(value, "\n") {
+			line = strings.TrimSuffix(line, "\r")
+			if len(line) > 0 && (len(line) < minSecretValue || line != value && len(line) < minEnvValue) {
+				c.redact.shortSecrets.add(line, name, 1)
+			}
+		}
 	}
 }
 

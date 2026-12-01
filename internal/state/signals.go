@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"math"
+	"strings"
 	"time"
 )
 
@@ -197,6 +198,10 @@ func (s *Store) IntegrationUses(ctx context.Context) (map[string]IntegrationUse,
 		var used int64
 		if err := rows.Scan(&u.Name, &u.Purpose, &used); err != nil {
 			return nil, err
+		}
+		// Older senders stored the full alert title, including probe URLs.
+		if strings.HasPrefix(u.Purpose, "alert: ") {
+			u.Purpose = "alert"
 		}
 		u.UsedAt = fromUnix(used)
 		out[u.Name] = u

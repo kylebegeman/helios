@@ -73,7 +73,7 @@ func (t *NtfyNotifier) Notify(ctx context.Context, n Notice) error {
 		return fmt.Errorf("ntfy answered HTTP %d", resp.StatusCode)
 	}
 	if t.Store != nil {
-		_ = t.Store.RecordIntegrationUse(ctx, integration.NtfyName, "alert: "+n.Subject, time.Now().UTC())
+		_ = t.Store.RecordIntegrationUse(ctx, integration.NtfyName, n.purpose(), time.Now().UTC())
 	}
 	return nil
 }

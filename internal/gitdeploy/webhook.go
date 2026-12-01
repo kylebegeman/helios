@@ -202,7 +202,7 @@ type Receiver struct {
 	Secrets *secrets.Store
 	Deploy  Deployer
 	// Notify tells a person when a deploy from a webhook fails.
-	Notify func(ctx context.Context, subject, body string)
+	Notify func(ctx context.Context, app, subject, body string)
 	Log    func(format string, args ...any)
 	// SourcesDir holds the fetched mirrors; BuildsDir the source trees.
 	SourcesDir string
@@ -525,10 +525,10 @@ func (r *Receiver) deployOnce(ctx context.Context, batch *pushBatch) {
 	case refused.error != nil:
 		// Nothing was deployed, so helios history has no receipt; the
 		// webhook's own record is the one to read.
-		r.Notify(ctx, appName+": the deploy from "+hook.Repo+" was refused",
+		r.Notify(ctx, appName, appName+": the deploy from "+hook.Repo+" was refused",
 			fmt.Sprintf("A push to %s of %s asked for a deploy, and the machine refused it: %s.\n\nThe running revision stays. helios git webhooks shows the last result, and helios git signers list shows whose signature deploys.\n", hook.Branch, hook.Repo, refused.Error()))
 	default:
-		r.Notify(ctx, appName+": the deploy from "+hook.Repo+" failed",
+		r.Notify(ctx, appName, appName+": the deploy from "+hook.Repo+" failed",
 			fmt.Sprintf("A push to %s of %s asked for a deploy, and it %s.\n\nThe running revision stays. helios history on the machine has the receipt.\n", hook.Branch, hook.Repo, result))
 	}
 }

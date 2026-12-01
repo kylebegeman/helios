@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kylebegeman/helios/internal/incident"
 	"github.com/kylebegeman/helios/internal/integration"
 	"github.com/kylebegeman/helios/internal/mail"
 	"github.com/kylebegeman/helios/internal/secrets"
@@ -58,7 +59,7 @@ func (e EmailNotifier) Notify(ctx context.Context, n Notice) error {
 		cancel()
 		if err == nil {
 			if e.Store != nil {
-				_ = e.Store.RecordIntegrationUse(ctx, r.Name, "alert: "+n.Subject, time.Now().UTC())
+				_ = e.Store.RecordIntegrationUse(ctx, r.Name, n.purpose(), time.Now().UTC())
 			}
 			return nil
 		}
@@ -144,7 +145,12 @@ func LegNames(sec *secrets.Store) []string {
 // email leg that fails over through the mail servers in order, a phone
 // leg for each of Pushover and ntfy, and the Loom leg.
 func LoadFanout(sec *secrets.Store, store *state.Store) (*Fanout, error) {
-	return fanoutOf(loadLegs(sec, store), store)
+	f, err := fanoutOf(loadLegs(sec, store), store)
+	if err != nil {
+		return nil, err
+	}
+	f.sources = &incident.Sources{Store: store, Secrets: sec}
+	return f, nil
 }
 
 // fanoutOf folds the mail servers among legs into the one email leg and
@@ -202,4 +208,21 @@ func (a *Alerts) Notify(ctx context.Context, n Notice) error {
 	}
 	f.Ledger, f.Now = &a.ledger, a.Now
 	return f.Notify(ctx, n)
+}
+
+// prepareNotice filters the fields read by human delivery legs. Loom collects
+// its own redacted evidence using the original incident identity and message.
+func prepareNotice(ctx context.Context, src incident.Sources, n Notice) Notice {
+	subject, body, safe := incident.NoticeText(ctx, src, n.Key, n.Subject, n.Body)
+	if safe {
+		n.Subject, n.Body = subject, body
+	} else {
+		n.Subject = "Helios alert"
+		n.Body = "Alert details were omitted because their redaction could not be verified. See helios history on the machine."
+		if n.IncidentID != 0 {
+			n.Subject = fmt.Sprintf("Helios incident %d (%s)", n.IncidentID, n.Transition)
+			n.Body = fmt.Sprintf("Alert details were omitted because their redaction could not be verified. See helios alerts show %d on the machine.", n.IncidentID)
+		}
+	}
+	return n
 }

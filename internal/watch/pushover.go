@@ -78,7 +78,7 @@ func (p *PushoverNotifier) Notify(ctx context.Context, n Notice) error {
 		return err
 	}
 	if p.Store != nil {
-		_ = p.Store.RecordIntegrationUse(ctx, integration.PushoverName, "alert: "+n.Subject, time.Now().UTC())
+		_ = p.Store.RecordIntegrationUse(ctx, integration.PushoverName, n.purpose(), time.Now().UTC())
 	}
 	return nil
 }

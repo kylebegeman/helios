@@ -390,7 +390,7 @@ func TestAWebhookForAnUnsignedTipIsRefusedAndSaysSo(t *testing.T) {
 			mu.Unlock()
 			return &kernel.Receipt{Status: state.Succeeded}, nil
 		},
-		Notify: func(_ context.Context, subject, body string) {
+		Notify: func(_ context.Context, _ string, subject, body string) {
 			mu.Lock()
 			notices = append(notices, subject+"\n"+body)
 			mu.Unlock()

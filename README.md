@@ -763,6 +763,12 @@ old, an overdue restore drill, or a way of sending alerts that has delivered
 nothing in 8 days. A Mac can add its own view every minute and never pages.
 See [peer watch](docs/features/peer-watch.md).
 
+Before sending an email or phone alert, Helios checks the title and body
+against the machine's retained credentials and, for app alerts, the app's
+retained credentials and revision environment. When those details cannot be
+checked, the alert gives the incident number so the operator can inspect it
+on the machine. Retries and recovery notices use the same checks.
+
 Alerts go out every way that is set up, all at once, and every incident told
 in a round goes out together, so a slow way, such as Loom while it collects
 an outage's evidence, never holds back a page. Email goes through the

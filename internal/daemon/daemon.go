@@ -411,8 +411,8 @@ func (d *daemon) serveHooks(ctx context.Context) (*gitdeploy.Receiver, func()) {
 		Context: ctx,
 		Store:   d.store, Secrets: d.sec,
 		Deploy: gitdeploy.InProcess(d.api.RunLocked),
-		Notify: func(ctx context.Context, subject, body string) {
-			n := watch.Notice{Subject: d.machine + ": " + subject, Body: body, Severity: state.SeverityWarning, Host: d.machine}
+		Notify: func(ctx context.Context, appName, subject, body string) {
+			n := watch.Notice{Key: "app:" + appName, Subject: d.machine + ": " + subject, Body: body, Severity: state.SeverityWarning, Host: d.machine}
 			if err := d.alerts.Notify(ctx, n); err != nil {
 				d.logf("webhooks: telling you about %s failed: %v", subject, err)
 			}
