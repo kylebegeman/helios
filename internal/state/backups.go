@@ -222,11 +222,24 @@ func (s *Store) BackupRun(ctx context.Context, id int64) (BackupRun, error) {
 // BackupRuns lists runs newest first. An empty app means every app; an
 // empty kind means every kind.
 func (s *Store) BackupRuns(ctx context.Context, app, kind string, limit int) ([]BackupRun, error) {
+	return s.backupRuns(ctx, app, kind, limit, false)
+}
+
+// LocalBackupRuns lists only runs recorded on this machine. Imported history
+// must not establish ownership of another machine's snapshots.
+func (s *Store) LocalBackupRuns(ctx context.Context, app, kind string, limit int) ([]BackupRun, error) {
+	return s.backupRuns(ctx, app, kind, limit, true)
+}
+
+func (s *Store) backupRuns(ctx context.Context, app, kind string, limit int, localOnly bool) ([]BackupRun, error) {
 	if limit <= 0 {
 		limit = 20
 	}
 	query := `SELECT ` + backupRunColumns + ` FROM backup_runs WHERE 1 = 1`
 	var args []any
+	if localOnly {
+		query += " AND imported = 0"
+	}
 	if app != "" {
 		query += ` AND app = ?`
 		args = append(args, app)

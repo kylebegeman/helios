@@ -195,7 +195,7 @@ func releaseCheckpointRule(ctx context.Context, store *state.Store, app string) 
 	if err != nil {
 		return nil, fmt.Errorf("release checkpoints stay protected, their boundaries cannot be read: %w", err)
 	}
-	runs, err := store.BackupRuns(ctx, app, releaseCheckpointRun, releaseCheckpointRuns)
+	runs, err := store.LocalBackupRuns(ctx, app, releaseCheckpointRun, releaseCheckpointRuns)
 	if err != nil {
 		return nil, fmt.Errorf("release checkpoints stay protected, their backup runs cannot be read: %w", err)
 	}

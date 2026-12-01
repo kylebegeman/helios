@@ -169,7 +169,9 @@ Everything else stays exempt, and when in doubt a checkpoint is kept:
 - A checkpoint that a later data-changing release makes a rollback refuse
   today stays, because the refusal lifts once the later release is restored.
 - A checkpoint this machine has no record of stays, because another machine
-  backing up to the same bucket may hold its boundary.
+  backing up to the same bucket may hold its boundary. Backup runs imported
+  by machine recovery remain part of that source machine's history. Only a
+  local capture can expire a checkpoint without a boundary.
 - When the boundaries or the backup history cannot be read, every checkpoint
   stays, and `helios backups` shows retention deferred with that reason.
 
