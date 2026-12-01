@@ -440,6 +440,10 @@ func (d *daemon) serveAPI(ctx context.Context, receiver *gitdeploy.Receiver) err
 	if err != nil {
 		return err
 	}
+	return d.serveAPIListener(ctx, receiver, listener)
+}
+
+func (d *daemon) serveAPIListener(ctx context.Context, receiver *gitdeploy.Receiver, listener net.Listener) error {
 	if d.stopStartup != nil {
 		d.stopStartup()
 	}

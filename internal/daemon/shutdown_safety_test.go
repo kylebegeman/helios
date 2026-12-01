@@ -1,16 +1,17 @@
 package daemon
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net"
-	"os"
+	"net/http"
 	"path/filepath"
-	"strings"
-	"sync/atomic"
+	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/kylebegeman/helios/internal/api"
@@ -19,22 +20,40 @@ import (
 	"github.com/kylebegeman/helios/internal/state"
 )
 
+// One in-memory connection lets the HTTP server and its unread event stream
+// run on the same virtual clock as shutdown.
+type pipeListener struct {
+	conns chan net.Conn
+	once  sync.Once
+}
+
+func (l *pipeListener) Accept() (net.Conn, error) {
+	conn, ok := <-l.conns
+	if !ok {
+		return nil, net.ErrClosed
+	}
+	return conn, nil
+}
+
+func (l *pipeListener) Addr() net.Addr { return &net.UnixAddr{Name: "test", Net: "pipe"} }
+func (l *pipeListener) Close() error {
+	l.once.Do(func() { close(l.conns) })
+	return nil
+}
+
 type streamingDefinition struct {
-	started chan struct{}
-	writes  atomic.Int64
+	writing chan struct{}
+	wrote   chan struct{}
+	finish  <-chan struct{}
 }
 
 func (*streamingDefinition) Kind() string { return "test.shutdown-stream" }
 func (d *streamingDefinition) Plan(context.Context, json.RawMessage) (*kernel.Plan, error) {
 	return &kernel.Plan{Target: "shutdown", Steps: []kernel.Step{{Name: "stream", Apply: func(ctx context.Context, out io.Writer) error {
-		close(d.started)
-		line := strings.Repeat("x", 60<<10) + "\n"
-		for ctx.Err() == nil {
-			if _, err := io.WriteString(out, line); err != nil {
-				return err
-			}
-			d.writes.Add(1)
-		}
+		close(d.writing)
+		fmt.Fprintln(out, "step output")
+		close(d.wrote)
+		<-d.finish
 		return ctx.Err()
 	}}}}, nil
 }
@@ -43,97 +62,93 @@ func TestShutdownClosesAClientThatStopsReadingEvents(t *testing.T) {
 	t.Setenv("NOTIFY_SOCKET", "")
 	t.Setenv("WATCHDOG_USEC", "")
 	t.Setenv("WATCHDOG_PID", "")
-	store, err := state.Open(filepath.Join(t.TempDir(), "state.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer store.Close()
-	socketDir, err := os.MkdirTemp("/tmp", "bedrock-shutdown-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer os.RemoveAll(socketDir)
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	def := &streamingDefinition{started: make(chan struct{})}
-	reg := kernel.Registry{}
-	reg.Add(def)
-	ready := make(chan struct{})
-	d := &daemon{cfg: Config{Socket: filepath.Join(socketDir, "api.sock")}, store: store, cancel: cancel,
-		api: &api.Server{Store: store, Engine: kernel.New(store, reg, "test"), Lifetime: ctx},
-		logf: func(format string, _ ...any) {
-			if strings.HasPrefix(format, "listening on ") {
-				close(ready)
+	synctest.Test(t, func(t *testing.T) {
+		store, err := state.Open(filepath.Join(t.TempDir(), "state.db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer store.Close()
+		lifetime, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		release := make(chan struct{})
+		finish := sync.OnceFunc(func() { close(release) })
+		def := &streamingDefinition{writing: make(chan struct{}), wrote: make(chan struct{}), finish: release}
+		reg := kernel.Registry{}
+		reg.Add(def)
+		d := &daemon{store: store, cancel: cancel, logf: func(string, ...any) {},
+			api: &api.Server{Store: store, Engine: kernel.New(store, reg, "test"), Lifetime: lifetime},
+		}
+
+		server, client := net.Pipe()
+		listener := &pipeListener{conns: make(chan net.Conn, 1)}
+		listener.conns <- server
+		defer func() {
+			cancel()
+			client.Close()
+			listener.Close()
+			finish()
+			if err := d.api.Drain(t.Context()); err != nil {
+				t.Errorf("drain during cleanup: %v", err)
 			}
-		},
-	}
-	served := make(chan struct{})
-	var serveErr error
-	go func() { serveErr = d.serveAPI(ctx, &gitdeploy.Receiver{}); close(served) }()
-	select {
-	case <-ready:
-	case <-time.After(time.Second):
-		t.Fatal("API did not listen")
-	}
-	conn, err := net.DialUnix("unix", nil, &net.UnixAddr{Name: d.cfg.Socket, Net: "unix"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() {
-		conn.Close()
+		}()
+		served := make(chan error, 1)
+		go func() { served <- d.serveAPIListener(lifetime, &gitdeploy.Receiver{}, listener) }()
+
+		body := fmt.Sprintf(`{"kind":%q,"input":null}`, def.Kind())
+		if _, err := fmt.Fprintf(client, "POST /v1/operations HTTP/1.1\r\nHost: local\r\nContent-Length: %d\r\n\r\n%s", len(body), body); err != nil {
+			t.Fatal(err)
+		}
+		response, err := http.ReadResponse(bufio.NewReader(client), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		events := json.NewDecoder(response.Body)
+		for {
+			var ev kernel.Event
+			if err := events.Decode(&ev); err != nil {
+				t.Fatal(err)
+			}
+			if ev.Type == kernel.EventStepStarted {
+				break
+			}
+		}
+		// The client stops reading after step_started. With an unbuffered
+		// pipe its next event cannot be delivered.
+		<-def.writing
+		synctest.Wait()
+		select {
+		case <-def.wrote:
+			t.Fatal("step output reached a client that stopped reading")
+		default:
+		}
+
 		cancel()
 		select {
-		case <-served:
+		case err := <-served:
+			if err != nil {
+				t.Fatal(err)
+			}
 		case <-time.After(7 * time.Second):
-			t.Error("API did not stop during cleanup")
+			t.Fatal("API did not stop within its shutdown grace")
 		}
-		drainCtx, stop := context.WithTimeout(context.Background(), time.Second)
-		defer stop()
-		if err := d.api.Drain(drainCtx); err != nil {
-			t.Errorf("API did not drain during cleanup: %v", err)
+		// A stream deadline can release the handler's write. The client must
+		// also see its connection closed before the operation finishes.
+		client.SetReadDeadline(time.Now().Add(time.Second))
+		if n, err := client.Read(make([]byte, 1)); n != 0 || err != io.EOF {
+			t.Fatalf("client read after shutdown: %d bytes, %v; want EOF", n, err)
 		}
-	}()
-	if err := conn.SetReadBuffer(1024); err != nil {
-		t.Fatal(err)
-	}
-	body := fmt.Sprintf(`{"kind":%q,"input":null}`, def.Kind())
-	if _, err := fmt.Fprintf(conn, "POST /v1/operations HTTP/1.1\r\nHost: local\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s", len(body), body); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case <-def.started:
-	case <-time.After(time.Second):
-		t.Fatal("streaming operation did not start")
-	}
-	// Wait until the server fills the socket, without reading any response.
-	last := def.writes.Load()
-	stableSince := time.Now()
-	deadline := time.Now().Add(2 * time.Second)
-	for {
-		current := def.writes.Load()
-		if current != last {
-			last, stableSince = current, time.Now()
+		<-def.wrote
+		drained := make(chan error, 1)
+		go func() { drained <- d.api.Drain(t.Context()) }()
+		synctest.Wait()
+		select {
+		case err := <-drained:
+			t.Fatalf("drain returned while the operation was still finishing: %v", err)
+		default:
 		}
-		if time.Since(stableSince) >= 50*time.Millisecond {
-			break
+		finish()
+		if err := <-drained; err != nil {
+			t.Fatal(err)
 		}
-		if time.Now().After(deadline) {
-			t.Fatal("stream did not fill the socket")
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	cancel()
-	select {
-	case <-served:
-		if serveErr != nil {
-			t.Fatal(serveErr)
-		}
-	case <-time.After(7 * time.Second):
-		t.Fatal("API did not stop within its shutdown grace")
-	}
-	drainCtx, stop := context.WithTimeout(context.Background(), time.Second)
-	defer stop()
-	if err := d.api.Drain(drainCtx); err != nil {
-		t.Fatalf("shutdown left an event write blocking operation drain: %v", err)
-	}
+	})
 }
