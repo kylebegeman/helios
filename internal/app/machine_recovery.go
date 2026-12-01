@@ -578,11 +578,13 @@ func (x *machineRecovering) installAppSecrets(rec *machineRecoveryRecord) error 
 	if err := os.MkdirAll(x.r.Secrets.Dir, 0o700); err != nil {
 		return err
 	}
-	for app := range rec.SecretVersions {
+	// A resumed install may have already copied some apps. Validate all
+	// existing histories before installing even one of the missing apps.
+	var missing []string
+	for _, app := range sortedKeys(rec.SecretVersions) {
 		if app == manifest.ReservedApp {
 			continue
 		}
-		src := filepath.Join(x.stagedSecrets().Dir, app)
 		dst := filepath.Join(x.r.Secrets.Dir, app)
 		if info, err := os.Lstat(dst); err == nil {
 			if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
@@ -625,6 +627,11 @@ func (x *machineRecovering) installAppSecrets(rec *machineRecoveryRecord) error 
 		} else if !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
+		missing = append(missing, app)
+	}
+	for _, app := range missing {
+		src := filepath.Join(x.stagedSecrets().Dir, app)
+		dst := filepath.Join(x.r.Secrets.Dir, app)
 		temp, err := os.MkdirTemp(x.r.Secrets.Dir, ".recovery-*")
 		if err != nil {
 			return err
