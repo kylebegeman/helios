@@ -34,7 +34,10 @@ another machine's traffic are treated as high priority.
   require the signature even with an explicit checksum. The standalone installer
   accepts a separately reviewed checksum as its legacy trust anchor.
 - The daemon listens on `/run/bedrock/bedrock.sock`, mode 0660, owned by
-  root and the `bedrock` group that receives pushes. The edge's admin API is
+  root and the `bedrock` group after setup. Until that group exists, the socket
+  is owner-only. The daemon checks the Unix peer UID on reads and operations.
+  The Git service can check the version and submit app exports for deployment.
+  The edge's admin API is
   a Unix socket only the machine reaches.
 - A machine's address is not treated as a secret. `helios host setup
   --web-from cloudflare` restricts public ingress on 80 and 443 to Cloudflare's

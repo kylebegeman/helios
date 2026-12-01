@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/user"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -127,9 +128,16 @@ func TestListenReplacesAStaleSocket(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer l.Close()
+	wantMode := os.FileMode(0600)
+	if _, err := user.LookupGroup(SocketGroup); err == nil && os.Geteuid() == 0 {
+		wantMode = 0660
+	}
 	info, err := os.Stat(socket)
-	if err != nil || info.Mode().Perm() != 0o660 {
-		t.Fatalf("socket mode: %v %v", err, info.Mode())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != wantMode {
+		t.Fatalf("socket mode = %o, want %o", info.Mode().Perm(), wantMode)
 	}
 	if _, err := Listen(socket); err == nil {
 		t.Fatal("a live socket must not be replaced")
@@ -446,7 +454,9 @@ func TestSocketGroupPreservesSharedParentPermissions(t *testing.T) {
 		if err := os.WriteFile(socket, nil, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		setSocketGroup(socket, os.Getgid())
+		if err := setSocketGroup(socket, os.Getgid()); err != nil {
+			t.Fatal(err)
+		}
 		info, err := os.Stat(dir)
 		if err != nil {
 			t.Fatal(err)

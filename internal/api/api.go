@@ -407,31 +407,55 @@ func Listen(socket string) (net.Listener, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := os.Chmod(socket, 0o660); err != nil {
+	if err := configureSocket(socket); err != nil {
 		l.Close()
 		return nil, err
-	}
-	// The bedrock user, who receives pushes, asks the daemon to deploy them
-	// through the socket: its group may use it.
-	if g, err := user.LookupGroup(SocketGroup); err == nil {
-		if gid, err := strconv.Atoi(g.Gid); err == nil {
-			setSocketGroup(socket, gid)
-		}
 	}
 	return l, nil
 }
 
-func setSocketGroup(socket string, gid int) {
-	_ = os.Chown(socket, 0, gid)
+func configureSocket(socket string) error {
+	if err := os.Chmod(socket, 0o600); err != nil {
+		return err
+	}
+	if os.Geteuid() != 0 {
+		return nil
+	}
+	g, err := user.LookupGroup(SocketGroup)
+	var missing user.UnknownGroupError
+	if errors.As(err, &missing) {
+		return nil
+	} // host setup creates the service group
+	if err != nil {
+		return err
+	}
+	gid, err := strconv.Atoi(g.Gid)
+	if err != nil || gid < 0 {
+		return fmt.Errorf("invalid gid for %s", SocketGroup)
+	}
+	if err := setSocketGroup(socket, gid); err != nil {
+		return err
+	}
+	return os.Chmod(socket, 0o660)
+}
+
+func setSocketGroup(socket string, gid int) error {
+	if err := os.Chown(socket, -1, gid); err != nil {
+		return err
+	}
 	dir := filepath.Dir(socket)
 	info, err := os.Stat(dir)
-	if err != nil || info.Mode().Perm()&0o001 != 0 {
-		// An existing shared directory already permits traversal. In
-		// particular, a socket under /tmp or /run must not restrict it.
-		return
+	if err != nil {
+		return err
 	}
-	_ = os.Chown(dir, 0, gid)
-	_ = os.Chmod(dir, info.Mode().Perm()|0o050)
+	if info.Mode().Perm()&0o001 != 0 {
+		// A shared parent already permits traversal.
+		return nil
+	}
+	if err := os.Chown(dir, -1, gid); err != nil {
+		return err
+	}
+	return os.Chmod(dir, info.Mode().Perm()|0o050)
 }
 
 // SocketGroup may use the daemon's socket.
