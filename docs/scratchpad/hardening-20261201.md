@@ -147,3 +147,31 @@ the candidate on switch. A compatible older version can be explicitly approved.
   TestTheBodysKeyAndMessageAreRedactedAndCutAsTheEvidenceIs.
   The workflow has five SHA-pinned Action references, read-only contents
   permission and no contributor-controlled expressions in shell commands.
+
+## Provider, runtime and recovery findings
+
+Each row names a local fixture that exposed the missing control and the commit
+on this review branch. Provider replies, addresses and credentials were fixtures.
+
+| Priority and result | Evidence | Fix |
+| --- | --- | --- |
+| High, confirmed. Restart configurations containing edge credentials now have mode 0600. The admin socket and boot directories use mode 0700. | TestRestartConfigIsPrivateInAnExistingBootDirectory | 39a0752 |
+| High, confirmed. Cloudflare diagnostic output retains status and numeric provider codes. Response sizes are checked before decoding. | TestCloudflareResponseErrorsKeepOnlyStatusAndCode, TestCloudflareRefusesAnOversizedAnswerWithACompleteJSONPrefix | 402b49d |
+| Medium, confirmed. Cloudflare pagination checks bounds, page numbers and cumulative result size before returning a listing. | TestCloudflareListsValidatePageBounds | 685f2ef |
+| High, confirmed. SMTP diagnostics omit peer reply and authentication challenge text. | TestMailErrorsOmitServerTextAndPreserveSMTPRefusalCodes, TestLoginErrorsOmitTheChallenge | a1ed73a |
+| High, confirmed. B2 and S3 diagnostics omit free-form provider response text and retain recognized error classifications. | TestStorageResponseErrorsKeepOnlyKnownClassifications | 2742ccd |
+| High, confirmed. B2 renewal, bucket and file listings bind results to the authorized account and selected bucket before consuming a page. | TestB2RenewalKeepsTheOriginalAccount, TestB2ChecksTheWholePageScopeBeforeUsingFileVersions | 5e4d14c |
+| Medium, confirmed. B2 listing requires progress and bounds consecutive empty pages. | TestB2RejectsNonadvancingOrIncompleteMarkersBeforeUsingThePage, TestB2BoundsEmptyPagesWithAdvancingMarkers | b6394d4 |
+| High, confirmed. Recovery cleans up the stopped restic helper's own private credential mount after removal. | TestRecoveryRemovesOnlyTheStoppedHelpersCredentialFile | 7d592f9 |
+| High, confirmed. Local exec, psql and current workload logs verify container identity under the application lock and use the verified Docker ID. | TestOperatorExecRequiresVerifiedContainerIdentity | bdb375a |
+| High, confirmed. Deploy approvals and resumed data steps bind restore destinations, size, digest and the captured files. | TestDeployRestoreApprovalBindsContentAndDestination, TestDeployRestoreKernelRecoveryChecksOwnershipAndRecordedPins | c01350b |
+| High, confirmed. Ordinary app restore verifies the source revision's effective secrets before a volume write and uses the verified values for PostgreSQL. | TestRestoreChecksOriginalPinnedValuesAcrossMachinesAndOnReplay, TestRestoreFetchChecksPrivateSnapshotMetadataBeforeVolumeCreation | 692c3f8 |
+| High, confirmed. A move pins verified secret values for rehearsal, staged candidate and cutover. | internal/app/move_secret_provenance_test.go | f3e3b6b |
+| High, confirmed. Public watch registration, saved diagnostics and notification rendering keep private URL components out of results. Legacy entries have removable redacted handles. | TestWatchRejectsPrivateURLComponentsAndLetsAnOperatorRemoveOldRegistrations, TestWatchProbeAndStoredRecoveryExposeOnlyPublicDiagnostics | b9a0fe9 |
+
+Provider packages and six callers passed focused Mac checks. New provider
+tests passed with the race detector on the delegated branch. ae5e0b0 moved the
+existing remote SMTP policy fixture onto loopback so the complete package can
+run locally. The exec and restore-capture regression group also passed on its
+integration source. Advisory scan attempts for Linux/amd64 and Darwin/arm64
+stopped before analysis because the lane has no Go vulnerability database.
