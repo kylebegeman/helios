@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -15,6 +16,7 @@ import (
 	"github.com/kylebegeman/helios/internal/docker"
 	"github.com/kylebegeman/helios/internal/docker/dockertest"
 	"github.com/kylebegeman/helios/internal/integration"
+	"github.com/kylebegeman/helios/internal/kernel"
 	"github.com/kylebegeman/helios/internal/manifest"
 	"github.com/kylebegeman/helios/internal/restic"
 	"github.com/kylebegeman/helios/internal/state"
@@ -224,6 +226,7 @@ func TestAppRestoreCheckpointChecksKeysBeforeReplacingLiveData(t *testing.T) {
 func TestAppRestoreMoveRehearsalChecksKeysBeforeWritingScratchVolumes(t *testing.T) {
 	ctx := context.Background()
 	store, m, h, dir := safeMoveFixture(t)
+	m.Secrets = &manifest.Secrets{Generate: map[string]string{"LOCAL_FLAG": "value:expected"}}
 	m.Data = &manifest.Data{Volumes: map[string]manifest.Volume{"files": {}}}
 	w := m.Workloads["web"]
 	w.Secrets = []string{"DATA_KEY"}
@@ -241,7 +244,8 @@ func TestAppRestoreMoveRehearsalChecksKeysBeforeWritingScratchVolumes(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := target.Set(m.App, "DATA_KEY", "target-fixture"); err != nil {
+	targetV, err := target.Set(m.App, "DATA_KEY", "target-fixture")
+	if err != nil {
 		t.Fatal(err)
 	}
 	const password = "fixture-backup-password"
@@ -289,14 +293,17 @@ func TestAppRestoreMoveRehearsalChecksKeysBeforeWritingScratchVolumes(t *testing
 	}
 	for _, step := range plan.Steps {
 		err := step.Apply(ctx, io.Discard)
-		if step.Name == "verify-source-keys" {
-			if err == nil || !strings.Contains(err.Error(), "original secrets") || payload {
+		if err != nil && strings.Contains(err.Error(), "original secrets") {
+			if payload {
 				t.Fatalf("move checked keys after a data write or accepted mismatched keys: payload %v, error %v", payload, err)
 			}
 			for _, call := range fake.Calls() {
 				if strings.Contains(call, "/volumes/create") {
 					t.Fatal("move created a scratch volume before verifying its source keys")
 				}
+			}
+			if current, err := target.Current(m.App); err != nil || current != targetV {
+				t.Fatal("move changed the target secret version before verifying the source keys", err)
 			}
 			return
 		}
@@ -305,4 +312,29 @@ func TestAppRestoreMoveRehearsalChecksKeysBeforeWritingScratchVolumes(t *testing
 		}
 	}
 	t.Fatal("move rehearsal omitted restore")
+}
+
+func TestAppRestoreHoldsWriterLockDuringPinnedDataStep(t *testing.T) {
+	r, _ := recoveryFixture(t)
+	x := restoring{r: RestoreDef{Store: r.Store, Secrets: r.Secrets, StateDir: r.StateDir}, app: "hello", asked: "latest", staging: t.TempDir(), run: &backupRun{store: r.Store, app: "hello", kind: state.BackupRunRestore}}
+	if err := writeRestoreSnapshot(x.staging, &restic.Snapshot{ID: strings.Repeat("a", 64)}); err != nil {
+		t.Fatal(err)
+	}
+	step := x.pinned(kernel.Step{Apply: func(context.Context, io.Writer) error {
+		// A conflicting secret command attempts its ordinary read/write gate.
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		unlock, err := AcquireDataAccess(ctx, r.Store.Path(), x.app)
+		if err == nil {
+			unlock()
+			t.Fatal("a secret writer could change checked keys while the data step was applying")
+		}
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatal(err)
+		}
+		return nil
+	}})
+	if err := step.Apply(context.Background(), io.Discard); err != nil {
+		t.Fatal(err)
+	}
 }
