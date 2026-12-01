@@ -2,6 +2,7 @@ package app
 
 import (
 	"crypto/hmac"
+	"crypto/pbkdf2"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -89,28 +90,36 @@ func requireRestoreSecrets(store *secrets.Store, m *manifest.Manifest) error {
 	return err
 }
 
-// One MAC covers the whole set and this capture. No individual value digest
-// is exposed. The repository password is already shared by both endpoints.
+// The v1 evidence binds a single credential set to a single capture. Stretch
+// the keyed result so a known repository password or known app values alone
+// do not make guesses against the other side cheap. Both sides of a transfer
+// already have the repository password.
+const restoreKeyIterations = 600_000
+
 func (p appBackupProvenance) keyMAC(repoPassword string, keys map[string]string) (string, error) {
 	if repoPassword == "" {
 		return "", errors.New("missing repository password for app backup key verification")
 	}
 	mac := hmac.New(sha256.New, []byte(repoPassword))
-	mac.Write([]byte("helios app restore keys v1\x00"))
+	if err := json.NewEncoder(mac).Encode(keys); err != nil {
+		return "", err
+	}
 	p.RestoreKeysMAC = ""
-	enc := json.NewEncoder(mac)
-	if err := enc.Encode(p); err != nil {
+	metadata, err := json.Marshal(p)
+	if err != nil {
 		return "", err
 	}
-	if err := enc.Encode(keys); err != nil {
+	salt := append([]byte("helios app restore keys v1\x00"), metadata...)
+	proof, err := pbkdf2.Key(sha256.New, string(mac.Sum(nil)), salt, restoreKeyIterations, sha256.Size)
+	if err != nil {
 		return "", err
 	}
-	return hex.EncodeToString(mac.Sum(nil)), nil
+	return hex.EncodeToString(proof), nil
 }
 
 func verifyStagedRestoreKeys(dir, manifestHash string, m *manifest.Manifest, store *secrets.Store, values map[string]string) error {
 	keys, err := restoreSecretValues(m, values)
-	if err != nil || len(keys) == 0 {
+	if err != nil {
 		return err
 	}
 	p, err := loadAppBackupProvenance(dir)
