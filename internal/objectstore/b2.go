@@ -183,9 +183,12 @@ func (c *b2) Buckets(ctx context.Context) ([]Bucket, error) {
 	if err := c.call(ctx, "b2_list_buckets", map[string]any{"accountId": c.account}, &out); err != nil {
 		return nil, err
 	}
+	if out.Buckets == nil {
+		return nil, errors.New("b2_list_buckets: the answer has no buckets array")
+	}
 	buckets := make([]Bucket, 0, len(out.Buckets))
 	for _, b := range out.Buckets {
-		if b.ID == "" || b.Name == "" {
+		if strings.TrimSpace(b.ID) == "" || strings.TrimSpace(b.Name) == "" {
 			return nil, errors.New("b2_list_buckets: a bucket without a name or an id")
 		}
 		buckets = append(buckets, Bucket{Name: b.Name, ID: b.ID})

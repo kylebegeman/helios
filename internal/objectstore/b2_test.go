@@ -24,6 +24,7 @@ type fakeB2File struct {
 // fakeB2 answers the native API calls the client makes, with the field
 // names and the error shape Backblaze documents for v4.
 type fakeB2 struct {
+	answers  map[string]string // raw replies for a particular API call
 	t        *testing.T
 	mu       sync.Mutex
 	server   *httptest.Server
@@ -90,13 +91,17 @@ func (f *fakeB2) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.fail(w, http.StatusBadRequest, "bad_request")
 		return
 	}
+	if body, ok := f.answers[call]; ok {
+		fmt.Fprint(w, body)
+		return
+	}
 	switch call {
 	case "b2_list_buckets":
 		if in.AccountID != "acct-1" {
 			f.fail(w, http.StatusBadRequest, "bad_request")
 			return
 		}
-		var out []map[string]any
+		out := make([]map[string]any, 0, len(f.buckets))
 		for id, name := range f.buckets {
 			out = append(out, map[string]any{"accountId": "acct-1", "bucketId": id, "bucketName": name, "bucketType": "allPrivate"})
 		}
@@ -353,5 +358,31 @@ func TestB2PreservesALateForeignSnapshot(t *testing.T) {
 	done, err := store.DeleteBucket(t.Context(), bucket, check)
 	if !errors.Is(err, errForeignSnapshot) || done.Bucket || !slices.Contains(fake.files[bucket.ID], late) {
 		t.Fatalf("deletion %+v, error %v, remaining versions %+v", done, err, fake.files[bucket.ID])
+	}
+}
+
+func TestB2BucketListingRequiresABucketArray(t *testing.T) {
+	for name, body := range map[string]string{
+		"null response": `null`,
+		"missing array": `{}`,
+		"null array":    `{"buckets":null}`,
+		"wrong field":   `{"files":[]}`,
+		"wrong type":    `{"buckets":{}}`,
+		"missing id":    `{"buckets":[{"bucketName":"helios-site"}]}`,
+		"blank id":      `{"buckets":[{"bucketId":" ","bucketName":"helios-site"}]}`,
+		"blank name":    `{"buckets":[{"bucketId":"b-site","bucketName":" "}]}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			fake, store := b2Fixture(t)
+			fake.answers = map[string]string{"b2_list_buckets": body}
+			if buckets, err := store.Buckets(t.Context()); err == nil || buckets != nil {
+				t.Fatalf("buckets %+v, error %v", buckets, err)
+			}
+		})
+	}
+	fake, store := b2Fixture(t)
+	clear(fake.buckets)
+	if buckets, err := store.Buckets(t.Context()); err != nil || len(buckets) != 0 {
+		t.Fatalf("empty account: buckets %v, error %v", buckets, err)
 	}
 }
