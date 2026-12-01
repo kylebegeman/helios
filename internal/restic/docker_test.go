@@ -142,8 +142,19 @@ func TestResticRunsAgainstARealRepository(t *testing.T) {
 			t.Fatalf("backup %s reported no snapshot", name)
 		}
 	}
+	// A second host writes a different payload to the same repository. Its
+	// snapshot has no local receipt. Both prune modes must leave it restorable.
+	foreignSeed := exec.CommandContext(ctx, "docker", "--host", host, "run", "--rm", "--network", "none",
+		"-v", volume+":/v", "--entrypoint", "/bin/sh", Image, "-c", "echo other-host > /v/note.txt")
+	if out, err := foreignSeed.CombinedOutput(); err != nil {
+		t.Fatalf("seed the other host's data: %s: %v", out, err)
+	}
+	foreign, err := r.Backup(ctx, "second-box", withRepo(VolumeMount(volume, "files", true)), DataRoot)
+	if err != nil || foreign.SnapshotID == "" {
+		t.Fatalf("capture the other host's data: %+v, %v", foreign, err)
+	}
 	before, err := local.AllSnapshots(ctx)
-	if err != nil || len(before) != 7 {
+	if err != nil || len(before) != 8 {
 		t.Fatalf("snapshots before retention: %d %v", len(before), err)
 	}
 	made := map[string]bool{summary.SnapshotID: true}
@@ -171,7 +182,7 @@ func TestResticRunsAgainstARealRepository(t *testing.T) {
 		left = append(left, s.ID)
 	}
 	slices.Sort(left)
-	want := []string{summary.SnapshotID, ids["yesterday"], ids["kept-checkpoint"], ids["live-checkpoint"]}
+	want := []string{foreign.SnapshotID, summary.SnapshotID, ids["yesterday"], ids["kept-checkpoint"], ids["live-checkpoint"]}
 	slices.Sort(want)
 	if !slices.Equal(left, want) {
 		t.Fatalf("snapshots after retention: %v, want %v", left, want)
@@ -208,6 +219,14 @@ func TestResticRunsAgainstARealRepository(t *testing.T) {
 	got, err := os.ReadFile(filepath.Join(restored, "volumes", "files", "note.txt"))
 	if err != nil || string(got) != "kept\n" {
 		t.Fatalf("restored %q %v", got, err)
+	}
+	otherDir := t.TempDir()
+	if _, err := r.Restore(ctx, foreign.SnapshotID, "second-box", withRepo(DirMount(otherDir, false))); err != nil {
+		t.Fatalf("restore the other host after both prunes: %v", err)
+	}
+	other, err := os.ReadFile(filepath.Join(otherDir, "volumes", "files", "note.txt"))
+	if err != nil || string(other) != "other-host\n" {
+		t.Fatalf("other host's restored data: %q, %v", other, err)
 	}
 	// The password really is what opens it.
 	if _, err := runner(password+"x").run(ctx, withRepo(), "snapshots", "--json"); err == nil {
