@@ -282,7 +282,7 @@ func (o s3Object) checkDeleteTarget(check Check) error {
 	if o.VersionID != "" && o.VersionID != "null" {
 		return nil
 	}
-	if check.NotWrittenSince.IsZero() && check.Key == nil && check.Whole == nil {
+	if !check.guarded() {
 		return nil
 	}
 	return fmt.Errorf("%w: %q", ErrMutableS3Object, o.Key)
@@ -543,8 +543,9 @@ type s3Upload struct {
 	Initiated time.Time `xml:"Initiated"`
 }
 
-// uploads lists a bucket's unfinished multipart uploads. Their parts are
-// billed and keep the bucket from being deleted.
+// uploads lists a bucket's unfinished multipart uploads. A nil slice with
+// no error means the store does not support listing uploads. A supported
+// listing is non-nil even when the store reports no uploads.
 //
 // A store without such uploads says so as one without versions does: it
 // refuses the call, or it answers with the plain listing of the bucket,
@@ -552,7 +553,7 @@ type s3Upload struct {
 // first answer. The listing is held to the order of its markers and to the
 // bound on empty pages, as the listings of files are.
 func (c *s3) uploads(ctx context.Context, bucket string) ([]s3Upload, error) {
-	var all []s3Upload
+	all := []s3Upload{}
 	q := url.Values{"uploads": {""}, "max-uploads": {"1000"}}
 	var after markers
 	empty := 0
@@ -607,7 +608,7 @@ func (c *s3) uploads(ctx context.Context, bucket string) ([]s3Upload, error) {
 
 // examine reads the whole bucket against the check and returns its
 // unfinished uploads.
-func (c *s3) examine(ctx context.Context, b Bucket, check Check) ([]s3Upload, error) {
+func (c *s3) examine(ctx context.Context, b Bucket, check Check, seen inspectedVersions) ([]s3Upload, error) {
 	pending, err := c.uploads(ctx, b.Name)
 	if err != nil {
 		return nil, err
@@ -628,6 +629,7 @@ func (c *s3) examine(ctx context.Context, b Bucket, check Check) ([]s3Upload, er
 			}
 			if targetErr == nil {
 				targetErr = o.checkDeleteTarget(check)
+				seen.record(o.Key, o.VersionID)
 			}
 		}
 		return nil
@@ -641,7 +643,7 @@ func (c *s3) examine(ctx context.Context, b Bucket, check Check) ([]s3Upload, er
 }
 
 func (c *s3) Examine(ctx context.Context, b Bucket, check Check) error {
-	_, err := c.examine(ctx, b, check)
+	_, err := c.examine(ctx, b, check, nil)
 	return err
 }
 
@@ -678,7 +680,8 @@ func (c *s3) DeleteBucket(ctx context.Context, b Bucket, check Check) (Deleted, 
 	// Read the whole bucket before deleting any of it, so a bucket that
 	// does not pass loses nothing. The pages are checked again below for
 	// what arrives while the deletion runs.
-	pending, err := c.examine(ctx, b, check)
+	seen := check.deletionInventory()
+	pending, err := c.examine(ctx, b, check, seen)
 	if err != nil {
 		return d, err
 	}
@@ -719,6 +722,9 @@ func (c *s3) DeleteBucket(ctx context.Context, b Bucket, check Check) (Deleted, 
 				if err := o.checkDeleteTarget(check); err != nil {
 					return err
 				}
+				if err := seen.require(o.Key, o.VersionID); err != nil {
+					return err
+				}
 			}
 			for _, o := range objects {
 				var q url.Values
@@ -751,6 +757,21 @@ func (c *s3) DeleteBucket(ctx context.Context, b Bucket, check Check) (Deleted, 
 			break
 		}
 		last, behind = first, 0
+	}
+	// Multipart uploads are listed separately from object versions. An
+	// upload that started after inspection belongs to its writer. Leave
+	// the bucket in place while any upload remains visible.
+	if seen != nil {
+		uploads, err := c.uploads(ctx, b.Name)
+		if err != nil {
+			return d, err
+		}
+		if pending != nil && uploads == nil {
+			return d, errors.New("the store stopped listing unfinished uploads before bucket deletion")
+		}
+		if len(uploads) != 0 {
+			return d, fmt.Errorf("unfinished upload of %q remains before bucket deletion", uploads[0].Key)
+		}
 	}
 	if err := c.do(ctx, http.MethodDelete, "/"+b.Name, nil, nil); err != nil {
 		return d, fmt.Errorf("delete bucket: %w", err)

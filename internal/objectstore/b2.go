@@ -277,22 +277,23 @@ func (c *b2) Usage(ctx context.Context, b Bucket) (Usage, error) {
 	return u, err
 }
 
-func b2Checked(check Check) func([]b2File) error {
-	return func(files []b2File) error {
+func (c *b2) examine(ctx context.Context, b Bucket, check Check, seen inspectedVersions) error {
+	if err := c.versions(ctx, b, func(files []b2File) error {
 		for _, f := range files {
 			if err := check.file(f.Name, f.uploadedAt()); err != nil {
 				return err
 			}
+			seen.record(f.Name, f.ID)
 		}
 		return nil
-	}
-}
-
-func (c *b2) Examine(ctx context.Context, b Bucket, check Check) error {
-	if err := c.versions(ctx, b, b2Checked(check)); err != nil {
+	}); err != nil {
 		return err
 	}
 	return check.whole()
+}
+
+func (c *b2) Examine(ctx context.Context, b Bucket, check Check) error {
+	return c.examine(ctx, b, check, nil)
 }
 
 func (c *b2) DeleteBucket(ctx context.Context, b Bucket, check Check) (Deleted, error) {
@@ -300,13 +301,18 @@ func (c *b2) DeleteBucket(ctx context.Context, b Bucket, check Check) (Deleted, 
 	// Read the whole bucket before deleting any of it, so a bucket that
 	// does not pass loses nothing. The pages are checked again below for
 	// what arrives while the deletion runs.
-	if err := c.Examine(ctx, b, check); err != nil {
+	seen := check.deletionInventory()
+	if err := c.examine(ctx, b, check, seen); err != nil {
 		return d, err
 	}
-	checked := b2Checked(check)
 	err := c.versions(ctx, b, func(files []b2File) error {
-		if err := checked(files); err != nil {
-			return err
+		for _, f := range files {
+			if err := check.file(f.Name, f.uploadedAt()); err != nil {
+				return err
+			}
+			if err := seen.require(f.Name, f.ID); err != nil {
+				return err
+			}
 		}
 		for _, f := range files {
 			err := c.call(ctx, "b2_delete_file_version", map[string]any{"fileName": f.Name, "fileId": f.ID}, nil)

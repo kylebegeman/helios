@@ -59,6 +59,36 @@ type Check struct {
 	Whole func() error
 }
 
+func (c Check) guarded() bool {
+	return !c.NotWrittenSince.IsZero() || c.Key != nil || c.Whole != nil
+}
+
+// A version ID is scoped to its key. Keep the identities from this
+// deletion's checked inventory until the last deletion page is read.
+type versionIdentity struct{ key, id string }
+
+type inspectedVersions map[versionIdentity]bool
+
+func (c Check) deletionInventory() inspectedVersions {
+	if !c.guarded() {
+		return nil
+	}
+	return make(inspectedVersions)
+}
+
+func (seen inspectedVersions) record(key, id string) {
+	if seen != nil {
+		seen[versionIdentity{key, id}] = true
+	}
+}
+
+func (seen inspectedVersions) require(key, id string) error {
+	if seen != nil && !seen[versionIdentity{key, id}] {
+		return fmt.Errorf("version %q of %q appeared after the bucket was inspected", id, key)
+	}
+	return nil
+}
+
 func (c Check) written(key string, at time.Time) error {
 	if c.NotWrittenSince.IsZero() {
 		return nil
@@ -108,8 +138,9 @@ type Store interface {
 	Examine(ctx context.Context, b Bucket, check Check) error
 	// DeleteBucket deletes every file version and unfinished upload in a
 	// bucket, then the bucket. It reads the whole bucket first and deletes
-	// nothing when the contents do not pass the check. It can be run again
-	// after any failure: what is gone stays gone and the rest is deleted.
+	// nothing when the contents do not pass the check. With a guard, a
+	// deletion page may only remove the versions in that call's inventory.
+	// A retry takes a fresh inventory of everything that remains.
 	// Unfinished uploads that are listed apart from the files are cancelled
 	// first; then the files are deleted in the order of their names, so
 	// what a deletion that stopped leaves behind is the end of that order.

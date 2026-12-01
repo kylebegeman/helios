@@ -857,6 +857,9 @@ func TestS3ListsUnfinishedUploadsToTheEndOrEndsInAnError(t *testing.T) {
 	fake.uploads["helios-site"] = []s3Upload{{Key: "data/cc/half", UploadID: "u1"}, {Key: "data/cc/half", UploadID: "u2"}, {Key: "data/dd/half", UploadID: "u3"}}
 	var asked []string
 	fake.uploadPage = func(_ int, marker string) string {
+		if len(fake.uploads["helios-site"]) == 0 {
+			return last
+		}
 		asked = append(asked, marker)
 		switch marker {
 		case "@":
