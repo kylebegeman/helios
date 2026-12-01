@@ -56,7 +56,7 @@ func TestASweepRecoversAnOperationWhoseLeaseOutlivesTheRestart(t *testing.T) {
 	}
 	store.Close()
 
-	socketDir, err := os.MkdirTemp("/tmp", "bedrock-daemon-")
+	socketDir, err := os.MkdirTemp("", "bd-daemon-")
 	if err != nil {
 		t.Fatal(err)
 	}

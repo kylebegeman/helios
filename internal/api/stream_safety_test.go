@@ -39,7 +39,7 @@ func TestNonreadingEventClientCannotBlockAnOperation(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer store.Close()
-	dir, err := os.MkdirTemp("/tmp", "bedrock-stream-")
+	dir, err := os.MkdirTemp("", "bd-stream-")
 	if err != nil {
 		t.Fatal(err)
 	}

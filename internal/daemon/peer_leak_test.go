@@ -75,7 +75,7 @@ func TestNoMeshAddressLeaves(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	socketDir, err := os.MkdirTemp("/tmp", "bedrock-peer-leak-")
+	socketDir, err := os.MkdirTemp("", "bd-peer-leak-")
 	if err != nil {
 		t.Fatal(err)
 	}

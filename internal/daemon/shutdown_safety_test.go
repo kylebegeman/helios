@@ -48,7 +48,7 @@ func TestShutdownClosesAClientThatStopsReadingEvents(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer store.Close()
-	socketDir, err := os.MkdirTemp("/tmp", "bedrock-shutdown-")
+	socketDir, err := os.MkdirTemp("", "bd-shutdown-")
 	if err != nil {
 		t.Fatal(err)
 	}
