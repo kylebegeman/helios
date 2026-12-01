@@ -781,7 +781,7 @@ func TestS3PlainListingThatDoesNotCarryOnEndsInAnError(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), broken.want) || len(fake.deletes) != 0 {
 			t.Fatalf("%s: delete error %v, deletes %v", name, err, fake.deletes)
 		}
-		if fake.lists > 4*s3EmptyPages {
+		if fake.lists > 4*maxEmptyPages {
 			t.Fatalf("%s: the bucket was listed %d times", name, fake.lists)
 		}
 		cancel()
@@ -812,7 +812,7 @@ func TestS3VersionListingThatDoesNotCarryOnEndsInAnError(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), broken.want) || len(fake.deletes) != 0 {
 			t.Fatalf("%s: delete error %v, deletes %v", name, err, fake.deletes)
 		}
-		if fake.lists > 4*s3EmptyPages {
+		if fake.lists > 4*maxEmptyPages {
 			t.Fatalf("%s: the bucket was listed %d times", name, fake.lists)
 		}
 		cancel()
@@ -897,7 +897,7 @@ func TestS3ListsUnfinishedUploadsToTheEndOrEndsInAnError(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), broken.want) || len(fake.deletes) != 0 {
 			t.Fatalf("%s: delete error %v, deletes %v", name, err, fake.deletes)
 		}
-		if fake.uploadLists > 4*s3EmptyPages {
+		if fake.uploadLists > 4*maxEmptyPages {
 			t.Fatalf("%s: the uploads were listed %d times", name, fake.uploadLists)
 		}
 		cancel()

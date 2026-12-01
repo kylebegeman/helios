@@ -286,32 +286,6 @@ const (
 // s3UploadListing is the root element of a listing of unfinished uploads.
 const s3UploadListing = "ListMultipartUploadsResult"
 
-// s3EmptyPages is how many pages in a row a listing may hold nothing and
-// still say there is more.
-const s3EmptyPages = 16
-
-// markers holds the markers of a listing to the order of its names. A page
-// says where the next one carries on: after a name and, among the entries
-// of that name, after an id. The names come in order, so each marker must
-// lie after the one before it.
-type markers struct {
-	key  string
-	seen map[string]bool
-}
-
-// passed takes the marker a page named and reports whether the listing has
-// been there already.
-func (m *markers) passed(key, id string) bool {
-	switch {
-	case m.seen == nil || key > m.key:
-		m.key, m.seen = key, map[string]bool{}
-	case key < m.key || m.seen[id]:
-		return true
-	}
-	m.seen[id] = true
-	return false
-}
-
 // noListing is the error for an answer that is not the listing asked for.
 // Read as one it would hold nothing, and a full bucket would pass for an
 // empty one.
@@ -402,7 +376,7 @@ func (c *s3) versions(ctx context.Context, bucket string, each func([]s3Object) 
 		}
 		if len(page) > 0 {
 			empty = 0
-		} else if empty++; empty > s3EmptyPages {
+		} else if empty++; empty > maxEmptyPages {
 			return true, fmt.Errorf("list file versions: the listing does not end: %d pages in a row held nothing and said there was more", empty)
 		}
 		if after.passed(out.NextKeyMarker, out.NextVersionIDMarker) {
@@ -453,7 +427,7 @@ func (c *s3) plainObjects(ctx context.Context, bucket string, each func([]s3Obje
 				return errors.New("list files: the store gave a page it had already given")
 			}
 			last, listed, empty = out.Contents[n-1].Key, true, 0
-		} else if empty++; out.IsTruncated && empty > s3EmptyPages {
+		} else if empty++; out.IsTruncated && empty > maxEmptyPages {
 			return fmt.Errorf("list files: the listing does not end: %d pages in a row held nothing and said there was more", empty)
 		}
 		if err := each(out.Contents); err != nil {
@@ -539,7 +513,7 @@ func (c *s3) uploads(ctx context.Context, bucket string) ([]s3Upload, error) {
 		}
 		if len(out.Uploads) > 0 {
 			empty = 0
-		} else if empty++; empty > s3EmptyPages {
+		} else if empty++; empty > maxEmptyPages {
 			return nil, fmt.Errorf("list unfinished uploads: the listing does not end: %d pages in a row held nothing and said there was more", empty)
 		}
 		if after.passed(out.NextKeyMarker, out.NextUploadIDMarker) {

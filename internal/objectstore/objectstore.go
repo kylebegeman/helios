@@ -141,6 +141,32 @@ const requestTimeout = 60 * time.Second
 // is well under a megabyte.
 const responseLimit = 32 << 20
 
+// maxEmptyPages is how many pages in a row a listing may hold nothing and
+// still say there is more.
+const maxEmptyPages = 16
+
+// markers holds the markers of a listing to the order of its names. A page
+// says where the next one carries on: after a name and, among the entries
+// of that name, after an id. The names come in order, so each marker must
+// lie after the one before it.
+type markers struct {
+	key  string
+	seen map[string]bool
+}
+
+// passed takes the marker a page named and reports whether the listing has
+// been there already.
+func (m *markers) passed(key, id string) bool {
+	switch {
+	case m.seen == nil || key > m.key:
+		m.key, m.seen = key, map[string]bool{}
+	case key < m.key || m.seen[id]:
+		return true
+	}
+	m.seen[id] = true
+	return false
+}
+
 // attempts is how often one request is tried when the store says it is
 // busy. Backblaze answers 503 as a matter of course and expects a retry.
 const attempts = 4

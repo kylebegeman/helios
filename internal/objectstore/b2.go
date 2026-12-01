@@ -243,17 +243,38 @@ func (c *b2) versions(ctx context.Context, b Bucket, each func([]b2File) error) 
 		return errors.New("a Backblaze bucket needs its id")
 	}
 	in := map[string]any{"bucketId": b.ID, "maxFileCount": b2Page}
+	var after markers
+	empty := 0
 	for {
 		var out struct {
 			Files        []b2File `json:"files"`
 			NextFileName *string  `json:"nextFileName"`
-			NextFileID   *string  `json:"nextFileId"`
+			NextFileID   string   `json:"nextFileId"`
 		}
 		if err := c.call(ctx, "b2_list_file_versions", in, &out); err != nil {
 			return err
 		}
 		if out.Files == nil {
 			return errors.New("b2_list_file_versions: missing file listing")
+		}
+		if out.NextFileName == nil && out.NextFileID != "" {
+			return errors.New("b2_list_file_versions: a continuation id without a file name")
+		}
+		if out.NextFileName != nil {
+			name := *out.NextFileName
+			if name == "" || after.passed(name, out.NextFileID) {
+				return errors.New("b2_list_file_versions: the continuation marker did not advance")
+			}
+			if len(out.Files) > 0 {
+				empty = 0
+			} else if empty++; empty > maxEmptyPages {
+				return errors.New("b2_list_file_versions: too many consecutive empty pages")
+			}
+			in["startFileName"] = name
+			delete(in, "startFileId")
+			if out.NextFileID != "" {
+				in["startFileId"] = out.NextFileID
+			}
 		}
 		// A delete identifies a version by name and ID alone. Require the
 		// listing to bind every version to this bucket before using the page.
@@ -267,11 +288,6 @@ func (c *b2) versions(ctx context.Context, b Bucket, each func([]b2File) error) 
 		}
 		if out.NextFileName == nil {
 			return nil
-		}
-		in["startFileName"] = *out.NextFileName
-		delete(in, "startFileId")
-		if out.NextFileID != nil {
-			in["startFileId"] = *out.NextFileID
 		}
 	}
 }
