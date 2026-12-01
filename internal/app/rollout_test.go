@@ -514,7 +514,7 @@ func TestResumedPullKeepsEarlierImagesAndPinnedSecrets(t *testing.T) {
 
 func TestRestoreKeepsItsSnapshotIdentityAcrossReplanning(t *testing.T) {
 	staging := t.TempDir()
-	original := &restic.Snapshot{ID: "0123456789abcdef", ShortID: "01234567", Time: time.Now().UTC()}
+	original := &restic.Snapshot{ID: strings.Repeat("0123456789abcdef", 4), ShortID: "01234567", Time: time.Now().UTC()}
 	if err := writeRestoreSnapshot(staging, original); err != nil {
 		t.Fatal(err)
 	}
@@ -546,7 +546,7 @@ func TestRestoreResumeAdoptsItsRunAndUsesTheFetchedSnapshot(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(staging, "manifest.json"), mf, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	snapshot := &restic.Snapshot{ID: "0123456789abcdef", ShortID: "01234567", Time: time.Now().UTC()}
+	snapshot := &restic.Snapshot{ID: strings.Repeat("0123456789abcdef", 4), ShortID: "01234567", Time: time.Now().UTC()}
 	if err := writeRestoreSnapshot(staging, snapshot); err != nil {
 		t.Fatal(err)
 	}
