@@ -52,8 +52,8 @@ func (t Target) Validate() error {
 		return errors.New("remote binary must be an absolute path")
 	}
 	for _, p := range []string{t.IdentityFile, t.KnownHostsFile} {
-		if strings.ContainsAny(p, "\x00\r\n") {
-			return errors.New("SSH file path contains a control character")
+		if err := validateSSHFilePath(p); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -159,6 +159,23 @@ func Shell(args ...string) string {
 	return strings.Join(q, " ")
 }
 
+func validateSSHFilePath(path string) error {
+	if strings.ContainsAny(path, "\x00\r\n") {
+		return errors.New("SSH file path contains a control character")
+	}
+	return nil
+}
+
+// KnownHostsFileOption keeps a path inside a single OpenSSH configuration
+// value. The -o argument is parsed again after ordinary argv processing.
+func KnownHostsFileOption(path string) (string, error) {
+	if err := validateSSHFilePath(path); err != nil {
+		return "", err
+	}
+	escaped := strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(path)
+	return `UserKnownHostsFile="` + escaped + `"`, nil
+}
+
 // Transport executes SSH directly. Program supports the existing BEDROCK_SSH
 // wrapper convention; it is not passed through a local shell.
 type Transport struct{ Program []string }
@@ -180,10 +197,11 @@ func (tr Transport) Command(ctx context.Context, t Target, script string) (*exec
 		args = append(args, "-i", t.IdentityFile, "-o", "IdentitiesOnly=yes")
 	}
 	if t.KnownHostsFile != "" {
-		// OpenSSH parses -o as configuration syntax after argv parsing.
-		// Keep spaces, quotes and backslashes inside one filename.
-		path := strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(t.KnownHostsFile)
-		args = append(args, "-o", `UserKnownHostsFile="`+path+`"`)
+		option, err := KnownHostsFileOption(t.KnownHostsFile)
+		if err != nil {
+			return nil, err
+		}
+		args = append(args, "-o", option)
 	}
 	args = append(args, "--", t.SSH, script)
 	return exec.CommandContext(ctx, program[0], args...), nil

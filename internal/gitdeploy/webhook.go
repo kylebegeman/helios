@@ -570,6 +570,14 @@ func (r *Receiver) fetch(ctx context.Context, h state.GitHook, tips map[string]b
 	if err != nil {
 		return "", "", "", err
 	}
+	var knownHosts string
+	if usesSSH(h.Repo) {
+		// Mirrors under this sources directory share a host trust file.
+		knownHosts, err = remote.KnownHostsFileOption(filepath.Join(sourceRoot, "known_hosts"))
+		if err != nil {
+			return "", "", "", err
+		}
+	}
 	mirror := filepath.Join(sourceRoot, h.App+".git")
 	if _, err := os.Stat(filepath.Join(mirror, "HEAD")); errors.Is(err, os.ErrNotExist) {
 		if err := os.MkdirAll(r.SourcesDir, 0o700); err != nil {
@@ -580,7 +588,7 @@ func (r *Receiver) fetch(ctx context.Context, h state.GitHook, tips map[string]b
 		}
 	}
 	env := append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
-	if usesSSH(h.Repo) {
+	if knownHosts != "" {
 		values, _, err := r.Secrets.LoadCurrent(integration.App)
 		if err != nil {
 			return "", "", "", err
@@ -597,7 +605,9 @@ func (r *Receiver) fetch(ctx context.Context, h state.GitHook, tips map[string]b
 			return "", "", "", err
 		}
 		defer os.Remove(keyFile)
-		env = append(env, "GIT_SSH_COMMAND=ssh -i "+remote.Quote(keyFile)+" -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="+remote.Quote(filepath.Join(sourceRoot, "known_hosts")))
+		command := remote.Shell("ssh", "-i", keyFile, "-o", "IdentitiesOnly=yes", "-o", "IdentityAgent=none",
+			"-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new", "-o", knownHosts)
+		env = append(env, "GIT_SSH_COMMAND="+command)
 	}
 	ref := "refs/heads/" + h.Branch
 	fetch := exec.CommandContext(ctx, "git", "-C", mirror, "fetch", "--quiet", "--force", "--depth", "1", h.Repo, ref+":"+ref)
