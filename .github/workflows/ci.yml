@@ -85,7 +85,12 @@ jobs:
         with:
           go-version-file: go.mod
       - name: Install the advisory scanner on the runner
-        run: GOBIN="$RUNNER_TEMP" go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
+        # Build the scanner with the module's selected toolchain. A scanner built with
+        # the older setup Go cannot load the newer standard library and fails every scan.
+        run: |
+          toolchain="$(go env GOVERSION)"
+          GOTOOLCHAIN="$toolchain" GOBIN="$RUNNER_TEMP" go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
+          go version "$RUNNER_TEMP/govulncheck" | grep -F ": $toolchain"
       - name: Check reachable Go vulnerabilities
         env:
           GOOS: ${{ matrix.goos }}
