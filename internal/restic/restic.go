@@ -197,6 +197,15 @@ var ErrNoRepository = errors.New("no repository")
 // credentials are mounted in a restic container.
 const secretsInside = "/run/bedrock-restic"
 
+// Check the mode visible inside the helper before sourcing the bind mount.
+// POSIX find matches a regular file with exactly the requested permissions.
+const resticEntrypoint = `credentials=` + secretsInside + `/env
+if [ "$(find "$credentials" -prune -type f -perm 0600 -print)" != "$credentials" ]; then
+    echo "restic needs a private 0600 credential file" >&2
+    exit 1
+fi
+set -a && . "$credentials" && set +a && exec /usr/bin/restic "$@"`
+
 // run executes restic with the mounts and returns its output lines.
 //
 // The repository's password and the storage credentials never go in the
@@ -213,7 +222,7 @@ func (r Runner) run(ctx context.Context, mounts []string, args ...string) ([]str
 	spec := docker.Spec{
 		Name:        "bedrock-" + r.Owner + "-restic-" + strings.TrimPrefix(filepath.Base(secrets), "bedrock-restic-"),
 		Image:       Image,
-		Entrypoint:  []string{"/bin/sh", "-c", `set -a && . ` + secretsInside + `/env && set +a && exec /usr/bin/restic "$@"`, "restic"},
+		Entrypoint:  []string{"/bin/sh", "-c", resticEntrypoint, "restic"},
 		Cmd:         args,
 		Env:         []string{"RESTIC_REPOSITORY=" + r.Repo.Repository, "RESTIC_CACHE_DIR=/cache"},
 		Labels:      map[string]string{docker.LabelApp: r.Owner, docker.LabelWorkload: "backup"},
