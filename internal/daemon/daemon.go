@@ -545,7 +545,7 @@ func (w logWriter) Write(p []byte) (int, error) {
 
 // listenHooks opens the webhooks socket the edge proxies to.
 func listenHooks() (net.Listener, error) {
-	if err := os.MkdirAll(edge.RunDir, 0o755); err != nil {
+	if err := edge.PrepareRunDir(); err != nil {
 		return nil, err
 	}
 	_ = os.Remove(edge.HooksSocket)

@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"syscall"
 	"time"
 
 	"github.com/kylebegeman/helios/internal/docker"
@@ -51,6 +52,21 @@ const (
 	AppNetworkPrefix = "bedrock.edge."
 )
 
+// PrepareRunDir restricts the directory shared by the root edge and daemon.
+func PrepareRunDir() error { return privateDir(RunDir) }
+
+func privateDir(path string) error {
+	if err := os.MkdirAll(path, 0700); err != nil {
+		return err
+	}
+	dir, err := os.OpenFile(path, os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	return dir.Chmod(0700)
+}
+
 // AppNetwork names the network an app's serving workloads share with the
 // edge and nothing else, so apps can't reach each other through it.
 func AppNetwork(app string) string { return AppNetworkPrefix + app }
@@ -88,7 +104,7 @@ func Ensure(ctx context.Context, engine *docker.Engine, boot []byte, out io.Writ
 		return err
 	}
 	for _, dir := range []string{RunDir, BootDir} {
-		if err := os.MkdirAll(dir, 0o750); err != nil {
+		if err := privateDir(dir); err != nil {
 			return err
 		}
 	}
