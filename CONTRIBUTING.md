@@ -12,16 +12,16 @@ when explicitly overriding `GOTOOLCHAIN`; older 1.27 builds are not made safe
 by satisfying the module's minimum 1.26 version.
 
 ```sh
-make check   # gofmt, go vet, go test ./...
-make build   # bin/helios for this Mac
+make check   # lane fixture checks, gofmt, go vet, go test ./...
+make build   # bin/helios for the build host
 make linux   # bin/helios-linux-amd64 for the machines
 ```
 
 CI runs `make check` and cross-builds for linux/amd64 and darwin/arm64 on
-every push and pull request. The tests use the standard library only, real
-SQLite stores in temporary directories, and fakes for the machine, Docker's
-API and Cloudflare's; `go test ./...` touches no network and no real
-Docker. Operational behavior is proven on a disposable Linux machine. Provisioning
+pushes to `next` and on pull requests. The default tests use temporary SQLite
+stores, local Git repositories, Unix sockets and loopback HTTP fixtures.
+Use the [isolated Mac recipe](docs/llm/START_HERE.md#local-verification)
+to keep host resources and external services out of local checks. Operational behavior is proven on a disposable Linux machine. Provisioning
 is separate from running proofs, and no proof assumes the historical
 Hostinger target is disposable. See [lane/README.md](lane/README.md).
 
