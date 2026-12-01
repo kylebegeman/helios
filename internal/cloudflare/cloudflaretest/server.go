@@ -128,6 +128,10 @@ func page[T any](items []T, r *http.Request) ([]T, map[string]int) {
 	if p <= 0 {
 		p = 1
 	}
+	// The provider encodes a successful empty listing as a JSON array.
+	if items == nil {
+		items = []T{}
+	}
 	total := len(items)
 	pages := (total + per - 1) / per
 	start, end := (p-1)*per, p*per
