@@ -604,10 +604,18 @@ func TestRecoveryStartsTheDataOfAnAppWhoseBackupsAreOffEmpty(t *testing.T) {
 	notes.Data = &manifest.Data{Postgres: &manifest.Postgres{Init: "db/init"}}
 	notes.Backup = &manifest.Backup{Off: true}
 	images := map[string]string{"web": "sha256:" + strings.Repeat("b", 64)}
+	notesVersion, err := x.stagedSecrets().Set(notes.App, postgresPasswordName, "source-database-value")
+	if err != nil {
+		t.Fatal(err)
+	}
 	var revs []state.Revision
 	for _, m := range []manifest.Manifest{scratch, notes} {
 		body, _ := json.Marshal(m)
-		revs = append(revs, state.Revision{App: m.App, ID: "source-current", Manifest: body, Images: images, CreatedAt: time.Now().Add(-time.Hour)})
+		rev := state.Revision{App: m.App, ID: "source-current", Manifest: body, Images: images, CreatedAt: time.Now().Add(-time.Hour)}
+		if m.App == notes.App {
+			rev.SecretsVersion = notesVersion
+		}
+		revs = append(revs, rev)
 	}
 	catalog := machineRecoveryCatalog{EmbeddedData: true, Revisions: revs, AppSnapshots: map[string]string{}, AppData: map[string]appBackupProvenance{}, AppInit: []string{"notes"}}
 	if err := validateRecoveryCatalog(catalog); err != nil {
@@ -622,9 +630,6 @@ func TestRecoveryStartsTheDataOfAnAppWhoseBackupsAreOffEmpty(t *testing.T) {
 		t.Fatalf("an app whose backups are on recovered without its pin: %v", err)
 	}
 	if err := x.save(&machineRecoveryRecord{Input: in, Snapshot: restic.Snapshot{ID: in.Snapshot}, Catalog: catalog, DataReady: map[string]bool{}}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := x.stagedSecrets().Set(notes.App, postgresPasswordName, "source-database-value"); err != nil {
 		t.Fatal(err)
 	}
 	fake := dockertest.New(t)
