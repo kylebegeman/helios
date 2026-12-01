@@ -119,11 +119,35 @@ raise SystemExit(code)
 '''
 
 
+# The first poll runs against the normal fixture transport. On its first
+# scheduled wait, resume at the phase deadline. The real subprocess calls
+# therefore get their normal startup budget regardless of the machine load.
+CLOCKED_OPERATION = """
+import sys
+import proof_operation
+
+class PollClock:
+    budget = 30
+    elapsed = 0
+
+    def monotonic(self):
+        return self.elapsed
+
+    def sleep(self, delay):
+        self.elapsed += self.budget
+
+clock = PollClock()
+proof_operation.time = clock
+sys.argv[1:1] = ["--timeout", str(clock.budget)]
+raise SystemExit(proof_operation.main())
+"""
+
+
 class ProofFixture:
     script = "prove-m2.sh"
     transport = TRANSPORT
 
-    def run_proof(self, scenario="normal", operation=None):
+    def run_proof(self, scenario="normal", phase=None):
         with tempfile.TemporaryDirectory(prefix="helios-m2-test-") as directory:
             root = Path(directory)
             lane = root / "lane"
@@ -145,10 +169,11 @@ class ProofFixture:
                 executable.chmod(0o755)
             (root / "state.json").write_text(json.dumps({"commands": [], "started": [], "queried": []}))
             command = ["bash", str(lane / self.script)]
-            if operation:
-                phase, seconds = operation
-                command = ["python3", str(lane / "proof_operation.py"), "--phase", phase,
-                           "--directory", "/var/lib/bedrock/m2-proof.abcdef", "--timeout", str(seconds),
+            if phase:
+                clocked = lane / "clocked_operation.py"
+                clocked.write_text(CLOCKED_OPERATION)
+                command = ["python3", str(clocked), "--phase", phase,
+                           "--directory", "/var/lib/bedrock/m2-proof.abcdef",
                            "--", str(tools / "ssh"), "fixture"]
             result = subprocess.run(command, text=True, capture_output=True,
                                     env={**os.environ, "PATH": str(tools) + os.pathsep + os.environ["PATH"],
@@ -179,19 +204,19 @@ class M2Proof(ProofFixture, unittest.TestCase):
             self.assertNotIn(later_phase, state["started"], state)
 
     def test_admission_wait_is_bounded_without_history_fallback(self):
-        result, state = self.run_proof("no-admission", operation=("good-upgrade", 0.25))
+        result, state = self.run_proof("no-admission", phase="good-upgrade")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("command admission", result.stderr)
         self.assertFalse(state["queried"])
 
     def test_own_terminal_wait_is_bounded(self):
-        result, state = self.run_proof("no-terminal", operation=("good-upgrade", 0.5))
+        result, state = self.run_proof("no-terminal", phase="good-upgrade")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("terminal receipt", result.stderr)
         self.assertEqual(set(state["queried"]), {"op-20261021-120003-ddddd"})
 
     def test_exit_marker_race_rereads_completed_admission(self):
-        result, state = self.run_proof("admission-exit-race", operation=("good-upgrade", 3))
+        result, state = self.run_proof("admission-exit-race", phase="good-upgrade")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(set(state["queried"]), {"op-20261021-120003-ddddd"})
 
