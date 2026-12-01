@@ -119,7 +119,7 @@ func runEdgeCheck(ctx context.Context, store *state.Store, m *manifest.Manifest,
 	if len(c.HeadersFromSecrets) == 0 {
 		return runCheck(ctx, c)
 	}
-	transport := publicTransport()
+	transport := publicTransport("")
 	defer transport.CloseIdleConnections()
 	return credentialCheck(ctx, c, values, transport, func(u *url.URL) error {
 		route, ok := m.CredentialRoute(u)
@@ -201,7 +201,7 @@ func credentialCheck(ctx context.Context, c manifest.Check, values map[string]st
 }
 
 func runGuardCheck(ctx context.Context, c manifest.Check) error {
-	transport := publicTransport()
+	transport := publicTransport("")
 	defer transport.CloseIdleConnections()
 	return guardCheck(ctx, c, transport)
 }

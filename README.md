@@ -745,6 +745,11 @@ path. Paths appear in the watch list and alerts. User information, queries
 and fragments are refused, including on redirects. An older registration
 with one of these fields is disabled. Use the identifier shown by
 `helios watch` with `helios watch remove`, then register a public health URL.
+A watch can follow a redirect to another public site. Connections from public
+checks use publicly routed addresses, including after DNS lookup or a redirect.
+To monitor a local service, register its numeric address and port explicitly.
+Only that socket receives the exception. A manifest's edge checks always use
+public destinations. Application checks go directly to the app container.
 
 A machine that is down can't say so, so machines that run Helios watch each
 other with `helios peer`. Every minute each server asks the others for a

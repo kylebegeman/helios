@@ -825,9 +825,10 @@ func checkTimeout(c manifest.Check) time.Duration {
 	return 10 * time.Second
 }
 
-// RunCheck performs one manifest check against the live URL, through the
-// edge, the way the watcher does between deploys.
-func RunCheck(ctx context.Context, c manifest.Check) error { return runCheck(ctx, c) }
+// RunCheck probes an operator-configured peer URL.
+func RunCheck(ctx context.Context, c manifest.Check) error {
+	return runCheckWithTransport(ctx, c, publicTransport(c.URL))
+}
 
 // PublicWatchProblem checks a registered watch and returns a diagnostic safe
 // to persist and deliver. Redirects must also name public watch URLs.
@@ -839,16 +840,11 @@ func PublicWatchProblem(ctx context.Context, raw string) string {
 	if err != nil {
 		return publicwatch.Failed
 	}
-	transport := publicTransport()
+	transport := publicTransport(raw)
 	defer transport.CloseIdleConnections()
 	c := manifest.Check{URL: raw}
 	within := checkTimeout(c)
-	client := &http.Client{Timeout: within, Transport: transport, CheckRedirect: func(next *http.Request, via []*http.Request) error {
-		if len(via) >= 10 || publicwatch.Validate(next.URL.String()) != nil {
-			return http.ErrUseLastResponse
-		}
-		return nil
-	}}
+	client := &http.Client{Timeout: within, Transport: transport, CheckRedirect: publicWatchRedirect}
 	err = evaluateCheck(c, client, req, within)
 	switch {
 	case err == nil:
@@ -872,13 +868,16 @@ func (s checkStatus) Error() string {
 // runCheck performs one manifest check against the live URL, through the
 // edge, resolving the name the way the world does.
 func runCheck(ctx context.Context, c manifest.Check) error {
+	return runCheckWithTransport(ctx, c, publicTransport(""))
+}
+
+func runCheckWithTransport(ctx context.Context, c manifest.Check, transport *http.Transport) error {
+	defer transport.CloseIdleConnections()
 	within := checkTimeout(c)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.URL, nil)
 	if err != nil {
 		return err
 	}
-	transport := publicTransport()
-	defer transport.CloseIdleConnections()
 	return evaluateCheck(c, &http.Client{Timeout: within, Transport: transport}, req, within)
 }
 
@@ -1170,13 +1169,6 @@ func (r Rollback) Plan(ctx context.Context, raw json.RawMessage) (*kernel.Plan, 
 		plan.Steps = append([]kernel.Step{rollbackCheckpointStep(r.Deploy, rev, *checkpoint)}, plan.Steps...)
 	}
 	return plan, nil
-}
-
-// publicTransport resolves names the way the world does, through a public
-// resolver, so a check isn't fooled by the machine's own cache.
-func publicTransport() *http.Transport {
-	dialer := &net.Dialer{Timeout: 10 * time.Second, Resolver: edge.PublicResolver}
-	return &http.Transport{DialContext: dialer.DialContext, TLSHandshakeTimeout: 10 * time.Second}
 }
 
 // secretsFor returns the values a revision runs with: the current version

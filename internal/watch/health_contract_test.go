@@ -82,11 +82,7 @@ func TestHealthProbeFollowsRedirectsWithinItsContainer(t *testing.T) {
 	}
 }
 
-func TestPublicWatchesRequire200AndMayFollowPublicRedirects(t *testing.T) {
-	outside := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusOK)
-	}))
-	defer outside.Close()
+func TestPublicWatchesRequire200AndMayFollowSameOriginRedirects(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/ok":
@@ -96,7 +92,7 @@ func TestPublicWatchesRequire200AndMayFollowPublicRedirects(t *testing.T) {
 		case "/down":
 			w.WriteHeader(http.StatusServiceUnavailable)
 		case "/redirect":
-			http.Redirect(w, r, outside.URL, http.StatusFound)
+			http.Redirect(w, r, "/ok", http.StatusFound)
 		default:
 			http.NotFound(w, r)
 		}
