@@ -42,6 +42,15 @@ type Deleted struct {
 // deleted.
 var ErrWrittenSince = errors.New("the bucket was written to after it was given up")
 
+// ErrUnverifiedUploads means cleanup cannot establish that the bucket is
+// free of unfinished uploads. A completed snapshot receipt cannot identify
+// the writer of an unfinished upload at the same key.
+var ErrUnverifiedUploads = errors.New("cannot verify ownership of unfinished uploads")
+
+func unfinishedUpload(key string) error {
+	return fmt.Errorf("%w: an upload of %q is still in progress", ErrUnverifiedUploads, key)
+}
+
 // Check is what a bucket's contents must pass before any of it is deleted.
 // Every part is optional.
 type Check struct {
@@ -53,7 +62,7 @@ type Check struct {
 	// file uploaded after it. Zero skips the check.
 	NotWrittenSince time.Time
 	// Key is called with the name of every file version and unfinished
-	// upload in the bucket while the whole bucket is read, and again with
+	// upload admitted by this check while the whole bucket is read, and again with
 	// the names of each page of file versions before that page is deleted.
 	// An error refuses the bucket and is returned as it is.
 	Key func(key string) error
@@ -64,7 +73,7 @@ type Check struct {
 }
 
 func (c Check) guarded() bool {
-	return !c.NotWrittenSince.IsZero() || c.Key != nil || c.Whole != nil
+	return c.RequireCompletedUploads || !c.NotWrittenSince.IsZero() || c.Key != nil || c.Whole != nil
 }
 
 // A version ID is scoped to its key. Keep the identities from this

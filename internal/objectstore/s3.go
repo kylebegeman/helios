@@ -606,6 +606,18 @@ func (c *s3) uploads(ctx context.Context, bucket string) ([]s3Upload, error) {
 	}
 }
 
+// noS3Uploads distinguishes an empty multipart inventory from a store
+// that did not return one. Both can have zero entries.
+func noS3Uploads(uploads []s3Upload, requireListing bool) error {
+	if requireListing && uploads == nil {
+		return fmt.Errorf("%w: the store did not return a multipart upload listing", ErrUnverifiedUploads)
+	}
+	if len(uploads) != 0 {
+		return unfinishedUpload(uploads[0].Key)
+	}
+	return nil
+}
+
 // examine reads the whole bucket against the check and returns its
 // unfinished uploads.
 func (c *s3) examine(ctx context.Context, b Bucket, check Check, seen inspectedVersions) ([]s3Upload, error) {
@@ -613,15 +625,19 @@ func (c *s3) examine(ctx context.Context, b Bucket, check Check, seen inspectedV
 	if err != nil {
 		return nil, err
 	}
-	for _, u := range pending {
-		if err := check.file(u.Key, u.Initiated); err != nil {
-			return nil, err
+	var targetErr error
+	if check.RequireCompletedUploads {
+		targetErr = noS3Uploads(pending, true)
+	} else {
+		for _, u := range pending {
+			if err := check.file(u.Key, u.Initiated); err != nil {
+				return nil, err
+			}
 		}
 	}
 	// Complete the read-only inventory even when an object cannot be
 	// deleted. The watch needs the ownership verdict and whether an
 	// interrupted purge already removed the repository config.
-	var targetErr error
 	if err := c.objects(ctx, b.Name, func(objects []s3Object) error {
 		for _, o := range objects {
 			if err := check.file(o.Key, o.LastModified); err != nil {
@@ -766,11 +782,8 @@ func (c *s3) DeleteBucket(ctx context.Context, b Bucket, check Check) (Deleted, 
 		if err != nil {
 			return d, err
 		}
-		if pending != nil && uploads == nil {
-			return d, errors.New("the store stopped listing unfinished uploads before bucket deletion")
-		}
-		if len(uploads) != 0 {
-			return d, fmt.Errorf("unfinished upload of %q remains before bucket deletion", uploads[0].Key)
+		if err := noS3Uploads(uploads, check.RequireCompletedUploads || pending != nil); err != nil {
+			return d, err
 		}
 	}
 	if err := c.do(ctx, http.MethodDelete, "/"+b.Name, nil, nil); err != nil {

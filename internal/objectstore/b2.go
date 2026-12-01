@@ -278,8 +278,15 @@ func (c *b2) Usage(ctx context.Context, b Bucket) (Usage, error) {
 }
 
 func (c *b2) examine(ctx context.Context, b Bucket, check Check, seen inspectedVersions) error {
+	var uploadErr error
 	if err := c.versions(ctx, b, func(files []b2File) error {
 		for _, f := range files {
+			if check.RequireCompletedUploads && f.Action == "start" {
+				if uploadErr == nil {
+					uploadErr = unfinishedUpload(f.Name)
+				}
+				continue
+			}
 			if err := check.file(f.Name, f.uploadedAt()); err != nil {
 				return err
 			}
@@ -289,7 +296,10 @@ func (c *b2) examine(ctx context.Context, b Bucket, check Check, seen inspectedV
 	}); err != nil {
 		return err
 	}
-	return check.whole()
+	if err := check.whole(); err != nil {
+		return err
+	}
+	return uploadErr
 }
 
 func (c *b2) Examine(ctx context.Context, b Bucket, check Check) error {
@@ -307,6 +317,9 @@ func (c *b2) DeleteBucket(ctx context.Context, b Bucket, check Check) (Deleted, 
 	}
 	err := c.versions(ctx, b, func(files []b2File) error {
 		for _, f := range files {
+			if check.RequireCompletedUploads && f.Action == "start" {
+				return unfinishedUpload(f.Name)
+			}
 			if err := check.file(f.Name, f.uploadedAt()); err != nil {
 				return err
 			}
