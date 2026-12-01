@@ -164,7 +164,7 @@ echo '{"message_type":"summary","snapshot_id":"fixture-snapshot"}'
 	if err := os.WriteFile(stub, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	for _, mode := range []string{"valid", "missing file", "wrong password", "missing storage key", "wrong storage key"} {
+	for _, mode := range []string{"valid", "missing file", "group readable", "wrong password", "missing storage key", "wrong storage key"} {
 		t.Run(mode, func(t *testing.T) {
 			fake := dockertest.New(t)
 			r := runner(t)
@@ -188,8 +188,15 @@ echo '{"message_type":"summary","snapshot_id":"fixture-snapshot"}'
 					t.Error("missing read-only credential mount or shell entrypoint")
 					return
 				}
-				if mode == "missing file" {
-					if err := os.Remove(filepath.Join(mount, "env")); err != nil {
+				path := filepath.Join(mount, "env")
+				switch mode {
+				case "group readable":
+					if err := os.Chmod(path, 0o640); err != nil {
+						t.Error(err)
+						return
+					}
+				case "missing file":
+					if err := os.Remove(path); err != nil {
 						t.Error(err)
 						return
 					}
@@ -207,8 +214,8 @@ echo '{"message_type":"summary","snapshot_id":"fixture-snapshot"}'
 					t.Error(err)
 					return
 				}
-				if mode == "missing file" && (code == 0 || len(data) != 0) {
-					t.Error("the entrypoint ran restic without its credential file")
+				if (mode == "missing file" || mode == "group readable") && (code == 0 || len(data) != 0) {
+					t.Errorf("the entrypoint ran restic with a %s credential file", mode)
 				}
 				fake.Update(c.Name, func(c *dockertest.Container) { c.ExitCode, c.Logs = code, string(data) })
 			}
@@ -219,7 +226,7 @@ echo '{"message_type":"summary","snapshot_id":"fixture-snapshot"}'
 				}
 			} else if err == nil || got != nil {
 				t.Fatalf("backup accepted unusable credentials: %+v, %v", got, err)
-			} else if mode != "missing file" && !strings.Contains(err.Error(), "fixture credentials rejected") {
+			} else if mode != "missing file" && mode != "group readable" && !strings.Contains(err.Error(), "fixture credentials rejected") {
 				t.Fatalf("lost the credential error: %v", err)
 			}
 		})
