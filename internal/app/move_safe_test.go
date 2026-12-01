@@ -683,6 +683,15 @@ func TestMoveRehearsalPinsOriginalCredentialsBeforeScratchDatabase(t *testing.T)
 	if _, _, err := integration.Set(sec, integration.StorageName, map[string]string{"kind": "s3", "endpoint": "https://storage.example.com", "key_id": "fixture", "key": "fixture", "bucket_prefix": "fixture", "password": "fixture"}); err != nil {
 		t.Fatal(err)
 	}
+	// The snapshot includes the URL that the source deploy derived. The
+	// destination only imported the password; its pin must rebuild the URL.
+	source := newSecrets(t)
+	version, err := source.SetAll(m.App, map[string]*string{postgresPasswordName: new("original"), DatabaseURLName: new(postgresURL(m, "original"))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifestJSON, _ := json.Marshal(m)
+	serveMoveSnapshotMetadata(t, fake, h, manifestJSON, source, version, "fixture")
 	test := MoveTest{Deploy: Deploy{Store: store, Secrets: sec, StateDir: filepath.Dir(store.Path())}, Hostname: func() string { return "target" }}
 	input := MoveStageInput{Source: dir, Revision: "test-" + MoveTargetRevision(h), Handoff: h}
 	raw, _ := json.Marshal(input)

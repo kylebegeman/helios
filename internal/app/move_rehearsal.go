@@ -149,13 +149,18 @@ func (t MoveTest) Plan(ctx context.Context, raw json.RawMessage) (*kernel.Plan, 
 		return nil
 	}}
 	plan := &kernel.Plan{Target: m.App, Recovery: kernel.Compensate, Steps: []kernel.Step{reserve, r.recordStep()}}
-	if m.Secrets != nil {
+	if !h.HasData && m.Secrets != nil {
 		plan.Steps = append(plan.Steps, r.secretsStep())
 	}
 	for _, group := range buildGroups(m) {
 		plan.Steps = append(plan.Steps, r.imageStep(group))
 	}
 	pin := kernel.Step{Name: "pin-test-images", Change: "pin source images and original credentials for scratch rehearsal", Apply: func(ctx context.Context, out io.Writer) error {
+		if h.HasData && len(snapshotSecretNames(m)) > 0 {
+			if err := pinMoveTestSecrets(ctx, r, h, workspace); err != nil {
+				return err
+			}
+		}
 		rev, _, _, err := r.pin(ctx)
 		if err != nil {
 			return err

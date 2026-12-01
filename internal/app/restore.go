@@ -501,6 +501,17 @@ func writeRestoreSnapshot(staging string, snapshot *restic.Snapshot, operation s
 }
 
 func readRestoreSnapshot(staging, operation string) (*restic.Snapshot, error) {
+	pin, err := loadRestoreSnapshotPin(staging)
+	if err != nil {
+		return nil, err
+	}
+	if pin.Operation != "" && pin.Operation != operation {
+		return nil, errors.New("the staged snapshot belongs to another restore operation")
+	}
+	return &pin.Snapshot, nil
+}
+
+func loadRestoreSnapshotPin(staging string) (*restoreSnapshotPin, error) {
 	data, err := os.ReadFile(filepath.Join(staging, "restore-snapshot.json"))
 	if err != nil {
 		return nil, fmt.Errorf("restore snapshot identity is missing; fetch the snapshot again: %w", err)
@@ -509,15 +520,12 @@ func readRestoreSnapshot(staging, operation string) (*restic.Snapshot, error) {
 	if err := json.Unmarshal(data, &pin); err != nil {
 		return nil, err
 	}
-	if pin.Operation != "" && pin.Operation != operation {
-		return nil, errors.New("the staged snapshot belongs to another restore operation")
-	}
 	// Older fetches could persist a prefix. Their key-independent restores
 	// can still resume. New fetches resolve the full ID before reading data.
 	if pin.ID == "" || pin.ID == "latest" {
 		return nil, errors.New("restore needs a pinned snapshot identity")
 	}
-	return &pin.Snapshot, nil
+	return &pin, nil
 }
 
 // describeData says what an app keeps, for a restore's first line.

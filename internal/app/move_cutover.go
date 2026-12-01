@@ -58,6 +58,17 @@ func (c MoveCutover) Plan(ctx context.Context, raw json.RawMessage) (*kernel.Pla
 	if manifestDigest(&m) != record.Handoff.ManifestDigest {
 		return nil, errors.New("staged manifest changed after final capture")
 	}
+	checkKeys := m.HasData() && len(snapshotSecretNames(&m)) > 0
+	x := finalMoveRestore(c.Deploy, record.Handoff)
+	if checkKeys && record.Phase != "cutover" {
+		values, err := c.Deploy.Secrets.Load(rev.App, rev.SecretsVersion)
+		if err != nil {
+			return nil, err
+		}
+		if err := x.verifyMoveRuntime(values); err != nil {
+			return nil, err
+		}
+	}
 	if err := c.Deploy.CloudflareOnly.checkRoutes(&m); err != nil {
 		return nil, err
 	}
@@ -113,6 +124,15 @@ func (c MoveCutover) Plan(ctx context.Context, raw json.RawMessage) (*kernel.Pla
 		if err != nil {
 			return err
 		}
+		rev, values, _, err := r.pin(ctx)
+		if err != nil {
+			return err
+		}
+		if checkKeys {
+			if err := x.verifyMoveRuntime(values); err != nil {
+				return err
+			}
+		}
 		if current.Phase == "staged" {
 			current.Phase = "cutting-over"
 			if err := saveMigration(r.store.Path(), current); err != nil {
@@ -121,10 +141,6 @@ func (c MoveCutover) Plan(ctx context.Context, raw json.RawMessage) (*kernel.Pla
 		}
 		if current.LiveContainers == nil {
 			current.LiveContainers = map[string]bool{}
-		}
-		rev, values, _, err := r.pin(ctx)
-		if err != nil {
-			return err
 		}
 		rev.Containers = r.containers
 		if err := r.store.SaveRevision(ctx, *rev); err != nil {
