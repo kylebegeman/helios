@@ -98,6 +98,11 @@ func ensureData(ctx context.Context, e *docker.Engine, store *secrets.Store, m *
 	return nil
 }
 
+func defaultDatabaseURL(m *manifest.Manifest, password string) string {
+	user, database := m.PostgresIdentity()
+	return fmt.Sprintf("postgres://%s:%s@%s:5432/%s?sslmode=disable", user, password, PostgresContainer(m.App), database)
+}
+
 // ensureServiceCredentials makes the passwords the data services start
 // with, before anything derives from them: the database superuser's, the
 // DATABASE_URL workloads get unless the manifest says otherwise, and the
@@ -118,8 +123,7 @@ func ensureServiceCredentials(store *secrets.Store, m *manifest.Manifest, out io
 			set(postgresPasswordName, randomHex(24))
 		}
 		if m.InjectsDatabaseURL() && values[DatabaseURLName] == "" {
-			user, database := m.PostgresIdentity()
-			set(DatabaseURLName, fmt.Sprintf("postgres://%s:%s@%s:5432/%s?sslmode=disable", user, values[postgresPasswordName], PostgresContainer(m.App), database))
+			set(DatabaseURLName, defaultDatabaseURL(m, values[postgresPasswordName]))
 		}
 	}
 	if m.HasObjects() {

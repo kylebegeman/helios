@@ -43,13 +43,14 @@ func (RestoreDef) Kind() string { return RestoreKind }
 // restoring is one restore being planned: what its steps share, and each
 // step as a method.
 type restoring struct {
-	r        RestoreDef
-	app      string
-	asked    string // the snapshot asked for: an id, or latest
-	staging  string
-	run      *backupRun
-	m        *manifest.Manifest
-	snapshot *restic.Snapshot
+	r            RestoreDef
+	app          string
+	asked        string // the snapshot asked for: an id, or latest
+	staging      string
+	run          *backupRun
+	snapshot     *restic.Snapshot
+	m            *manifest.Manifest
+	manifestHash string
 }
 
 // Plan implements kernel.Definition.
@@ -106,30 +107,34 @@ func (x *restoring) id() string {
 	return x.asked
 }
 
-// manifest is the app's manifest as the snapshot holds it, read once from
-// what fetch staged and checked before anything is restored.
+// Each data step checks the staged manifest against the target's current
+// keys again. A completed fetch does not authorize later secret changes.
 func (x *restoring) manifest() (*manifest.Manifest, error) {
-	if x.m != nil {
-		return x.m, nil
+	if x.m == nil {
+		data, err := os.ReadFile(filepath.Join(x.staging, "manifest.json"))
+		if err != nil {
+			return nil, fmt.Errorf("the fetched manifest is missing: %w", err)
+		}
+		var parsed manifest.Manifest
+		if err := json.Unmarshal(data, &parsed); err != nil {
+			return nil, err
+		}
+		if err := parsed.Validate(); err != nil {
+			return nil, fmt.Errorf("snapshot manifest: %w", err)
+		}
+		if parsed.App != x.app {
+			return nil, fmt.Errorf("snapshot belongs to %s, not %s", parsed.App, x.app)
+		}
+		x.m = &parsed
+		x.manifestHash = backupManifestHash(data)
 	}
-	data, err := os.ReadFile(filepath.Join(x.staging, "manifest.json"))
+	values, _, err := x.r.Secrets.LoadCurrent(x.app)
 	if err != nil {
-		return nil, fmt.Errorf("the fetched manifest is missing: %w", err)
-	}
-	var parsed manifest.Manifest
-	if err := json.Unmarshal(data, &parsed); err != nil {
 		return nil, err
 	}
-	if err := parsed.Validate(); err != nil {
-		return nil, fmt.Errorf("snapshot manifest: %w", err)
-	}
-	if parsed.App != x.app {
-		return nil, fmt.Errorf("snapshot belongs to %s, not %s", parsed.App, x.app)
-	}
-	if err := requireRestoreSecrets(x.r.Secrets, &parsed); err != nil {
+	if err := verifyStagedRestoreKeys(x.staging, x.manifestHash, x.m, x.r.Secrets, values); err != nil {
 		return nil, err
 	}
-	x.m = &parsed
 	return x.m, nil
 }
 
@@ -200,9 +205,10 @@ func (x *restoring) fetchStep() kernel.Step {
 				return x.run.fail(err)
 			}
 			id := x.id()
-			if _, err := rs.Restore(ctx, id, x.app, []string{restic.DirMount(x.staging, false)}, restic.DataRoot+"/manifest.json", restic.DataRoot+"/postgres.dump", restic.DataRoot+"/"+initSnapshotDir); err != nil {
+			if _, err := rs.Restore(ctx, id, x.app, []string{restic.DirMount(x.staging, false)}, restic.DataRoot+"/manifest.json", restic.DataRoot+"/"+appBackupProvenanceFile, restic.DataRoot+"/postgres.dump", restic.DataRoot+"/"+initSnapshotDir); err != nil {
 				return x.run.fail(err)
 			}
+			x.m = nil
 			mf, err := x.manifest()
 			if err != nil {
 				return x.run.fail(err)
@@ -419,10 +425,11 @@ func (x *restoring) doneStep() kernel.Step {
 	return kernel.Step{
 		Name: "done", Change: "record the restore; the app is ready to deploy",
 		Apply: func(ctx context.Context, out io.Writer) error {
-			result := state.BackupRun{Detail: "data restored; deploy the app to run it"}
-			if mf, err := x.manifest(); err == nil {
-				result.Detail = "data restored" + createdEmptyNote(mf) + "; deploy the app to run it"
+			mf, err := x.manifest()
+			if err != nil {
+				return x.run.fail(err)
 			}
+			result := state.BackupRun{Detail: "data restored" + createdEmptyNote(mf) + "; deploy the app to run it"}
 			if x.snapshot != nil {
 				result.Snapshot, result.SnapshotAt = x.snapshot.ShortID, x.snapshot.Time
 			} else {
@@ -525,65 +532,4 @@ func restoreInit(staging, stateDir, app string) (string, error) {
 		}
 	}
 	return dir, nil
-}
-
-// requireRestoreSecrets prevents a restore from silently replacing encryption
-// keys or credentials embedded in restored data. App snapshots deliberately
-// omit secrets; recover the sealed store from the machine backup first.
-func requireRestoreSecrets(store *secrets.Store, m *manifest.Manifest) error {
-	values, _, err := store.LoadCurrent(m.App)
-	if err != nil {
-		return err
-	}
-	required := map[string]bool{}
-	if m.Secrets != nil {
-		for name, format := range m.Secrets.Generate {
-			f, err := manifest.ParseSecretFormat(format)
-			if err != nil {
-				return err
-			}
-			if f.Kind != "value" {
-				required[name] = true
-			}
-		}
-	}
-	for _, w := range m.Workloads {
-		for _, name := range w.Secrets {
-			required[name] = true
-		}
-	}
-	if m.PostgresVersion() != "" {
-		required[postgresPasswordName] = true
-		for _, name := range m.Data.Postgres.Secrets {
-			required[name] = true
-		}
-	}
-	if m.HasObjects() {
-		required[ObjectsUserName], required[ObjectsPasswordName] = true, true
-	}
-	if m.Secrets != nil {
-		for name := range m.Secrets.Derive {
-			delete(required, name)
-		}
-		for name, format := range m.Secrets.Generate {
-			f, _ := manifest.ParseSecretFormat(format)
-			if f.Kind == "value" {
-				delete(required, name)
-			}
-		}
-	}
-	// The conventional URL can be rebuilt from the original service password.
-	if m.InjectsDatabaseURL() {
-		delete(required, DatabaseURLName)
-	}
-	var missing []string
-	for _, name := range sortedKeys(required) {
-		if values[name] == "" {
-			missing = append(missing, name)
-		}
-	}
-	if len(missing) > 0 {
-		return fmt.Errorf("restore %s's original secrets from the sealed machine backup before restoring data; missing: %s", m.App, strings.Join(missing, ", "))
-	}
-	return nil
 }

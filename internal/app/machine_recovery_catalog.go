@@ -524,6 +524,13 @@ func (b Backup) prepareMachineRecoveryCatalog(ctx context.Context, hostname, sta
 		if err != nil {
 			return err
 		}
+		keys, err := pinnedRestoreKeys(b.Secrets, *rev)
+		if err != nil {
+			return err
+		}
+		if err := checkRestoreKeyEvidence(provenance, rev.App, b.Secrets, keys); err != nil {
+			return fmt.Errorf("verify %s before embedding its data: %w", rev.App, err)
+		}
 		c.AppData[rev.App] = provenance
 		fmt.Fprintf(out, "%s's pinned app snapshot embedded in the machine backup\n", rev.App)
 	}

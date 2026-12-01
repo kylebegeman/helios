@@ -818,7 +818,7 @@ func (x *backingUp) appSnapshotStep(rev *state.Revision, m *manifest.Manifest) k
 				if active == nil || active.ID != rev.ID || active.SecretsVersion != rev.SecretsVersion || backupManifestHash(active.Manifest) != backupManifestHash(rev.Manifest) {
 					return errors.New("the active revision changed after this backup was prepared; start a fresh app backup")
 				}
-				if err := writeAppBackupProvenance(x.staging, *rev, time.Now().UTC()); err != nil {
+				if err := writeAppBackupProvenance(x.staging, *rev, time.Now().UTC(), x.b.Secrets, r.Repo.Password); err != nil {
 					return err
 				}
 				return x.captureSnapshot(ctx, r, mounts)

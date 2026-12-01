@@ -178,6 +178,13 @@ func (t MoveTest) Plan(ctx context.Context, raw json.RawMessage) (*kernel.Plan, 
 			if manifestDigestFromRaw(data) != h.ManifestDigest {
 				return errors.New("rehearsal snapshot manifest does not match source")
 			}
+			values, err := t.Deploy.Secrets.Load(m.App, d.rev.SecretsVersion)
+			if err != nil {
+				return err
+			}
+			if err := verifyStagedRestoreKeys(d.names.dir, backupManifestHash(data), m, t.Deploy.Secrets, values); err != nil {
+				return err
+			}
 			return writeRestoreSnapshot(d.names.dir, d.found)
 		}
 		plan.Steps = append(plan.Steps, restore)

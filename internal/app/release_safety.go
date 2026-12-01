@@ -77,6 +77,9 @@ func (r *rollout) releaseCheckpointStep() kernel.Step {
 					return err
 				}
 			}
+			if err := writeAppBackupProvenance(x.staging, *previous, time.Now().UTC(), r.d.Secrets, repo.Repo.Password); err != nil {
+				return err
+			}
 			var err error
 			x.summary, err = repo.Backup(ctx, m.App, mounts, restic.DataRoot)
 			// The checkpoint is in the repository now, whatever fails from

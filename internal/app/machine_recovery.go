@@ -429,6 +429,18 @@ func (x *machineRecovering) reseal(ctx context.Context, out io.Writer) error {
 		if rev.SecretsVersion > 0 && rec.SecretVersions[rev.App][rev.SecretsVersion] != rev.SecretsVersion {
 			return fmt.Errorf("%s's recorded secret version %d is missing from the snapshot", rev.App, rev.SecretsVersion)
 		}
+		// Older machine catalogs carry their own sealed source histories.
+		// New keyed app captures can also prove the pin against those values
+		// before images or data are installed on this target.
+		if p := rec.Catalog.AppData[rev.App]; p.RestoreKeysMAC != "" {
+			keys, err := pinnedRestoreKeys(x.stagedSecrets(), rev)
+			if err != nil {
+				return err
+			}
+			if err := checkRestoreKeyEvidence(p, rev.App, x.stagedSecrets(), keys); err != nil {
+				return err
+			}
+		}
 	}
 	rec.SecretsReady = true
 	if err := x.save(rec); err != nil {

@@ -12,8 +12,21 @@ creates its volumes and database empty, as its first deploy did. Each app
 snapshot records its exact revision, secret version, manifest digest and
 capture time. Machine backup refuses missing provenance, older revisions and
 changed secret versions, even when the volume layout and service versions are
-identical. The recorded app
-recovery points can be older than the machine snapshot;
+identical. For an app that uses secrets, new app snapshots also record a
+single authentication code covering the values its active revision used.
+App restore and move staging check it before restoring volumes or loading the
+database. A release checkpoint checks the rollback revision's pinned values
+before replacing live data. The destination can use its own machine identity
+and local secret version numbers. It needs the original app values and the
+repository password used at capture. Restic password changes require a fresh
+app backup for verification with the new password.
+
+Older app snapshots and release checkpoints lack this value check. If the app
+uses secrets, take a new capture on the source or use an existing whole-machine
+recovery point, which carries the sealed source histories. Older snapshots of
+apps without secrets still restore directly.
+
+The recorded app recovery points can be older than the machine snapshot;
 inspect the app backup history when choosing how much data loss is acceptable.
 Before losing the source, record its machine snapshot IDs with
 `helios backups bedrock --json` on that source machine and keep the inventory

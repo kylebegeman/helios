@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kylebegeman/helios/internal/docker"
 	"github.com/kylebegeman/helios/internal/docker/dockertest"
 	"github.com/kylebegeman/helios/internal/manifest"
 	"github.com/kylebegeman/helios/internal/restic"
@@ -142,5 +143,78 @@ func TestAppRestoreChecksTheKeysOfTheCapturedRevision(t *testing.T) {
 				t.Fatal("restore changed an existing target secret", err)
 			}
 		})
+	}
+}
+
+func TestAppRestoreCheckpointChecksKeysBeforeReplacingLiveData(t *testing.T) {
+	ctx := context.Background()
+	r, source := recoveryFixture(t)
+	m := releaseTestManifest()
+	w := m.Workloads["web"]
+	w.Secrets = []string{"DATA_KEY"}
+	m.Workloads["web"] = w
+	now := time.Now().UTC()
+	target := releaseTestRevision(t, r.Store, m, "old", state.RevisionPrevious, now)
+	sourceVersion, err := source.Set(m.App, "DATA_KEY", "fixture-source-key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	target.SecretsVersion, err = r.Secrets.Set(m.App, "DATA_KEY", "fixture-target-key")
+	if err != nil || target.SecretsVersion != sourceVersion {
+		t.Fatal("set up equal local version numbers", err)
+	}
+	if err := r.Store.SaveRevision(ctx, *target); err != nil {
+		t.Fatal(err)
+	}
+	current := releaseTestRevision(t, r.Store, m, "live", state.RevisionActive, now.Add(time.Minute))
+	snap := strings.Repeat("a", 64)
+	b := state.ReleaseBoundary{App: m.App, Revision: current.ID, PreviousRevision: target.ID, Compatibility: manifest.DataRestoreRequired, Snapshot: snap, StartedAt: now.Add(time.Minute)}
+	if err := r.Store.BeginReleaseBoundary(ctx, b); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Store.FinishReleaseBoundary(ctx, m.App, b.Revision, state.ReleaseFailed, "fixture", now.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	fake := dockertest.New(t)
+	fake.Add(dockertest.Container{Name: "live-app", Running: true, Labels: map[string]string{docker.LabelOwner: docker.OwnerValue, docker.LabelApp: m.App}})
+	vol := docker.VolumeName(m.App, "files")
+	fake.AddVolume(vol, map[string]string{docker.LabelOwner: docker.OwnerValue})
+	fake.OnCreate = func(c dockertest.Container) {
+		fake.Update(c.Name, func(c *dockertest.Container) {
+			c.ExitAfter = 1
+			switch c.Cmd[0] {
+			case "snapshots":
+				c.Logs = `[{"id":"` + snap + `","short_id":"aaaaaaaa"}]`
+			case "restore":
+				stage := filepath.Join(r.StateDir, "rollback-restores", m.App, b.Revision, "restore")
+				if err := os.WriteFile(filepath.Join(stage, "manifest.json"), target.Manifest, 0o600); err != nil {
+					t.Error(err)
+				}
+				if err := writeAppBackupProvenance(stage, *target, now, source, "same-backup-password"); err != nil {
+					t.Error(err)
+				}
+				c.Logs = `{"message_type":"summary","files_restored":2}`
+			}
+		})
+	}
+	step := rollbackCheckpointStep(Deploy{Store: r.Store, Secrets: r.Secrets, StateDir: r.StateDir}, target, b)
+	if err := step.Apply(ctx, io.Discard); err == nil || !strings.Contains(err.Error(), "original secrets") {
+		t.Fatalf("checkpoint failed to refuse different captured keys: %v", err)
+	}
+	if live, ok := fake.Container("live-app"); !ok || !live.Running {
+		t.Fatal("checkpoint stopped the live app")
+	}
+	for _, call := range fake.Calls() {
+		if strings.Contains(call, "DELETE /volumes/") {
+			t.Fatal("checkpoint removed a live volume")
+		}
+	}
+	currentKeys, v, err := r.Secrets.LoadCurrent(m.App)
+	if err != nil || v != target.SecretsVersion || currentKeys["DATA_KEY"] != "fixture-target-key" {
+		t.Fatal("refused checkpoint wrote a secret version", err)
+	}
+	boundary, err := r.Store.ReleaseBoundary(ctx, m.App, b.Revision)
+	if err != nil || boundary == nil || boundary.Status != state.ReleaseFailed {
+		t.Fatal("refused checkpoint began replacing live data", err)
 	}
 }

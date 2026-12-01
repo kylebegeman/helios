@@ -127,7 +127,7 @@ func (x *machineRecovering) data(ctx context.Context, out io.Writer) error {
 			}
 			continue
 		}
-		if err := requireRestoreSecrets(x.stagedSecrets(), &m); err != nil {
+		if _, err := pinnedRestoreKeys(x.stagedSecrets(), rev); err != nil {
 			return err
 		}
 		if !m.BackedUp() {
@@ -202,7 +202,7 @@ func (x *machineRecovering) data(ctx context.Context, out io.Writer) error {
 		if err != nil {
 			return err
 		}
-		if recorded := rec.Catalog.AppData[rev.App]; provenance.Revision != recorded.Revision || provenance.SecretsVersion != recorded.SecretsVersion || provenance.ManifestSHA256 != recorded.ManifestSHA256 || !provenance.CapturedAt.Equal(recorded.CapturedAt) {
+		if recorded := rec.Catalog.AppData[rev.App]; provenance.Revision != recorded.Revision || provenance.SecretsVersion != recorded.SecretsVersion || provenance.ManifestSHA256 != recorded.ManifestSHA256 || provenance.RestoreKeysMAC != recorded.RestoreKeysMAC || !provenance.CapturedAt.Equal(recorded.CapturedAt) {
 			return errors.New("restored app data provenance differs from its machine recovery catalog")
 		}
 		rec.DataReady[rev.App] = true

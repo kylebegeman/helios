@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/kylebegeman/helios/internal/manifest"
+	"github.com/kylebegeman/helios/internal/secrets"
 	"github.com/kylebegeman/helios/internal/state"
 )
 
@@ -25,6 +27,7 @@ type appBackupProvenance struct {
 	Revision       string    `json:"revision"`
 	SecretsVersion int       `json:"secrets_version"`
 	ManifestSHA256 string    `json:"manifest_sha256"`
+	RestoreKeysMAC string    `json:"restore_keys_mac,omitempty"`
 	CapturedAt     time.Time `json:"captured_at"`
 }
 
@@ -55,14 +58,23 @@ func validateAppBackupProvenance(rev state.Revision, p appBackupProvenance) erro
 	return nil
 }
 
-func readAppBackupProvenance(dir string, rev state.Revision) (appBackupProvenance, error) {
+func loadAppBackupProvenance(dir string) (appBackupProvenance, error) {
 	var p appBackupProvenance
 	path := filepath.Join(dir, appBackupProvenanceFile)
 	if err := recoveryPlainFile(path); err != nil {
-		return p, freshRecoveryBackupRequired(rev)
+		return p, err
 	}
 	data, err := os.ReadFile(path)
-	if err != nil || json.Unmarshal(data, &p) != nil {
+	if err != nil {
+		return p, err
+	}
+	err = json.Unmarshal(data, &p)
+	return p, err
+}
+
+func readAppBackupProvenance(dir string, rev state.Revision) (appBackupProvenance, error) {
+	p, err := loadAppBackupProvenance(dir)
+	if err != nil {
 		return p, freshRecoveryBackupRequired(rev)
 	}
 	if err := validateAppBackupProvenance(rev, p); err != nil {
@@ -75,17 +87,39 @@ func readAppBackupProvenance(dir string, rev state.Revision) (appBackupProvenanc
 	return p, nil
 }
 
-func writeAppBackupProvenance(dir string, rev state.Revision, captured time.Time) error {
-	manifest, err := os.ReadFile(filepath.Join(dir, "manifest.json"))
+func writeAppBackupProvenance(dir string, rev state.Revision, captured time.Time, store *secrets.Store, password string) error {
+	raw, err := os.ReadFile(filepath.Join(dir, "manifest.json"))
 	if err != nil {
 		return err
 	}
-	if backupManifestHash(manifest) != backupManifestHash(rev.Manifest) {
+	if backupManifestHash(raw) != backupManifestHash(rev.Manifest) {
 		return errors.New("the active revision changed after this backup was prepared; start a fresh app backup")
 	}
 	p := newAppBackupProvenance(rev, captured)
 	if err := validateAppBackupProvenance(rev, p); err != nil {
 		return err
 	}
+	keys, err := pinnedRestoreKeys(store, rev)
+	if err != nil {
+		return err
+	}
+	if len(keys) > 0 {
+		p.RestoreKeysMAC, err = p.keyMAC(password, keys)
+		if err != nil {
+			return err
+		}
+	}
 	return writeRecoveryJSON(filepath.Join(dir, appBackupProvenanceFile), p)
+}
+
+func pinnedRestoreKeys(store *secrets.Store, rev state.Revision) (map[string]string, error) {
+	var m manifest.Manifest
+	if err := json.Unmarshal(rev.Manifest, &m); err != nil {
+		return nil, err
+	}
+	values, err := store.Load(rev.App, rev.SecretsVersion)
+	if err != nil {
+		return nil, err
+	}
+	return restoreSecretValues(&m, values)
 }

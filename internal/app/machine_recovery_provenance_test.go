@@ -60,11 +60,13 @@ func TestRecoveryProvenanceRejectsOldCodeEvenWhenLayoutIsIdentical(t *testing.T)
 func TestRecoveryProvenanceMustMatchTheManifestActuallyBackedUp(t *testing.T) {
 	rev, good := provenanceFixture(t)
 	dir := t.TempDir()
+	sec := newSecrets(t)
+	rev.SecretsVersion = 0
 	manifestPath := filepath.Join(dir, "manifest.json")
 	if err := os.WriteFile(manifestPath, append(rev.Manifest, '\n'), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := writeAppBackupProvenance(dir, rev, good.CapturedAt); err != nil {
+	if err := writeAppBackupProvenance(dir, rev, good.CapturedAt, sec, "fixture-password"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := readAppBackupProvenance(dir, rev); err != nil {
@@ -82,7 +84,7 @@ func TestRecoveryProvenanceMustMatchTheManifestActuallyBackedUp(t *testing.T) {
 	if _, err := readAppBackupProvenance(dir, rev); err == nil {
 		t.Fatal("provenance did not detect a stale snapshot manifest")
 	}
-	if err := writeAppBackupProvenance(dir, rev, good.CapturedAt); err == nil {
+	if err := writeAppBackupProvenance(dir, rev, good.CapturedAt, sec, "fixture-password"); err == nil {
 		t.Fatal("an interrupted backup relabeled a stale manifest as current code")
 	}
 }

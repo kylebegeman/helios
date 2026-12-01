@@ -29,6 +29,8 @@ func TestAppRestoreFetchSelectsAnExactSnapshotBeforeStaging(t *testing.T) {
 		{"ambiguous prefix", "deadbeef", "", "ambiguous", []string{older, collision}},
 		{"absent ID", newer, "", "not found", []string{older}},
 		{"empty repository", "latest", "", "no backups", nil},
+		{"incomplete ID in latest inventory", "latest", "", "invalid snapshot ID", []string{"deadbeef"}},
+		{"inventory unavailable", older, "", "listing failed", nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
@@ -62,6 +64,10 @@ func TestAppRestoreFetchSelectsAnExactSnapshotBeforeStaging(t *testing.T) {
 					switch c.Cmd[0] {
 					case "snapshots":
 						c.Logs = string(list)
+						if tc.name == "inventory unavailable" {
+							c.ExitCode = 1
+							c.Logs = "listing failed"
+						}
 					case "restore":
 						restored = append(restored, c.Cmd[1])
 						if err := os.WriteFile(filepath.Join(staging, "manifest.json"), body, 0o600); err != nil {
