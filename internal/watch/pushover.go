@@ -16,6 +16,8 @@ import (
 
 	"github.com/kylebegeman/helios/internal/integration"
 	"github.com/kylebegeman/helios/internal/state"
+
+	"github.com/kylebegeman/helios/internal/httpclient"
 )
 
 // PushoverAPI is where Pushover takes messages.
@@ -145,7 +147,7 @@ const phoneTimeout = 30 * time.Second
 
 func client(c *http.Client) *http.Client {
 	if c != nil {
-		return c
+		return &http.Client{Transport: c.Transport, Jar: c.Jar, Timeout: c.Timeout, CheckRedirect: httpclient.StopAtEndpoint}
 	}
-	return &http.Client{Timeout: phoneTimeout}
+	return &http.Client{Timeout: phoneTimeout, CheckRedirect: httpclient.StopAtEndpoint}
 }

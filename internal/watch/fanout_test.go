@@ -458,3 +458,18 @@ func TestNtfyPublishesWithoutShowingTheTopic(t *testing.T) {
 		t.Fatalf("a warning is high priority: %+v", got)
 	}
 }
+
+func TestPhoneNotificationsRequireTheConfiguredEndpoint(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/alternate" {
+			t.Error("notification followed a redirect")
+			return
+		}
+		http.Redirect(w, r, "/alternate", http.StatusTemporaryRedirect)
+	}))
+	defer srv.Close()
+	p := PushoverNotifier{API: srv.URL + "/"}
+	if err := p.Notify(context.Background(), Notice{Subject: "fixture"}); err == nil {
+		t.Fatal("a redirect must not count as delivery")
+	}
+}

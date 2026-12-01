@@ -17,6 +17,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/kylebegeman/helios/internal/httpclient"
 )
 
 // DefaultBase is Cloudflare's API.
@@ -31,7 +33,7 @@ type Client struct {
 
 // New returns a client for a token.
 func New(token string) *Client {
-	return &Client{Token: token, Base: DefaultBase, http: &http.Client{Timeout: 30 * time.Second}}
+	return &Client{Token: token, Base: DefaultBase, http: &http.Client{Timeout: 30 * time.Second, CheckRedirect: httpclient.StopAtEndpoint}}
 }
 
 // Provider IDs occupy one path segment in subsequent mutation requests.
@@ -71,8 +73,9 @@ type envelope struct {
 }
 
 func (c *Client) do(ctx context.Context, method, path string, body any, out any) (*envelope, error) {
-	if c.http == nil {
-		c.http = &http.Client{Timeout: 30 * time.Second}
+	client := c.http
+	if client == nil {
+		client = &http.Client{Timeout: 30 * time.Second, CheckRedirect: httpclient.StopAtEndpoint}
 	}
 	base := c.Base
 	if base == "" {
@@ -96,7 +99,7 @@ func (c *Client) do(ctx context.Context, method, path string, body any, out any)
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	resp, err := c.http.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("cloudflare: %w", err)
 	}

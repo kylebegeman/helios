@@ -18,6 +18,8 @@ import (
 	"github.com/kylebegeman/helios/internal/docker"
 	"github.com/kylebegeman/helios/internal/manifest"
 	"github.com/kylebegeman/helios/internal/secrets"
+
+	"github.com/kylebegeman/helios/internal/httpclient"
 )
 
 // Names the data services use.
@@ -395,7 +397,7 @@ func (o objectsService) start(ctx context.Context, e *docker.Engine, out io.Writ
 	for {
 		if info, err := e.Inspect(ctx, o.Container); err == nil {
 			if ip := containerIP(info); ip != "" {
-				resp, err := (&http.Client{Timeout: 3 * time.Second}).Get("http://" + ip + ":9000/minio/health/ready")
+				resp, err := (&http.Client{Timeout: 3 * time.Second, CheckRedirect: httpclient.StopAtEndpoint}).Get("http://" + ip + ":9000/minio/health/ready")
 				if err == nil {
 					resp.Body.Close()
 					if resp.StatusCode == http.StatusOK {

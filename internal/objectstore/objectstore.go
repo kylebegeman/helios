@@ -11,6 +11,8 @@ import (
 	"io"
 	"net/http"
 	"time"
+
+	"github.com/kylebegeman/helios/internal/httpclient"
 )
 
 // Bucket is one bucket in the account.
@@ -143,7 +145,9 @@ const responseLimit = 32 << 20
 // busy. Backblaze answers 503 as a matter of course and expects a retry.
 const attempts = 4
 
-func newHTTP() *http.Client { return &http.Client{Timeout: requestTimeout} }
+func newHTTP() *http.Client {
+	return &http.Client{Timeout: requestTimeout, CheckRedirect: httpclient.StopAtEndpoint}
+}
 
 // backoff waits before the nth retry, or returns early with ctx's error.
 func backoff(ctx context.Context, n int) error {

@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/kylebegeman/helios/internal/httpclient"
 )
 
 // RegistryContainer runs the local registry. Host setup starts it.
@@ -41,7 +43,7 @@ type RegistryClient struct {
 
 // NewRegistryClient talks to the registry at addr, such as Registry.
 func NewRegistryClient(addr string) *RegistryClient {
-	return &RegistryClient{addr: addr, http: &http.Client{Timeout: time.Minute}}
+	return &RegistryClient{addr: addr, http: &http.Client{Timeout: time.Minute, CheckRedirect: httpclient.StopAtEndpoint}}
 }
 
 // RegistryManifest is a manifest's digest and the digests of the manifests
