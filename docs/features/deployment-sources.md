@@ -111,6 +111,11 @@ and reservations only after the owning operation is terminal. It retains
 captures whose ownership is missing or mismatched and revisions and images
 needed by unfinished jobs.
 
+Named-target uploads have their own retention policy. A pending source
+reservation also protects the managed upload and any registered restore files.
+Use `helios artifacts cleanup` to preview their eligibility.
+See [target upload cleanup](targets-and-bootstrap.md#inspect-and-clean-up-target-uploads).
+
 Explicit app removal clears its source reservations. With `--data`, the plan
 names the exact volumes gathered from all recorded revisions, including volumes
 removed from the latest manifest. Malformed or mismatched history refuses that

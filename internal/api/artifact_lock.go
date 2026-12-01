@@ -1,11 +1,16 @@
 package api
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/kylebegeman/helios/internal/artifactcache"
+	"github.com/kylebegeman/helios/internal/kernel"
 )
 
 // PrepareOperationLock makes the same lock used by local and daemon runs
@@ -47,4 +52,21 @@ func TryInspectOperations(statePath string) (func(), error) {
 		return nil, err
 	}
 	return func() { f.Close() }, nil
+}
+
+// A preview has no journal receipt for cleanup to discover. Hold the same
+// operation lock while its planner reads any managed inputs.
+func planOnly(ctx context.Context, engine *kernel.Engine, kind string, input json.RawMessage) (*kernel.PlanView, error) {
+	if len(artifactcache.Inputs(kind, input)) != 0 {
+		journal, err := engine.ArtifactJournal()
+		if err != nil {
+			return nil, err
+		}
+		unlock, err := LockOperations(ctx, journal)
+		if err != nil {
+			return nil, err
+		}
+		defer unlock()
+	}
+	return engine.PlanOnly(ctx, kind, input)
 }

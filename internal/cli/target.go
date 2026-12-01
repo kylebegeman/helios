@@ -36,7 +36,7 @@ func defaultTargetsFile() string {
 func configureTargets(root *cobra.Command, a *app) {
 	root.PersistentFlags().StringVar(&a.targetName, "target", "", "operate on this explicitly named SSH target")
 	root.PersistentFlags().StringVar(&a.targetsFile, "targets-file", envOr("BEDROCK_TARGETS_FILE", defaultTargetsFile()), "the local named-target configuration")
-	root.AddCommand(newTarget(a), newRemoteArtifact(a))
+	root.AddCommand(newTarget(a), newRemoteArtifact(a), newArtifacts(a))
 	root.PersistentPreRunE = func(cmd *cobra.Command, args []string) error {
 		if err := validateEnvironmentAliases(cmd); err != nil {
 			return err

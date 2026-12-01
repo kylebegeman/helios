@@ -60,6 +60,33 @@ set. A blank answer keeps that target field without fetching its secret value.
 Piped secret values and `field=value` integration input pass through unchanged.
 Malformed integration input is explained by line number without showing it.
 
+## Inspect and clean up target uploads
+
+Run these commands on the machine that holds the uploads, or select that machine
+with its usual target flags.
+
+```sh
+helios artifacts status --json
+helios artifacts cleanup
+helios artifacts cleanup --apply
+```
+
+Status and cleanup preview show file sizes, eligibility and retention reasons.
+Apply checks again under lock. The seven-day grace period starts at upload and
+refreshes when a registered journal uses the object for a plan or operation. A recently finished operation also protects its inputs for
+seven days. Unfinished operations, recovery reservations and upgrade
+checkpoints protect their inputs for as long as they reference them.
+
+New uploads live under `remote-artifacts-v1` in the selected state directory.
+Before returning a path, Helios registers the actual consuming journal, including
+a daemon reached through a socket with a different state directory. Reusing
+the same bytes adds the new owner. Busy, missing, replaced or unreadable
+journals hold their objects. The daemon needs to support managed uploads.
+With local execution, the first upload initializes the journal if needed.
+
+The original `remote-artifacts` directory is counted in the report and kept
+indefinitely. Its objects have no record of which journals used them.
+
 ## Write a portable profile
 
 A profile contains a host configuration, an exact Helios version, reviewed

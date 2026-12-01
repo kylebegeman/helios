@@ -124,7 +124,7 @@ func Inputs(kind string, raw json.RawMessage) []string {
 			continue
 		}
 		// Exercise also accepts relative inputs. Classify them before
-		// CheckOwner requires an absolute managed path for the receipt.
+		// Admission requires an absolute managed path for the receipt.
 		absolute := p
 		if !filepath.IsAbs(p) {
 			wd, err := os.Getwd()
@@ -207,7 +207,10 @@ func Read(dir string) (Record, error) {
 	return r, nil
 }
 
-func CheckOwner(journal, path string) error {
+// Use refreshes the grace period before passing a managed input to a planner.
+// A restored checkpoint can resume at the original registered journal path
+// with a new inode. Keep both registrations so a missing owner still holds.
+func Use(ctx context.Context, journal, path string, recovering bool, now time.Time) error {
 	if !filepath.IsAbs(path) {
 		return errors.New("use the absolute managed path returned by the upload")
 	}
@@ -224,12 +227,30 @@ func CheckOwner(journal, path string) error {
 		}) {
 			return errors.New("use the managed path returned by the upload")
 		}
-		r, err := Read(dir)
-		if err != nil || !slices.Contains(r.Owners, owner) {
-			return errors.New("managed upload is unavailable to this journal; upload it again for the selected daemon")
+		if err := useObject(ctx, dir, owner, recovering, now); err != nil {
+			return err
 		}
 	}
 	return nil
+}
+
+func useObject(ctx context.Context, dir string, owner Owner, recovering bool, now time.Time) error {
+	unlock, err := Lock(ctx, filepath.Dir(dir))
+	if err != nil {
+		return fmt.Errorf("managed upload unavailable to this journal: %w", err)
+	}
+	defer unlock()
+	r, err := Read(dir)
+	if err != nil {
+		return fmt.Errorf("managed upload unavailable to this journal: %w", err)
+	}
+	if !slices.Contains(r.Owners, owner) {
+		if !recovering || !slices.ContainsFunc(r.Owners, func(o Owner) bool { return o.Path == owner.Path }) {
+			return errors.New("managed upload is unavailable to this journal; upload it again for the selected daemon")
+		}
+		r.Owners = append(r.Owners, owner)
+	}
+	return save(dir, r, now)
 }
 
 // Register is called under the cache lock after the checksum or source tree
@@ -246,6 +267,10 @@ func Register(dir, name string, owner Owner, existing bool, now time.Time) error
 	if !slices.Contains(r.Owners, owner) {
 		r.Owners = append(r.Owners, owner)
 	}
+	return save(dir, r, now)
+}
+
+func save(dir string, r Record, now time.Time) error {
 	if now.After(r.LastUsed) {
 		r.LastUsed = now.UTC()
 	}

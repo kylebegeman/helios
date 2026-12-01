@@ -41,18 +41,40 @@ func TestManagedInputsFollowAliasesAndIgnoreUnrelatedFields(t *testing.T) {
 	if err := Register(object, filepath.Base(object), owner, false, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if err := CheckOwner(journal, link); err == nil {
+	if err := Use(t.Context(), journal, link, false, time.Now()); err == nil {
 		t.Fatal("accepted mutable alias without a managed content name in the receipt")
 	}
-	if err := CheckOwner(journal, target); err != nil {
+	used := time.Now().Add(time.Hour)
+	if err := Use(t.Context(), journal, target, false, used); err != nil {
 		t.Fatal(err)
+	}
+	record, err := Read(object)
+	if err != nil || !record.LastUsed.Equal(used) {
+		t.Fatalf("admission did not refresh grace: %s, %v", record.LastUsed, err)
 	}
 	other := t.TempDir()
 	alias := filepath.Join(other, "state.db")
 	if err := os.Symlink(journal, alias); err != nil {
 		t.Fatal(err)
 	}
-	if err := CheckOwner(alias, target); err == nil {
+	if err := Use(t.Context(), alias, target, false, time.Now()); err == nil {
 		t.Fatal("accepted journal symlink with a different operation lock")
 	}
+	if err := os.Rename(journal, journal+".old"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(journal, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := Use(t.Context(), journal, target, false, used); err == nil {
+		t.Fatal("new admission used the previous journal's registration")
+	}
+	if err := Use(t.Context(), journal, target, true, used); err != nil {
+		t.Fatal("restored checkpoint could not resume at its registered location:", err)
+	}
+	record, err = Read(object)
+	if err != nil || len(record.Owners) != 2 || !slices.Contains(record.Owners, owner) {
+		t.Fatalf("replay lost the unavailable owner: %+v %v", record, err)
+	}
+
 }

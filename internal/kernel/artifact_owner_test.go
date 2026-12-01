@@ -15,15 +15,17 @@ import (
 
 func TestRecoveryChecksManagedOwnerAndCanUndoWithMissingSource(t *testing.T) {
 	for _, tc := range []struct {
+		kind     string
 		recovery Recovery
 		missing  bool
 		status   state.OperationStatus
 	}{
-		{Resume, true, state.Failed},
-		{Compensate, false, state.Failed},
-		{Compensate, true, state.Compensated},
+		{"app.rehearse", Resume, true, state.Failed},
+		{"app.deploy", Resume, true, state.Succeeded},
+		{"app.rehearse", Compensate, false, state.Failed},
+		{"app.rehearse", Compensate, true, state.Compensated},
 	} {
-		t.Run(string(tc.recovery)+"/"+string(tc.status), func(t *testing.T) {
+		t.Run(tc.kind+"/"+string(tc.recovery)+"/"+string(tc.status), func(t *testing.T) {
 			store := newStore(t)
 			owner, err := artifactcache.Identify(store.Path())
 			if err != nil {
@@ -41,14 +43,14 @@ func TestRecoveryChecksManagedOwnerAndCanUndoWithMissingSource(t *testing.T) {
 			}
 			// The fixture rebuilds its steps without reading the original
 			// source, as a rehearsal with a saved reservation can.
-			const kind = "app.rehearse"
+			kind := tc.kind
 			markers := t.TempDir()
 			raw, err := json.Marshal(map[string]any{"source": source, "dir": markers, "steps": 2, "recovery": tc.recovery})
 			if err != nil {
 				t.Fatal(err)
 			}
 			engine := New(store, Registry{kind: Exercise{}}, "fixture", WithClock(func() time.Time { return now }))
-			engine.crashAfterStep = func(int) bool { return true }
+			engine.crashAfterStep = func(index int) bool { return index == 0 }
 			var id string
 			_, err = engine.Run(t.Context(), kind, raw, func(event Event) { id = event.Operation })
 			if !errors.Is(err, errCrashed) || !exists(filepath.Join(markers, "step-1")) {
@@ -72,7 +74,7 @@ func TestRecoveryChecksManagedOwnerAndCanUndoWithMissingSource(t *testing.T) {
 				t.Fatalf("recovered %d: %v", n, err)
 			}
 			receipt, err := engine.ReceiptOf(t.Context(), id)
-			if err != nil || receipt.Status != tc.status || exists(filepath.Join(markers, "step-2")) {
+			if err != nil || receipt.Status != tc.status || exists(filepath.Join(markers, "step-2")) != (tc.status == state.Succeeded) {
 				t.Fatalf("recovery consumed an unowned source or skipped cleanup: %+v %v", receipt, err)
 			}
 			if exists(filepath.Join(markers, "step-1")) == (tc.status == state.Compensated) {

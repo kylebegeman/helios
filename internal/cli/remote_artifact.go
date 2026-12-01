@@ -13,10 +13,14 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
+	"github.com/kylebegeman/helios/internal/api"
+	"github.com/kylebegeman/helios/internal/artifactcache"
 	"github.com/kylebegeman/helios/internal/gitdeploy"
 	"github.com/kylebegeman/helios/internal/remote"
 	"github.com/kylebegeman/helios/internal/secrets"
@@ -117,125 +121,204 @@ var artifactHash = regexp.MustCompile(`^[a-f0-9]{64}$`)
 
 func newRemoteArtifact(a *app) *cobra.Command {
 	var hash, kind string
-	cmd := &cobra.Command{Use: "_remote-artifact", Hidden: true, Args: cobra.NoArgs, RunE: func(_ *cobra.Command, _ []string) error {
+	cmd := &cobra.Command{Use: "_remote-artifact", Hidden: true, Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
 		if !artifactHash.MatchString(hash) {
 			return errors.New("invalid artifact SHA-256")
 		}
 		if kind != "source" && kind != "binary" && kind != "data" {
 			return errors.New("artifact kind must be source, binary or data")
 		}
-		root := filepath.Join(a.stateDir, "remote-artifacts")
-		if err := os.MkdirAll(root, 0o700); err != nil {
-			return err
-		}
-		incoming, err := os.CreateTemp(root, ".upload-*")
+		path, err := a.receiveArtifact(cmd.Context(), os.Stdin, hash, kind)
 		if err != nil {
 			return err
 		}
-		defer os.Remove(incoming.Name())
-		defer incoming.Close()
-		max := gitdeploy.MaxSource
-		if kind == "binary" {
-			max = 512 << 20
-		}
-		sum := sha256.New()
-		n, err := io.Copy(io.MultiWriter(incoming, sum), io.LimitReader(os.Stdin, max+1))
-		if err != nil {
-			return err
-		}
-		if n > max {
-			return errors.New("artifact exceeds size limit")
-		}
-		if hex.EncodeToString(sum.Sum(nil)) != hash {
-			return errors.New("artifact checksum mismatch")
-		}
-		dest := filepath.Join(root, kind+"-"+hash)
-		result := dest
-		if kind == "source" {
-			result = filepath.Join(dest, "source")
-		}
-		exists := false
-		if info, err := os.Lstat(dest); err == nil {
-			if info.Mode()&os.ModeSymlink != 0 {
-				return errors.New("artifact destination is a symlink")
-			}
-			exists = true
-			if kind != "source" {
-				if !info.Mode().IsRegular() {
-					return errors.New("cached artifact is not a regular file")
-				}
-				cached, actual, err := snapshotBoundedFile(dest, max)
-				if err != nil {
-					return err
-				}
-				cached.Close()
-				if actual != hash {
-					return errors.New("cached artifact checksum changed; repair the cached artifact before retrying")
-				}
-				fmt.Fprintln(a.stdout, result)
-				return nil
-			}
-			if !info.IsDir() {
-				return errors.New("cached source artifact is not a directory")
-			}
-		} else if !errors.Is(err, os.ErrNotExist) {
-			return err
-		}
-		if kind != "source" {
-			mode := os.FileMode(0o600)
-			if kind == "binary" {
-				mode = 0o755
-			}
-			if err := incoming.Chmod(mode); err != nil {
-				return err
-			}
-			if err := incoming.Sync(); err != nil {
-				return err
-			}
-			if err := incoming.Close(); err != nil {
-				return err
-			}
-			if err := os.Rename(incoming.Name(), dest); err != nil {
-				return err
-			}
-		} else {
-			temp, err := os.MkdirTemp(root, ".source-*")
-			if err != nil {
-				return err
-			}
-			defer os.RemoveAll(temp)
-			unpack := filepath.Join(temp, "source")
-			if err := os.MkdirAll(unpack, 0o755); err != nil {
-				return err
-			}
-			if _, err := incoming.Seek(0, io.SeekStart); err != nil {
-				return err
-			}
-			if err := gitdeploy.Extract(incoming, unpack); err != nil {
-				return err
-			}
-			if exists {
-				expected, err := artifactTreeDigest(unpack)
-				if err != nil {
-					return err
-				}
-				actual, err := artifactTreeDigest(result)
-				if err != nil {
-					return err
-				}
-				if expected != actual {
-					return errors.New("cached source changed; repair the cached artifact before retrying")
-				}
-			} else if err := os.Rename(temp, dest); err != nil {
-				return err
-			}
-		}
-		fmt.Fprintln(a.stdout, result)
-		return nil
+		_, err = fmt.Fprintln(a.stdout, path)
+		return err
 	}}
 	cmd.Flags().StringVar(&hash, "sha256", "", "expected artifact hash")
 	cmd.Flags().StringVar(&kind, "kind", "", "source, binary or data")
 	return cmd
+}
+
+// Stage each upload privately. Publish the payload and its fsynced ownership
+// record together. A cache hit is verified before extending its registration.
+func (a *app) receiveArtifact(ctx context.Context, input io.Reader, hash, kind string) (string, error) {
+	root, err := artifactcache.Prepare(a.stateDir)
+	if err != nil {
+		return "", err
+	}
+	stage, err := os.MkdirTemp(root, ".upload-")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(stage)
+	max := gitdeploy.MaxSource
+	if kind == "binary" {
+		max = 512 << 20
+	}
+	payload := filepath.Join(stage, "payload")
+	f, err := os.OpenFile(payload, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	sum := sha256.New()
+	n, err := io.Copy(io.MultiWriter(f, sum), io.LimitReader(input, max+1))
+	if err != nil {
+		return "", err
+	}
+	if n > max {
+		return "", errors.New("artifact exceeds size limit")
+	}
+	if hex.EncodeToString(sum.Sum(nil)) != hash {
+		return "", errors.New("artifact checksum mismatch")
+	}
+	component := "payload"
+	if kind == "source" {
+		component = "source"
+		if _, err := f.Seek(0, io.SeekStart); err != nil {
+			return "", err
+		}
+		tree := filepath.Join(stage, component)
+		if err := os.Mkdir(tree, 0755); err != nil {
+			return "", err
+		}
+		if err := gitdeploy.Extract(f, tree); err != nil {
+			return "", err
+		}
+		if err := os.Remove(payload); err != nil {
+			return "", err
+		}
+	} else {
+		if kind == "binary" {
+			if err := f.Chmod(0755); err != nil {
+				return "", err
+			}
+		}
+		if err := f.Sync(); err != nil {
+			return "", err
+		}
+	}
+	if err := f.Close(); err != nil {
+		return "", err
+	}
+	journal, err := a.artifactJournal(ctx)
+	if err != nil {
+		return "", err
+	}
+	owner, err := artifactcache.Identify(journal)
+	if err != nil {
+		return "", err
+	}
+	if err := api.PrepareOperationLock(owner.Path); err != nil {
+		return "", err
+	}
+	unlock, err := artifactcache.Lock(ctx, root)
+	if err != nil {
+		return "", err
+	}
+	defer unlock()
+	name := kind + "-" + hash
+	dir := filepath.Join(root, name)
+	path := filepath.Join(dir, component)
+	switch info, err := os.Lstat(dir); {
+	case err == nil:
+		if !info.IsDir() {
+			return "", errors.New("invalid cached artifact directory")
+		}
+		if err := verifyCachedUpload(path, stage, kind, hash, max); err != nil {
+			return "", err
+		}
+		if err := artifactcache.Register(dir, name, owner, true, time.Now()); err != nil {
+			return "", err
+		}
+	case errors.Is(err, fs.ErrNotExist):
+		if kind == "source" {
+			if err := syncArtifactSource(ctx, filepath.Join(stage, component)); err != nil {
+				return "", err
+			}
+		}
+		if err := artifactcache.Register(stage, name, owner, false, time.Now()); err != nil {
+			return "", err
+		}
+		if err := os.Rename(stage, dir); err != nil {
+			return "", err
+		}
+	default:
+		return "", err
+	}
+	if err := artifactcache.SyncDir(root); err != nil {
+		return "", err
+	}
+	return path, nil
+}
+
+// Flush the private extracted tree before publishing its owner record.
+// WalkDir skips symlink targets. Sync directories after their children.
+func syncArtifactSource(ctx context.Context, tree string) error {
+	var dirs []string
+	err := filepath.WalkDir(tree, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if entry.IsDir() {
+			dirs = append(dirs, path)
+			return nil
+		}
+		if entry.Type().IsRegular() {
+			f, err := os.Open(path)
+			if err != nil {
+				return err
+			}
+			return errors.Join(f.Sync(), f.Close())
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	for _, dir := range slices.Backward(dirs) {
+		if err := artifactcache.SyncDir(dir); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func verifyCachedUpload(path, stage, kind, hash string, max int64) error {
+	if kind == "source" {
+		expected, err := artifactTreeDigest(filepath.Join(stage, "source"))
+		if err != nil {
+			return err
+		}
+		actual, err := artifactTreeDigest(path)
+		if err != nil {
+			return err
+		}
+		if actual != expected {
+			return errors.New("cached source changed; repair the cached artifact before retrying")
+		}
+		return nil
+	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return errors.New("cached artifact is not a regular file")
+	}
+	f, actual, err := snapshotBoundedFile(path, max)
+	if err != nil {
+		return err
+	}
+	f.Close()
+	if actual != hash {
+		return errors.New("cached artifact checksum changed; repair the cached artifact before retrying")
+	}
+	return nil
 }
 
 type artifactLimitWriter struct {

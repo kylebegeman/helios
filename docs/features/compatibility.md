@@ -83,6 +83,16 @@ compatible. Daemon and direct local fallback execution share the same machine
 operation lock, so choosing another socket cannot create a second concurrent
 writer authority.
 
+Managed target uploads use an authenticated journal lookup and a dedicated
+operation endpoint. A running daemon must support both before it can consume
+a new managed upload. Existing uploads under `remote-artifacts` remain usable
+and are retained indefinitely. Upgrade checkpoints keep any managed files
+that their unfinished operations would need after restoration. A checkpoint
+restored at the registered journal path can resume with its retained binary.
+After rolling back to an older build, upload through that target again to obtain
+a path its installed CLI can manage.
+See [target upload cleanup](targets-and-bootstrap.md#inspect-and-clean-up-target-uploads).
+
 ## Helios source rename
 
 The primary command is now `helios`, with a `bedrock` compatibility entrypoint.

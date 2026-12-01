@@ -59,6 +59,28 @@ func TestArtifactJournalUsesSelectedDaemonOrFailsClosed(t *testing.T) {
 	}
 }
 
+func TestArtifactJournalFallsBackFromStoppedUnixListener(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	l, err := net.ListenUnix("unix", &net.UnixAddr{Name: "stopped.sock", Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.SetUnlinkOnClose(false)
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	a := &app{socket: "stopped.sock", stateDir: filepath.Join(dir, "local")}
+	got, err := a.artifactJournal(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := filepath.EvalSymlinks(filepath.Join(a.stateDir, "state.db"))
+	if err != nil || got != want {
+		t.Fatalf("stopped socket selected %q, want %q: %v", got, want, err)
+	}
+}
+
 func TestArtifactJournalCreatesOnlyMissingLocalState(t *testing.T) {
 	dir := t.TempDir()
 	a := &app{stateDir: filepath.Join(dir, "fresh"), socket: filepath.Join(dir, "absent.sock")}

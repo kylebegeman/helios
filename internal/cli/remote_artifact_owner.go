@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"syscall"
 	"time"
 
 	"github.com/kylebegeman/helios/internal/api"
@@ -20,19 +21,23 @@ func (a *app) artifactJournal(ctx context.Context) (string, error) {
 		return "", err
 	}
 	if a.socket != "" {
-		_, err := os.Lstat(a.socket)
+		entry, err := os.Stat(a.socket)
 		if err == nil {
 			client := api.Dial(a.socket)
 			defer client.Close()
 			probe, cancel := context.WithTimeout(ctx, 2*time.Second)
 			defer cancel()
 			journal, err := client.ArtifactJournal(probe)
-			if err != nil {
+			if err == nil {
+				return journal, nil
+			}
+			// A stopped daemon may leave its Unix socket behind. The normal
+			// runner falls back locally; a replacement daemon must still
+			// check its own registration before accepting the later run.
+			if entry.Mode()&os.ModeSocket == 0 || (!errors.Is(err, syscall.ECONNREFUSED) && !errors.Is(err, os.ErrNotExist)) {
 				return "", fmt.Errorf("cannot identify the artifact journal of the daemon at %s: %w", a.socket, err)
 			}
-			return journal, nil
-		}
-		if !errors.Is(err, os.ErrNotExist) {
+		} else if !errors.Is(err, os.ErrNotExist) {
 			return "", fmt.Errorf("checking daemon socket %s: %w", a.socket, err)
 		}
 	}

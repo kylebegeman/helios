@@ -320,7 +320,7 @@ func (s *Server) runOperation(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		defer done()
-		view, err := s.Engine.PlanOnly(ctx, req.Kind, req.Input)
+		view, err := planOnly(ctx, s.Engine, req.Kind, req.Input)
 		if err != nil {
 			writeError(w, http.StatusBadRequest, err)
 			return
@@ -491,7 +491,7 @@ func (l *Local) Version(context.Context) (version.Info, error) { return version.
 
 // Plan implements Runner.
 func (l *Local) Plan(ctx context.Context, kind string, input json.RawMessage) (*kernel.PlanView, error) {
-	return l.Engine.PlanOnly(ctx, kind, input)
+	return planOnly(ctx, l.Engine, kind, input)
 }
 
 // Run implements Runner.

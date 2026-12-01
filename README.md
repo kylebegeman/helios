@@ -469,6 +469,11 @@ helios --target staging check . --host
 helios --target staging deploy . --plan
 ```
 
+`helios artifacts status` shows how much space target uploads use and why each
+managed object is kept. `helios artifacts cleanup` previews removals. Add
+`--apply` to remove unreferenced uploads after seven days. Legacy uploads
+are retained indefinitely.
+
 Portable profiles pin the host configuration, binary version/checksum and
 integration names. `helios --target staging host bootstrap --profile
 staging.json` verifies a staged binary against the profile, machine and existing
@@ -1185,7 +1190,7 @@ on an older Helios says to upgrade it before `--revision`, `--job`,
 
 | | |
 |---|---|
-| **Machine** | `target` · `capabilities` · `host` · `daemon` · `doctor` · `upgrade` · `version` · `status` · `alerts` · `watch` · `peer` |
+| **Machine** | `target` · `artifacts` · `capabilities` · `host` · `daemon` · `doctor` · `upgrade` · `version` · `status` · `alerts` · `watch` · `peer` |
 | **Apps** | `init` · `check` · `launch` · `deploy` · `preview` · `rollback` · `remove` · `move` · `ls` · `ps` · `logs` · `history` · `gc` |
 | **Data** | `backup` · `backups` · `storage` · `restore` · `recover` · `rehearse` · `drill` · `psql` |
 | **Access** | `secret` · `integration` · `git` · `exec` · `run` · `jobs` · `cron` |

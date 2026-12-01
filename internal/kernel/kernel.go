@@ -236,7 +236,7 @@ func (e *Engine) ArtifactJournal() (string, error) {
 	return owner.Path, nil
 }
 
-func (e *Engine) checkArtifactOwners(kind string, input json.RawMessage, recovering Recovery) error {
+func (e *Engine) checkArtifactOwners(ctx context.Context, kind string, input json.RawMessage, recovering Recovery) error {
 	paths := artifactcache.Inputs(kind, input)
 	if len(paths) == 0 {
 		return nil
@@ -246,13 +246,13 @@ func (e *Engine) checkArtifactOwners(kind string, input json.RawMessage, recover
 		return err
 	}
 	for _, path := range paths {
-		err := artifactcache.CheckOwner(journal, path)
+		err := artifactcache.Use(ctx, journal, path, recovering != "", e.now())
 		if err == nil {
 			continue
 		}
-		// Interrupted rehearsals can rebuild their undo steps from a
-		// reservation even after a temporary source tree was removed.
-		if recovering == Compensate {
+		// Rehearsals can undo from their reservations. Deploy also verifies
+		// and resumes its private capture without the original upload.
+		if recovering == Compensate || (recovering == Resume && kind == "app.deploy") {
 			if _, statErr := os.Lstat(path); errors.Is(statErr, os.ErrNotExist) {
 				continue
 			}
@@ -273,7 +273,7 @@ func (e *Engine) plan(ctx context.Context, kind string, input json.RawMessage, r
 	if !ok {
 		return nil, nil, fmt.Errorf("unknown operation kind %q", kind)
 	}
-	if err := e.checkArtifactOwners(kind, input, recovering); err != nil {
+	if err := e.checkArtifactOwners(ctx, kind, input, recovering); err != nil {
 		return nil, nil, fmt.Errorf("plan %s: %w", kind, err)
 	}
 	plan, err := def.Plan(ctx, input)

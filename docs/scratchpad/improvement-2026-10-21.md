@@ -403,20 +403,12 @@ OBS-02 now saves local evidence when every incident opens. BOOT-O1 verifies
 the staged binary before publication. See [incident review](../operations/incident-review.md)
 and [named targets and bootstrap](../features/targets-and-bootstrap.md).
 
-**CORE-O1 needs a legacy-cache ownership decision.** An upload can land under
-one `--state-dir` while the daemon selected by `--socket` records its operation
-in another journal. The cache stores only the bytes and checksum-derived name.
-In a two-directory fixture, a dry run that scanned the upload directory marked
-an interrupted upgrade's binary for removal. The owning daemon can be offline,
-and a new upload of identical bytes returns the same path.
-
-For new uploads, give the cache a separate namespace and durably register the
-consuming journal before handing off a path. Cleanup can then check registered
-journals, recovery reservations and upgrade checkpoints under lock. An
-unavailable owner holds the object. Show sizes and reasons in a default dry
-run, with a seven-day grace period after last use. For existing objects, either
-retain them indefinitely or authorize a migration that inventories every
-consuming journal and checkpoint before enabling deletion for that cache.
+**CORE-O1 manages new uploads only.** Legacy objects stay indefinitely because
+their upload directory may differ from the consuming daemon's journal. Managed
+objects record every consuming journal before handoff. Cleanup checks those
+journals and recovery records under lock and previews eligible objects after
+seven days. The two-journal regression covers an interrupted upgrade through a
+daemon with a different state directory. See [target upload cleanup](../features/targets-and-bootstrap.md#inspect-and-clean-up-target-uploads).
 
 Remaining quick wins are acceptance-corpus additions as new manifest options
 land. Keeping the existing recovery path proven has greater immediate return
