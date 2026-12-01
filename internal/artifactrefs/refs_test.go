@@ -14,8 +14,11 @@ import (
 	"time"
 
 	"github.com/kylebegeman/helios/internal/app"
+	"github.com/kylebegeman/helios/internal/bootstrap"
 	"github.com/kylebegeman/helios/internal/host"
+	"github.com/kylebegeman/helios/internal/kernel"
 	"github.com/kylebegeman/helios/internal/manifest"
+	"github.com/kylebegeman/helios/internal/remote"
 	"github.com/kylebegeman/helios/internal/state"
 )
 
@@ -77,6 +80,8 @@ func TestJournalAndCheckpointReferenceWindows(t *testing.T) {
 		t.Fatal(err)
 	}
 	operation(t, s, "planned", app.RehearseKind, app.RehearseInput{Source: "/candidate"}, time.Time{})
+	operation(t, s, "relative-markers", kernel.ExerciseKind, kernel.ExerciseInput{Dir: "relative-markers"}, time.Time{})
+	operation(t, s, "relative-known-hosts", bootstrap.Kind, bootstrap.Input{TargetName: "fixture", Target: remote.Target{KnownHostsFile: "known_hosts"}}, time.Time{})
 	operation(t, s, "at-cutoff", host.UpgradeKind, host.UpgradeInput{Path: "/expired"}, since)
 	operation(t, s, "long-running", host.UpgradeKind, host.UpgradeInput{Path: "/binary"}, since.Add(time.Millisecond))
 	// Put the source operation beyond the regular history page.

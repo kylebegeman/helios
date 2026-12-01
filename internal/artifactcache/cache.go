@@ -30,15 +30,16 @@ var objectName = regexp.MustCompile(`^(source|binary|data)-[0-9a-f]{64}$`)
 
 func ValidObject(name string) bool { return objectName.MatchString(name) }
 
-// namedObject preserves the content identity even when an ancestor is a
-// mount alias or is unavailable at recovery time.
-func namedObject(path string) string {
+// namedObjects preserves enclosing content identities even when an ancestor
+// is a mount alias or is unavailable at recovery time.
+func namedObjects(path string) []string {
+	var dirs []string
 	for p := filepath.Clean(path); p != filepath.Dir(p); p = filepath.Dir(p) {
 		if strings.EqualFold(filepath.Base(filepath.Dir(p)), Directory) && ValidObject(strings.ToLower(filepath.Base(p))) {
-			return p
+			dirs = append(dirs, p)
 		}
 	}
-	return ""
+	return dirs
 }
 
 // ObjectPaths recognizes both a recorded path and its resolved location.
@@ -47,15 +48,14 @@ func ObjectPaths(path string) []string {
 	if !filepath.IsAbs(path) {
 		return nil
 	}
-	var objects []string
-	if p := namedObject(path); p != "" {
-		objects = append(objects, p)
-	}
+	objects := namedObjects(path)
 	for current := path; current != filepath.Dir(current); current = filepath.Dir(current) {
 		resolved, err := filepath.EvalSymlinks(current)
 		if err == nil {
-			if p := namedObject(resolved); p != "" && !slices.Contains(objects, p) {
-				objects = append(objects, p)
+			for _, p := range namedObjects(resolved) {
+				if !slices.Contains(objects, p) {
+					objects = append(objects, p)
+				}
 			}
 			break
 		}
@@ -215,11 +215,13 @@ func CheckOwner(journal, path string) error {
 	if err != nil {
 		return err
 	}
-	recorded := namedObject(path)
+	recorded := namedObjects(path)
 	for _, dir := range ObjectPaths(path) {
 		// A receipt must retain its content identity if a link disappears
 		// or changes. Ordinary aliases above the namespace preserve it.
-		if recorded == "" || !strings.EqualFold(filepath.Base(recorded), filepath.Base(dir)) {
+		if !slices.ContainsFunc(recorded, func(p string) bool {
+			return strings.EqualFold(filepath.Base(p), filepath.Base(dir))
+		}) {
 			return errors.New("use the managed path returned by the upload")
 		}
 		r, err := Read(dir)
