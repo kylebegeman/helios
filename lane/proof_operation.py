@@ -38,7 +38,9 @@ class Remote:
 
     def read(self, command: str) -> str | None:
         remaining = self.deadline - time.monotonic()
-        require(remaining > 0, "phase timed out before its own terminal receipt")
+        if remaining <= 0:
+            self.last_error = "phase deadline reached"
+            return None
         try:
             result = subprocess.run([*self.transport, command], stdin=subprocess.DEVNULL,
                                     capture_output=True, text=True, timeout=min(15, remaining))

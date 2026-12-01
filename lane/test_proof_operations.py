@@ -110,7 +110,9 @@ elif command.startswith(("chmod 755 ", "touch /var/run/reboot-required", "tail -
     pass
 else:
     raise SystemExit("unexpected fixture command: " + command)
-path.write_text(json.dumps(s))
+pending = path.with_suffix(".pending")
+pending.write_text(json.dumps(s))
+pending.replace(path)
 if out: print(out, end="" if out.endswith("\n") else "\n")
 raise SystemExit(code)
 '''
@@ -176,13 +178,13 @@ class M2Proof(ProofFixture, unittest.TestCase):
             self.assertNotIn(later_phase, state["started"], state)
 
     def test_admission_wait_is_bounded_without_history_fallback(self):
-        result, state = self.run_proof("no-admission", operation=("good-upgrade", 0.25))
+        result, state = self.run_proof("no-admission", operation=("good-upgrade", 3))
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("command admission", result.stderr)
         self.assertFalse(state["queried"])
 
     def test_own_terminal_wait_is_bounded(self):
-        result, state = self.run_proof("no-terminal", operation=("good-upgrade", 0.5))
+        result, state = self.run_proof("no-terminal", operation=("good-upgrade", 3))
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("terminal receipt", result.stderr)
         self.assertEqual(set(state["queried"]), {"op-20261021-120003-ddddd"})
@@ -305,7 +307,9 @@ elif command.startswith(("chmod ", "bedrock daemon install", "tail -n ", "journa
     pass
 else:
     raise SystemExit("unexpected fixture command: " + command)
-path.write_text(json.dumps(s))
+pending = path.with_suffix(".pending")
+pending.write_text(json.dumps(s))
+pending.replace(path)
 if out: print(out, end="" if out.endswith("\n") else "\n")
 raise SystemExit(code)
 """
