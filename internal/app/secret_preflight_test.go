@@ -30,7 +30,7 @@ func TestSecretPreflightNamesMissingWorkloadAndDatabaseInputs(t *testing.T) {
 	for _, body := range []string{
 		"app: api\nworkloads: {worker: {kind: worker, image: alpine, secrets: [API_TOKEN]}}\n",
 		"app: api\nworkloads: {worker: {kind: worker, image: alpine}}\ndata: {postgres: {secrets: [API_TOKEN]}}\n",
-		"app: api\nworkloads: {worker: {kind: worker, image: alpine}}\nchecks: [{url: 'https://api.example.com/', context: edge, headers_from_secrets: {Authorization: API_TOKEN}}]\n",
+		"app: api\nworkloads: {web: {kind: web, image: alpine, port: 80, routes: [{host: api.example.com}]}}\nchecks: [{url: 'https://api.example.com/', context: edge, headers_from_secrets: {Authorization: API_TOKEN}}]\n",
 	} {
 		m, err := manifest.Parse([]byte(body))
 		if err != nil {
