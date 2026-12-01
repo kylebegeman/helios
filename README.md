@@ -1100,8 +1100,11 @@ Checks can declare `context: application` or `context: edge`. Guarded routes
 check application content directly and independently verify anonymous denial
 at the edge. An explicit edge check can use `headers_from_secrets`, mapping
 HTTP header names to app secret names, for an authenticated assertion.
-Credentials are loaded from the deployed revision and stay off logs and
-receipts; credentialed checks require HTTPS and refuse redirects to another origin.
+Helios loads the credentials from the deployed revision for requests to the app’s
+own HTTPS route on port 443. A redirect must stay on the original origin and
+match a route owned by the same app. On a shared hostname, a more specific
+route owned by another app is outside that scope. Logs and receipts record
+only the secret names.
 
 `helios alerts --limit N` always includes every open incident plus N resolved
 incidents. Use `--limit 0` for open incidents only.
