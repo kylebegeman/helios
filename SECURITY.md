@@ -23,9 +23,10 @@ another machine's traffic are treated as high priority.
 ## What to know about the design
 
 - Secrets are sealed with age to a key the machine holds at
-  `/etc/bedrock/secrets.key`, mode 0600. Values never appear in arguments,
-  logs, receipts or backups; only names do. The recovery identity is shown
-  once, when the key is made.
+  `/etc/bedrock/secrets.key`, mode 0600. The store lists names and backups can contain sealed
+  bundles. Workloads, jobs and data services can receive selected secrets in
+  their Docker environment. A first-time interactive setup can display recovery
+  material. The recipient command prints only the public recipient.
 - Releases are static binaries published with `SHA256SUMS` and
   `SHA256SUMS.sig`, an SSH signature by a release key every build pins.
   `helios upgrade --version` and `scripts/install-release.sh` refuse a
@@ -35,8 +36,8 @@ another machine's traffic are treated as high priority.
   root and the `bedrock` group that receives pushes. The edge's admin API is
   a Unix socket only the machine reaches.
 - A machine's address is not treated as a secret. `helios host setup
-  --web-from cloudflare` lets only Cloudflare's proxy reach 80 and 443, so
-  the address serves nothing on the web to anyone who finds it; every route
+  --web-from cloudflare` restricts public ingress on 80 and 443 to Cloudflare's
+  proxy ranges. The guard also allows its private, loopback and mesh ranges; every route
   must then be `dns: proxied`. Docker forwards published ports past ufw,
   so the rule that holds is a guard in Docker's `DOCKER-USER` chain, which
   `helios doctor` checks. SSH stays reachable, keys only, behind fail2ban.
