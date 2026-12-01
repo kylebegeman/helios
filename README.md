@@ -386,7 +386,10 @@ A push whose deploy fails is refused, so the branch on the machine is what
 runs. `helios deploy . --to bedrock@<machine>` sends a working tree the same
 way, commit or not. `helios git webhook <app> --repo git@github.com:you/app.git`
 deploys when GitHub says the branch moved, with a deploy key and secret
-helios makes and shows once.
+helios makes and shows once. A webhook retry uses the original delivery's
+claim, including after failure or restart. Check `helios git webhooks` and
+`helios history` before an explicit deploy from a freshly checked source.
+See [webhook delivery and recovery](docs/features/deployment-sources.md#git-webhook-deliveries).
 
 A push key says who may push; it doesn't say a person wrote what was
 pushed. `helios git signers add <name> <public key>` allows a person's SSH

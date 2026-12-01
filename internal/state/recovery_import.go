@@ -60,6 +60,8 @@ func (s *Store) ImportMachineRecovery(ctx context.Context, sourceDBPath, recover
 		{name: "revisions", columns: []string{"app", "id", "status", "manifest", "images", "containers", "source", "secrets_version", "created_at"}},
 		{name: "job_runs", columns: []string{"app", "workload", "revision", "kind", "started_at", "finished_at", "exit_code", "error", "output", "container"}},
 		{name: "backup_runs", columns: []string{"app", "kind", "started_at", "finished_at", "ok", "snapshot", "snapshot_at", "files", "bytes", "detail", "error"}},
+		// Preserve webhook history. Only a fresh target registration may
+		// authorize pushes, since a snapshot can predate source-side claims.
 		{name: "git_hooks", columns: []string{"app", "repo", "branch", "created_at", "last_commit", "last_result", "last_at"}},
 		{name: "signals", columns: []string{"hour", "app", "key", "metric", "value", "samples"}},
 		{name: "release_boundaries", columns: []string{"app", "revision", "previous_revision", "compatibility", "snapshot", "status", "started_at", "finished_at", "error"}},

@@ -77,6 +77,31 @@ starting another command. Cron jobs surviving a daemon restart are adopted by
 container identity, retain their original execution deadline and prevent another
 run of that workload until they finish or are safely stopped.
 
+### Git webhook deliveries
+
+Helios verifies the signature over the exact request bytes and checks the
+registered repository and branch. Before acknowledging a push or starting a
+worker, it commits a claim for that registration and the SHA-256 of the signed
+body to SQLite. A retry receives HTTP 202 with `already accepted`, including
+after a failure or a daemon restart. The delivery ID header has no effect.
+Each claim contains only the registration fingerprint and body hash. Claims
+last until that registration is replaced or removed.
+
+Distinct signed pushes can still coalesce. A busy app holds up to 128 pending
+deliveries and deploys the fetched branch tip only when a pending push named
+it. When the queue is full, a new push receives HTTP 503 and can be retried.
+The same commit can be deployed again after a distinct push returns the branch
+to it.
+
+A restart can leave an accepted push without a completed deployment or even
+an operation receipt. Helios keeps the claim and leaves that decision to the
+operator. Check `helios git webhooks` for the last recorded result and
+`helios history` for any deployment already started. Let an in-progress
+operation settle. If another deployment is needed, obtain a fresh checkout
+of the intended commit, verify the branch tip and any required signer, then
+review `helios deploy ./app --plan --json` and apply its digest as shown above.
+The local operator deploy uses the checked-out tree and the operator's authority.
+
 ## Cleanup and retention
 
 Successful deployments remove the source copy while retaining the reservation

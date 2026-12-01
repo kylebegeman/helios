@@ -462,6 +462,9 @@ func newGitWebhooks(a *app) *cobra.Command {
 				if !h.LastAt.IsZero() {
 					last = fmt.Sprintf("%s %.12s: %s", h.LastAt.Local().Format("2006-01-02 15:04"), h.LastCommit, h.LastResult)
 				}
+				if h.Registration == "" {
+					last += " (paused: re-enroll with helios git webhook)"
+				}
 				fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", h.App, h.Repo, h.Branch, last)
 			}
 			return w.Flush()

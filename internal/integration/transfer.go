@@ -199,7 +199,7 @@ func integrationChanges(current map[string]string, values map[string]map[string]
 // RecoverMissing restores missing non-storage integrations and operational keys,
 // and adds to the target's origin-pull trust each CA the source trusts that it
 // lacks. The source store has already been resealed to the target identity by
-// recovery. Target storage, configured integrations, existing hook/deploy keys
+// recovery. Target storage, configured integrations, existing deploy keys
 // and every CA the target already trusts prevail.
 func RecoverMissing(target, source *secrets.Store) ([]string, error) {
 	raw, _, err := source.LoadCurrent(App)
@@ -243,7 +243,9 @@ func RecoverMissing(target, source *secrets.Store) ([]string, error) {
 		changed = names
 		operational := false
 		for name, value := range raw {
-			if strings.HasPrefix(name, "WEBHOOK_SECRET_") || strings.HasPrefix(name, "DEPLOY_KEY_") {
+			// A snapshot cannot account for webhook deliveries accepted on the
+			// source since it was taken. The target enrolls a fresh signing key.
+			if strings.HasPrefix(name, "DEPLOY_KEY_") {
 				if current[name] == "" {
 					v := value
 					changes[name] = &v

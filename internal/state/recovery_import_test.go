@@ -22,7 +22,13 @@ func TestMachineRecoveryImportsInactiveAppAndHistoryWithoutReplacingAuthority(t 
 	original := Revision{App: "site", ID: "old", Status: RevisionActive, Manifest: json.RawMessage(`{"app":"site"}`), Containers: map[string]string{"web": "source-container"}, Images: map[string]string{"web": "image"}, SecretsVersion: 3, CreatedAt: now}
 	source.SaveRevision(ctx, original)
 	source.Activate(ctx, "site", "old", now)
-	source.SaveGitHook(ctx, GitHook{App: "site", Repo: "repo", Branch: "main", CreatedAt: now})
+	sourceHook := GitHook{App: "site", Repo: "repo", Branch: "main", CreatedAt: now, Registration: "source-enrollment"}
+	if err := source.SaveGitHook(ctx, sourceHook); err != nil {
+		t.Fatal(err)
+	}
+	if err := source.RecordGitHook(ctx, sourceHook, "source-tip", "deployed", now); err != nil {
+		t.Fatal(err)
+	}
 	source.AddWatch(ctx, "https://site.example.com", now)
 	source.StartBackupRun(ctx, "site", BackupRunBackup, now)
 	source.StartJobRun(ctx, JobRun{App: "site", Workload: "cron", Revision: "old", Kind: "cron", Container: "old-job", StartedAt: now})
@@ -34,6 +40,10 @@ func TestMachineRecoveryImportsInactiveAppAndHistoryWithoutReplacingAuthority(t 
 		if err := target.ImportMachineRecovery(ctx, source.Path(), "snapshot-one", mapping, []Revision{candidate}); err != nil {
 			t.Fatal(err)
 		}
+	}
+	hook, err := target.GitHookFor(ctx, sourceHook.App)
+	if err != nil || hook == nil || hook.Registration != "" || hook.LastResult != "deployed" {
+		t.Fatalf("imported webhook: %+v, %v", hook, err)
 	}
 	apps, _ := target.Apps(ctx)
 	if len(apps) != 1 || apps[0].ActiveRevision != "" {
