@@ -24,7 +24,11 @@ app backup for verification with the new password.
 The check runs on the destination. Upgrade both the capturing host and the
 destination before relying on portable verification. An older destination
 ignores the additional metadata and can accept different values under the same
-names. Anyone who obtains the metadata and repository password can test guesses
+names, including after a downgrade to that version. An upgraded move target
+requires a new capture from an upgraded source for an app with credentials.
+A matching transfer of app secrets alone cannot verify an old move capture.
+
+Anyone who obtains the metadata and repository password can test guesses
 for the **complete** credential set offline. Knowing every value except a weak
 password lets that reader test guesses for the password. Each guess costs
 600,000 PBKDF2-HMAC-SHA256 iterations. The metadata contains one check for the
@@ -43,8 +47,17 @@ previously reading a snapshot grants no local capture authority.
 
 For a different machine, or after loss of the required local history, use a
 fresh capture on an upgraded source or an existing whole-machine recovery
-point with its sealed source histories. Older snapshots of apps without
-secrets still restore directly.
+point with its sealed source histories. An older machine recovery point
+relies on the captured state, sealed histories and recorded provenance its
+writer stored together. Its creation predates the value check. Older app
+snapshots of apps without secrets still restore directly.
+
+App restore can write a run record and fetch metadata and a database dump to
+staging before refusing a key mismatch. It checks again before writing to
+app volumes or loading the database. Move staging can already have reserved
+the destination. Local drills and candidate release rehearsals exercise the
+selected backup in scratch resources with the revision's credentials. Their
+application checks do not compare the portable credential proof.
 
 The recorded app recovery points can be older than the machine snapshot;
 inspect the app backup history when choosing how much data loss is acceptable.
