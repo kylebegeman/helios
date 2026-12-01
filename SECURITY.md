@@ -29,10 +29,10 @@ another machine's traffic are treated as high priority.
   material. The recipient command prints only the public recipient.
 - Releases are static binaries published with `SHA256SUMS` and
   `SHA256SUMS.sig`, an SSH signature by a release key every build pins.
-  `helios upgrade --version` and `scripts/install-release.sh` refuse a
-  release without a valid signature by default. CLI upgrades and bootstrap downloads
-  require the signature even with an explicit checksum. The standalone installer
-  accepts a separately reviewed checksum as its legacy trust anchor.
+  Production installs require the pinned signature. CLI upgrades and bootstrap
+  downloads enforce it even with an explicit checksum. The standalone installer
+  verifies signatures when both checksum overrides are unset. Its legacy
+  checksum-only mode is outside the production install policy.
 - The daemon listens on `/run/bedrock/bedrock.sock`, mode 0660, owned by
   root and the `bedrock` group after setup. Until that group exists, the socket
   is owner-only. The daemon checks the Unix peer UID on reads and operations.
