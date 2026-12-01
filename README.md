@@ -487,9 +487,10 @@ step.
 
 ## Authenticated origin pulls
 
-A `dns: proxied` host hides the machine's address behind Cloudflare, and
-`helios host setup --web-from cloudflare` lets only Cloudflare reach it, but
-any Cloudflare zone, someone else's included, can point at that address.
+A `dns: proxied` host publishes Cloudflare's addresses.
+`helios host setup --web-from cloudflare` restricts public web ingress to
+Cloudflare's proxy ranges. The host also accepts private, loopback and mesh
+sources. Any Cloudflare zone can point at the origin's address.
 With `origin_pull` on its routes, a host takes only the connections that
 present the client certificate Cloudflare holds for it, checked during the
 TLS handshake:
