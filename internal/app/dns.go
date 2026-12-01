@@ -200,18 +200,12 @@ func removeUnroutedRecords(ctx context.Context, store *state.Store, mgr *dns.Man
 // otherwise delete. It never creates DNS, changes routing/proxy policy, or
 // adopts a record maintained by another owner.
 func transferSharedRecordOwnership(ctx context.Context, mgr *dns.Manager, host, from, to string) error {
-	zones, err := mgr.CF.Zones(ctx)
+	zone, err := mgr.CF.ZoneFor(ctx, host)
+	if errors.Is(err, cloudflare.ErrNoZone) {
+		return nil
+	}
 	if err != nil {
 		return err
-	}
-	var zone cloudflare.Zone
-	for _, candidate := range zones {
-		if (host == candidate.Name || strings.HasSuffix(host, "."+candidate.Name)) && len(candidate.Name) > len(zone.Name) {
-			zone = candidate
-		}
-	}
-	if zone.ID == "" {
-		return nil
 	}
 	records, err := mgr.CF.Records(ctx, zone.ID, host)
 	if err != nil {

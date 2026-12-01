@@ -179,7 +179,7 @@ func (c *Client) do(ctx context.Context, method, path string, body any, out any)
 
 // Zones lists the zones the token can see.
 func (c *Client) Zones(ctx context.Context) ([]Zone, error) {
-	var all []Zone
+	all := []Zone{}
 	var list listing
 	for page := 1; ; page++ {
 		var zones []Zone
@@ -210,11 +210,28 @@ func (c *Client) ZoneFor(ctx context.Context, host string) (Zone, error) {
 	if err != nil {
 		return Zone{}, err
 	}
+	return SelectZone(zones, host)
+}
+
+// SelectZone finds the most specific visible zone. A token can see the same
+// DNS name in multiple accounts, so the selected name must have a single ID.
+func SelectZone(zones []Zone, host string) (Zone, error) {
+	host = strings.ToLower(strings.TrimSuffix(host, "."))
 	var best Zone
+	var ambiguous bool
 	for _, z := range zones {
-		if (host == z.Name || strings.HasSuffix(host, "."+z.Name)) && len(z.Name) > len(best.Name) {
-			best = z
+		z.Name = strings.ToLower(strings.TrimSuffix(z.Name, "."))
+		if host != z.Name && !strings.HasSuffix(host, "."+z.Name) {
+			continue
 		}
+		if len(z.Name) > len(best.Name) {
+			best, ambiguous = z, false
+		} else if z.Name == best.Name && z.ID != best.ID {
+			ambiguous = true
+		}
+	}
+	if ambiguous {
+		return Zone{}, errors.New("multiple visible zones match the DNS name; scope the token to the intended zone")
 	}
 	if best.ID == "" {
 		return Zone{}, fmt.Errorf("%w for %s among %d zone(s) the token can see", ErrNoZone, host, len(zones))
