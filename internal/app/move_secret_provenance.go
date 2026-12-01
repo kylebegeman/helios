@@ -97,9 +97,6 @@ func (x *restoring) pinMoveSecrets(ctx context.Context, r *rollout) error {
 // Keep the verified source metadata in the reserved rehearsal workspace so
 // the restore can check the pinned credentials again before creating volumes.
 func (x *restoring) pinMoveTestSecrets(ctx context.Context, r *rollout) error {
-	if err := resetDir(x.staging); err != nil {
-		return err
-	}
 	e, err := r.connect(ctx)
 	if err != nil {
 		return err
@@ -109,11 +106,22 @@ func (x *restoring) pinMoveTestSecrets(ctx context.Context, r *rollout) error {
 	if err != nil {
 		return err
 	}
-	if _, err := repo.Restore(ctx, h.Snapshot, h.App, []string{restic.DirMount(x.staging, false)},
+	snaps, err := repo.Snapshots(ctx, h.App)
+	if err != nil {
+		return err
+	}
+	snapshot, err := resolveRecoverySnapshot(snaps, h.Snapshot)
+	if err != nil {
+		return err
+	}
+	if err := resetDir(x.staging); err != nil {
+		return err
+	}
+	if _, err := repo.Restore(ctx, snapshot.ID, h.App, []string{restic.DirMount(x.staging, false)},
 		restic.DataRoot+"/manifest.json", restic.DataRoot+"/"+appBackupProvenanceFile); err != nil {
 		return err
 	}
-	if err := writeRestoreSnapshot(x.staging, &restic.Snapshot{ID: h.Snapshot}, kernel.OperationID(ctx)); err != nil {
+	if err := writeRestoreSnapshot(x.staging, snapshot, kernel.OperationID(ctx)); err != nil {
 		return err
 	}
 	return x.pinMoveSecrets(ctx, r)

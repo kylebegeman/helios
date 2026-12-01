@@ -49,6 +49,9 @@ func serveMoveSnapshotMetadata(t *testing.T, fake *dockertest.Server, h Handoff,
 	fake.OnCreate = func(c dockertest.Container) {
 		fake.Update(c.Name, func(c *dockertest.Container) {
 			c.ExitAfter = 1
+			if c.Cmd[0] == "snapshots" {
+				c.Logs = `[{"id":"` + h.Snapshot + `"}]`
+			}
 			if c.Cmd[0] == "restore" {
 				if c.Cmd[1] != h.Snapshot {
 					t.Error("read credentials from a different snapshot")
@@ -138,12 +141,12 @@ func TestMoveRefusesWrongOriginalSecretBeforePinningRehearsalOrStage(t *testing.
 }
 
 func TestMoveRehearsalChecksTheSourceRevisionEvenWithoutSecrets(t *testing.T) {
-	for _, sameRevision := range []bool{true, false} {
-		name := "different source revision"
-		if sameRevision {
-			name = "matching source revision"
-		}
-		t.Run(name, func(t *testing.T) {
+	for _, tc := range []struct{ name, failure string }{
+		{"matching source", ""},
+		{"different source revision", "another source revision"},
+		{"snapshot outside app inventory", "was not found"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			store, m, h, dir := safeMoveFixture(t)
 			m.Data = &manifest.Data{Volumes: map[string]manifest.Volume{"files": {}}}
 			data, err := yaml.Marshal(m)
@@ -159,8 +162,11 @@ func TestMoveRehearsalChecksTheSourceRevisionEvenWithoutSecrets(t *testing.T) {
 				t.Fatal(err)
 			}
 			archived := h
-			if !sameRevision {
+			switch tc.name {
+			case "different source revision":
 				archived.Revision = "other-source"
+			case "snapshot outside app inventory":
+				archived.Snapshot = strings.Repeat("b", 64)
 			}
 			rawManifest, err := json.Marshal(m)
 			if err != nil {
@@ -176,13 +182,13 @@ func TestMoveRehearsalChecksTheSourceRevisionEvenWithoutSecrets(t *testing.T) {
 			}
 			for _, step := range plan.Steps {
 				if step.Name == "restore" {
-					if !sameRevision {
-						t.Fatal("accepted another source revision before restoring the scratch volumes")
+					if tc.failure != "" {
+						t.Fatal("accepted an unverified source before restoring the scratch volumes")
 					}
 					return
 				}
 				if err := step.Apply(t.Context(), io.Discard); err != nil {
-					if sameRevision || !strings.Contains(err.Error(), "another source revision") {
+					if tc.failure == "" || !strings.Contains(err.Error(), tc.failure) {
 						t.Fatalf("%s: %v", step.Name, err)
 					}
 					return
