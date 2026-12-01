@@ -39,14 +39,18 @@ type Message struct {
 // Send delivers a message. Port 465 speaks TLS from the start; other ports
 // start plain and upgrade with STARTTLS, which is required unless the
 // server is on this machine.
-func Send(ctx context.Context, s Server, m Message) (err error) {
+func Send(ctx context.Context, s Server, m Message) error {
+	return sendTo(ctx, s, m, net.JoinHostPort(s.Host, strconv.Itoa(s.Port)))
+}
+
+// sendTo keeps the SMTP identity used for TLS separate from the dial address.
+func sendTo(ctx context.Context, s Server, m Message, addr string) (err error) {
 	if s.Host == "" || s.Port == 0 {
 		return errors.New("no mail server configured")
 	}
 	if len(m.To) == 0 {
 		return errors.New("no recipients")
 	}
-	addr := net.JoinHostPort(s.Host, strconv.Itoa(s.Port))
 	dialer := &net.Dialer{Timeout: 15 * time.Second}
 	var conn net.Conn
 	tlsConfig := &tls.Config{ServerName: s.Host, MinVersion: tls.VersionTLS12}
