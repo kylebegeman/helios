@@ -16,7 +16,10 @@ cat > "$scratch/isolate.sb" <<'PROFILE'
 (version 1)
 (allow default)
 (deny network*)
-(allow network-bind network-inbound (local ip "localhost:*"))
+; Binding an unassigned test address must reach the kernel (EADDRNOTAVAIL).
+; Accepting and connecting over IP remain restricted to loopback.
+(allow network-bind)
+(allow network-inbound (local ip "localhost:*"))
 (allow network-outbound (remote ip "localhost:*"))
 (allow network* (subpath (param "SCRATCH")))
 (deny file-read* file-write*
@@ -38,7 +41,7 @@ case ${1##*/} in
 esac
 env -i PATH="$PATH" HOME="$scratch/home" USER="$(id -un)" TMPDIR="$short/t" \
   XDG_CONFIG_HOME="$scratch/config" GOCACHE="$lane/helios-go-build" GOPATH="$scratch/go" \
-  GOMODCACHE="$modcache" GOTOOLCHAIN=auto GOPROXY=off GOTELEMETRY=off GODEBUG=netdns=go \
+  GOMODCACHE="$modcache" GOFLAGS=-p=4 GOTOOLCHAIN=auto GOPROXY=off GOTELEMETRY=off GODEBUG=netdns=go \
   GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 \
   DOCKER_HOST="unix://$short/t/no-docker.sock" "${settings[@]+"${settings[@]}"}" \
   /usr/bin/sandbox-exec -D "SCRATCH=$(cd "$scratch" && pwd -P)" \
