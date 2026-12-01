@@ -61,17 +61,18 @@ type fakeObject struct {
 // fakeS3 is a path-style S3 server over a map, checking every signature
 // with the signer under test's own key.
 type fakeS3 struct {
-	keyID, key   string
-	bucketAnswer *string
-	t            *testing.T
-	mu           sync.Mutex
-	buckets      map[string][]fakeObject
-	uploads      map[string][]s3Upload
-	region       string
-	versions     bool
-	page         int
-	deletes      []string
-	busy         int
+	deleteRequests int
+	keyID, key     string
+	bucketAnswer   *string
+	t              *testing.T
+	mu             sync.Mutex
+	buckets        map[string][]fakeObject
+	uploads        map[string][]s3Upload
+	region         string
+	versions       bool
+	page           int
+	deletes        []string
+	busy           int
 	// noCancel refuses to cancel an unfinished upload.
 	noCancel bool
 	// sticky answers a deletion with success and keeps the file.
@@ -135,6 +136,9 @@ func (f *fakeS3) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	bucket, key, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/"), "/")
 	q := r.URL.Query()
+	if r.Method == http.MethodDelete {
+		f.deleteRequests++
+	}
 	switch {
 	case bucket == "" && r.Method == http.MethodGet:
 		if f.bucketAnswer != nil {
@@ -1068,5 +1072,61 @@ func TestS3BucketListingNeedsACompleteAccountResponse(t *testing.T) {
 	clear(fake.buckets)
 	if buckets, err := store.Buckets(t.Context()); err != nil || len(buckets) != 0 {
 		t.Fatalf("empty account: buckets %v, error %v", buckets, err)
+	}
+}
+
+func TestS3CleanupRequiresIdentifiableEntries(t *testing.T) {
+	const complete = `<IsTruncated>false</IsTruncated>`
+	for _, tc := range []struct{ name, root, entries string }{
+		{"version without id", s3VersionListing, complete + `<Version><Key>config</Key></Version>`},
+		{"marker without id", s3VersionListing, complete + `<DeleteMarker><Key>gone</Key><VersionId> </VersionId></DeleteMarker>`},
+		{"version without key", s3VersionListing, complete + `<Version><VersionId>v2</VersionId></Version>`},
+		{"object without key", s3PlainListing, complete + `<Contents/>`},
+		{"version in plain listing", s3PlainListing, complete + `<Contents><Key>config</Key><VersionId>v1</VersionId></Contents>`},
+		{"upload without id", s3UploadListing, complete + `<Upload><Key>part</Key></Upload>`},
+		{"upload without key", s3UploadListing, complete + `<Upload><UploadId>u1</UploadId></Upload>`},
+		{"incomplete version listing", s3VersionListing, ""},
+		{"incomplete object listing", s3PlainListing, `<IsTruncated/>`},
+		{"incomplete upload listing", s3UploadListing, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fake, store := s3Fixture(t)
+			answer := "<" + tc.root + ">" + tc.entries + "</" + tc.root + ">"
+			if tc.root == s3UploadListing {
+				fake.uploadPage = func(int, string) string { return answer }
+			} else {
+				fake.answer = &answer
+			}
+			b := Bucket{Name: "helios-site"}
+			if err := store.Examine(t.Context(), b, Check{}); err == nil {
+				t.Error("incomplete listing passed examination")
+			}
+			done, err := store.DeleteBucket(t.Context(), b, Check{})
+			if err == nil || done != (Deleted{}) || fake.deleteRequests != 0 {
+				t.Fatalf("deleted %+v, error %v, DELETE requests %d", done, err, fake.deleteRequests)
+			}
+		})
+	}
+}
+
+func TestS3VersionIdentityIsCheckedBeforeCancellingUploads(t *testing.T) {
+	fake, store := s3Fixture(t)
+	b := Bucket{Name: "helios-site"}
+	fake.uploads[b.Name] = []s3Upload{{Key: "part", UploadID: "u1"}}
+	files := fake.buckets[b.Name]
+	files[len(files)-1].version = "" // last page, after ordinary versions
+	done, err := store.DeleteBucket(t.Context(), b, Check{})
+	if err == nil || done != (Deleted{}) || fake.deleteRequests != 0 {
+		t.Fatalf("deleted %+v, error %v, DELETE requests %d", done, err, fake.deleteRequests)
+	}
+}
+
+func TestS3NullVersionIsDeletedByItsLiteralID(t *testing.T) {
+	fake, store := s3Fixture(t)
+	b := Bucket{Name: "helios-site"}
+	fake.buckets[b.Name] = []fakeObject{{key: "config", version: "null", at: removedAt}}
+	done, err := store.DeleteBucket(t.Context(), b, Check{})
+	if err != nil || !done.Bucket || !slices.Contains(fake.deletes, "helios-site/config@null") {
+		t.Fatalf("deleted %+v, error %v, deletes %v", done, err, fake.deletes)
 	}
 }

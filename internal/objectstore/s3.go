@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -283,6 +284,16 @@ const (
 // s3UploadListing is the root element of a listing of unfinished uploads.
 const s3UploadListing = "ListMultipartUploadsResult"
 
+// An S3 contents listing explicitly says whether more entries follow.
+// A missing or empty IsTruncated would otherwise decode as false.
+func s3Truncated(root xml.Name, flag string) (bool, error) {
+	more, err := strconv.ParseBool(strings.TrimSpace(flag))
+	if err != nil {
+		return false, fmt.Errorf("%s: invalid or missing IsTruncated", root.Local)
+	}
+	return more, nil
+}
+
 // s3EmptyPages is how many pages in a row a listing may hold nothing and
 // still say there is more.
 const s3EmptyPages = 16
@@ -359,7 +370,7 @@ func (c *s3) versions(ctx context.Context, bucket string, each func([]s3Object) 
 	for {
 		var out struct {
 			XMLName             xml.Name
-			IsTruncated         bool       `xml:"IsTruncated"`
+			IsTruncated         string     `xml:"IsTruncated"`
 			NextKeyMarker       string     `xml:"NextKeyMarker"`
 			NextVersionIDMarker string     `xml:"NextVersionIdMarker"`
 			Versions            []s3Object `xml:"Version"`
@@ -376,22 +387,32 @@ func (c *s3) versions(ctx context.Context, bucket string, each func([]s3Object) 
 			return false, fmt.Errorf("list file versions: %w", err)
 		case out.XMLName.Local == s3PlainListing && c.versioned:
 			return false, errors.New("list file versions: the store listed versions and now answers with a plain listing")
-		case out.XMLName.Local == s3PlainListing:
+		case out.XMLName.Local != s3VersionListing && out.XMLName.Local != s3PlainListing:
+			return false, fmt.Errorf("list file versions: %w", noListing(out.XMLName.Local))
+		}
+		truncated, err := s3Truncated(out.XMLName, out.IsTruncated)
+		if err != nil {
+			return false, err
+		}
+		if out.XMLName.Local == s3PlainListing {
 			c.plain = true
 			return false, nil
-		case out.XMLName.Local != s3VersionListing:
-			return false, fmt.Errorf("list file versions: %w", noListing(out.XMLName.Local))
 		}
 		c.versioned = true
 		// A page lists its versions and its delete markers apart. They
 		// are put back in the order of their names, which is the order
 		// the pages themselves come in.
 		page := append(out.Versions, out.DeleteMarkers...)
+		for _, o := range page {
+			if o.Key == "" || strings.TrimSpace(o.VersionID) == "" {
+				return true, errors.New("list file versions: a version or delete marker without a key or version id")
+			}
+		}
 		sort.SliceStable(page, func(i, j int) bool { return page[i].Key < page[j].Key })
 		if err := each(page); err != nil {
 			return true, err
 		}
-		if !out.IsTruncated {
+		if !truncated {
 			return true, nil
 		}
 		if out.NextKeyMarker == "" {
@@ -434,7 +455,7 @@ func (c *s3) plainObjects(ctx context.Context, bucket string, each func([]s3Obje
 	for {
 		var out struct {
 			XMLName     xml.Name
-			IsTruncated bool       `xml:"IsTruncated"`
+			IsTruncated string     `xml:"IsTruncated"`
 			Next        string     `xml:"NextContinuationToken"`
 			NextMarker  string     `xml:"NextMarker"`
 			Contents    []s3Object `xml:"Contents"`
@@ -445,18 +466,27 @@ func (c *s3) plainObjects(ctx context.Context, bucket string, each func([]s3Obje
 		if out.XMLName.Local != s3PlainListing {
 			return fmt.Errorf("list files: %w", noListing(out.XMLName.Local))
 		}
+		truncated, err := s3Truncated(out.XMLName, out.IsTruncated)
+		if err != nil {
+			return err
+		}
+		for _, o := range out.Contents {
+			if o.Key == "" || o.VersionID != "" {
+				return errors.New("list files: a plain object without a key or with an unexpected version id")
+			}
+		}
 		if n := len(out.Contents); n > 0 {
 			if listed && out.Contents[0].Key <= last {
 				return fmt.Errorf("list files: the listing does not carry on after %s: the store gave a page it had already given", last)
 			}
 			last, listed, empty = out.Contents[n-1].Key, true, 0
-		} else if empty++; out.IsTruncated && empty > s3EmptyPages {
+		} else if empty++; truncated && empty > s3EmptyPages {
 			return fmt.Errorf("list files: the listing does not end: %d pages in a row held nothing and said there was more", empty)
 		}
 		if err := each(out.Contents); err != nil {
 			return err
 		}
-		if !out.IsTruncated {
+		if !truncated {
 			return nil
 		}
 		if out.Next != "" {
@@ -511,7 +541,7 @@ func (c *s3) uploads(ctx context.Context, bucket string) ([]s3Upload, error) {
 	for first := true; ; first = false {
 		var out struct {
 			XMLName            xml.Name
-			IsTruncated        bool       `xml:"IsTruncated"`
+			IsTruncated        string     `xml:"IsTruncated"`
 			NextKeyMarker      string     `xml:"NextKeyMarker"`
 			NextUploadIDMarker string     `xml:"NextUploadIdMarker"`
 			Uploads            []s3Upload `xml:"Upload"`
@@ -522,13 +552,23 @@ func (c *s3) uploads(ctx context.Context, bucket string) ([]s3Upload, error) {
 			return nil, nil
 		case err != nil:
 			return nil, fmt.Errorf("list unfinished uploads: %w", err)
-		case out.XMLName.Local == s3PlainListing && first:
-			return nil, nil
-		case out.XMLName.Local != s3UploadListing:
+		case out.XMLName.Local != s3UploadListing && !(first && out.XMLName.Local == s3PlainListing):
 			return nil, fmt.Errorf("list unfinished uploads: %w", noListing(out.XMLName.Local))
 		}
+		truncated, err := s3Truncated(out.XMLName, out.IsTruncated)
+		if err != nil {
+			return nil, err
+		}
+		if out.XMLName.Local == s3PlainListing {
+			return nil, nil
+		}
+		for _, u := range out.Uploads {
+			if u.Key == "" || strings.TrimSpace(u.UploadID) == "" {
+				return nil, errors.New("list unfinished uploads: an upload without a key or upload id")
+			}
+		}
 		all = append(all, out.Uploads...)
-		if !out.IsTruncated {
+		if !truncated {
 			return all, nil
 		}
 		if out.NextKeyMarker == "" {
