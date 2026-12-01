@@ -81,3 +81,69 @@ ownership and service configuration require the owner's host-side check.
 The lane contains govulncheck but no official vulnerability database snapshot.
 The scan stopped at database initialization. Reachability and dependency upgrade
 decisions remain open until the database is staged.
+
+## Further confirmations
+
+| Priority and result | Evidence | Fix |
+| --- | --- | --- |
+| High, confirmed. A checksum pin used to permit an unsigned build or a checksum absent from the signed sums. CLI and bootstrap downloads now require the pinned release key and any additional operator checksum to agree. | TestPinRequiresSignedSumsBeforeFetchingTheBuild, TestPinMustMatchTheSignedAsset | cc73846 |
+| High, confirmed. The selected manifest and Git commit could change while a plan digest stayed equal. The digest now includes the selection, parsed manifest, commit and signer. Git deploys supply full object IDs. | TestDeployApprovalBindsManifestSelectionAndCommit; the two assertions failed separately before the fix | b665589 |
+| High, confirmed. CLI webhook enrollment would hand its new signing secret to redirected output. It now requires an interactive handoff before enrollment. | TestWebhookEnrollmentRequiresAnInteractiveSecretHandoff | 154a377 |
+| High, confirmed. A credentialed edge check could select an unrelated initial origin. Check the app route, HTTPS port and longest active route on requests and redirects. | TestCheckContextsAndCredentialNamesAreValidated, TestCredentialedCheckNeverForwardsSecretsToAnotherOrigin | 1d20730 |
+| High, confirmed. Restic error output could carry a repository credential into a backup failure record. Filter helper diagnostics before exposing them to logging and errors. | TestRepositoryCredentialsStayOutOfHelperDiagnostics | 3ae1799 |
+| Medium, confirmed. A socket without an assigned service group received group access. Assign and check group ownership before enabling its group mode. An unconfigured or non-root daemon uses an owner-only socket. | TestListenReplacesAStaleSocket (0660 before, 0600 after on this Mac), TestSocketGroupPreservesSharedParentPermissions | bfede2f |
+| Medium, confirmed. A release metadata or asset redirect could leave the distribution origins. All hops must stay with the original origin or GitHub's designated release asset hosts. | TestReleaseDownloadStaysAtItsExpectedOrigin | ca99efd |
+
+The standalone installer still accepts an explicit checksum without a signature.
+Its source is read-only for this review. Require the same signature-plus-pin
+policy in that script when the maintainer can change and test it. The host
+upgrade checks candidate capabilities and schema compatibility and rehashes
+the candidate on switch. A compatible older version can be explicitly approved.
+
+## Additional control evidence
+
+- Operator and remote commands use argument vectors until the SSH protocol
+  requires a command string. The target builder quotes each remote argument,
+  enforces batch mode and host-key checking. Local evidence includes
+  TestShellArgumentsRemainData and TestKnownHostsPathIsOneLiteralSSHConfigurationValue.
+  Git over SSH uses a private per-source known-hosts file with first-use enrollment.
+- Source captures check regular files and links within an opened root. Docker
+  checks the chosen Dockerfile in its build context. See
+  TestDeploySourceCaptureRefusesEscapingLinksAndItsOwnStateTree,
+  TestBuildRefusesExternalDockerfileSymlink and
+  TestDeployRefusesSourceChangesBetweenPlanningAndCapture.
+- A saved operation digest binds the displayed plan to application. An explicit
+  operator or configured automatic deployment can approve the current plan.
+  TestInteractiveApprovalPinsTheDisplayedPlan covers the interactive path.
+- Peer handlers are limited to summary and observations, authenticate the key,
+  pin observer attribution, validate subjects and bound request bytes. Mesh
+  connections validate resolved addresses. See TestPeerListenerServesNoDaemonAPI,
+  TestViewIsAttributedToTheKeyOwner and TestAMeshNameResolvingOffTheMeshNeverGetsTheKey.
+- Caddy admin traffic uses a local Unix socket. The protected response requires
+  a successful status and the expected authorization header. Configuration
+  selects a separate client CA for each SNI host. See
+  TestATwoHundredAloneDoesNotOpenAGuardedRoute and TestEachOriginPullHostGetsItsOwnTLSPolicy.
+  The generated Docker firewall transactions and rule-order inspection have
+  IPv4/IPv6 fixture coverage in internal/host/webguard_ipv6_test.go.
+- DNS selects the most specific zone, verifies the returned record name and
+  rechecks ownership before deletion. TestADropStopsWhenTheRecordMovedSinceThePlan
+  covers drift. TLS and real provider authorization remain host-side checks.
+- Restic credentials use a 0700 directory, 0600 file, read-only mount and
+  in-container shell import. Docker receives only the repository and cache
+  locations as configured environment. TestTheRepositoryPasswordNeverReachesTheContainersEnvironment
+  and TestResticRemovesItsHelperAfterAStartFailure cover this boundary.
+- Machine recovery verifies the source identity, imports sealed secret versions,
+  preserves the target identity and checks revision provenance.
+  TestRecoverySourceIdentityIsSealedBoundAndReused,
+  TestRecoveryResealsEveryVersionAndInstallsIdempotently and
+  TestRecoveryProvenanceRejectsOldCodeEvenWhenLayoutIsIdentical exercise these checks.
+- Jobs bind command arguments, revision and extra secret names. Cleanup verifies
+  container ownership and cron adopts existing runs. See
+  TestRunApprovalBindsArgumentsRevisionAndExtraSecretNames,
+  TestJobCleanupDoesNotRemoveAForeignContainerRejectedAtStart and
+  TestCronDoesNotOverlapAnAdoptedRunAfterDaemonRestart.
+- Loom delivery signs the body and redacts incident evidence. See
+  TestTheSignatureIsWhatLoomChecks and
+  TestTheBodysKeyAndMessageAreRedactedAndCutAsTheEvidenceIs.
+  The workflow has five SHA-pinned Action references, read-only contents
+  permission and no contributor-controlled expressions in shell commands.
