@@ -354,6 +354,7 @@ func TestForgetRemovesNothingItCouldNotRead(t *testing.T) {
 		{"a short id", `[{"remove":[{"id":"` + id + `"},{"id":"abcd1234"}]}]`, "without a full id"},
 		{"something that is not an id", `[{"remove":[{"id":"--prune"}]}]`, "without a full id"},
 		{"a broken answer", `[{"remove":[{"id":"` + id + `"}`, "cannot read"},
+		{"no answer", "", "no policy result"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			commands := forgetting(t, tc.dryRun)
