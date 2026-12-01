@@ -23,6 +23,14 @@ hashed again and checked against the approved digest before later steps run.
 Initialization and builds read that capture, so changing or removing the
 original checkout after capture cannot change the deployed bytes.
 
+For a local deploy with `--restore-postgres` or `--restore-volume`, the plan
+includes each destination, input path, byte count and SHA-256. Supply regular
+files for the database or volumes declared in the manifest. Helios verifies
+and copies them into the operation's private directory alongside the build
+context. The data step checks those copies before restoring. After capture,
+the original files can be moved or removed. An interrupted deployment whose
+reservation predates restore checksums requires a newly reviewed deployment.
+
 Sources must be plain directories containing regular files, directories and
 safe relative links. Links whose resolved ancestors escape the source,
 absolute links, cycles and special files are refused. Safe dangling relative

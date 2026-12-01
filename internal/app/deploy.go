@@ -117,6 +117,9 @@ func (d Deploy) Plan(ctx context.Context, raw json.RawMessage) (*kernel.Plan, er
 	}
 	var m *manifest.Manifest
 	if cached != nil {
+		if op := kernel.OperationID(ctx); op != "" && cached.Operation != op {
+			return nil, errors.New("captured deploy source belongs to another operation")
+		}
 		m = &cached.Manifest
 	} else {
 		m, err = manifest.LoadFile(in.Source, name)
@@ -156,6 +159,10 @@ func (d Deploy) Plan(ctx context.Context, raw json.RawMessage) (*kernel.Plan, er
 	if err := CheckDeploySecretsFrom(m, d.Secrets, in.SecretsFrom); err != nil {
 		return nil, err
 	}
+	pins, err := planDeployRestores(ctx, in.Restore, m, cached)
+	if err != nil {
+		return nil, err
+	}
 	commit := in.Commit
 	var sourceHash string
 	if cached != nil {
@@ -170,6 +177,9 @@ func (d Deploy) Plan(ctx context.Context, raw json.RawMessage) (*kernel.Plan, er
 				if got != sourceHash {
 					return nil, errors.New("captured deploy source changed; refusing operation recovery")
 				}
+				if _, err := pins.inputs(ctx, filepath.Join(filepath.Dir(captured), "restore")); err != nil {
+					return nil, err
+				}
 			} else if !errors.Is(err, os.ErrNotExist) {
 				return nil, err
 			}
@@ -183,7 +193,7 @@ func (d Deploy) Plan(ctx context.Context, raw json.RawMessage) (*kernel.Plan, er
 			return nil, err
 		}
 	}
-	return deployCapturePlan(ctx, d, in, m, commit, sourceHash)
+	return deployCapturePlan(ctx, d, in, m, commit, sourceHash, pins)
 }
 
 // buildFrom says images come from a source directory; nil means they are
@@ -192,7 +202,8 @@ type buildFrom struct {
 	source      string
 	commit      string
 	signer      string
-	restore     Restore
+	restore     Restore // Original paths for the plan note.
+	restorePins deployRestorePins
 	secretsFrom string
 }
 
