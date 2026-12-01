@@ -28,8 +28,9 @@ mac$  helios peer observe --install
 
 `helios peer init` names the machine to its peers and makes its peer key. It
 prints the key's fingerprint, the `sha256:` value each peer registers, and
-`helios peer key` prints it again later. The key itself never leaves the
-machine. A server also gives:
+`helios peer key` prints it again later. The observer presents its key as a bearer credential to the
+configured mesh endpoint over HTTP. Each receiver stores the fingerprint. Use
+an authenticated, encrypted private mesh between the two endpoints. A server also gives:
 
 - `--listen`: where it answers its peers, as its mesh IP address and a port.
   Loopback works for a test. A name, an address off the mesh, and ports 80
@@ -42,7 +43,7 @@ machine. A server also gives:
 - With `--mesh` and `--public`, this machine watches the peer. `--mesh` is
   where the peer answers on the mesh: its mesh name or mesh IP address, and
   the port it listens on.
-- With `--key`, the peer may read this machine. A server pair needs both
+- With `--key`, the peer may read this machine’s summary and submit observations. A server pair needs both
   directions; the Mac only reads, so each server registers its key and the
   Mac watches without `--key`.
 
