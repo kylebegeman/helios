@@ -24,7 +24,13 @@ import (
 // DefaultBase is Cloudflare's API.
 const DefaultBase = "https://api.cloudflare.com/client/v4"
 
-const responseLimit = 4 << 20
+const (
+	responseLimit  = 4 << 20
+	maxListPages   = 1000
+	maxListBytes   = 64 << 20
+	zonesPerPage   = 50
+	recordsPerPage = 100
+)
 
 // Client talks to the API with one token.
 type Client struct {
@@ -67,10 +73,40 @@ type envelope struct {
 		Code int `json:"code"`
 	} `json:"errors"`
 	Result     json.RawMessage `json:"result"`
-	ResultInfo struct {
+	ResultInfo *struct {
 		Page       int `json:"page"`
 		TotalPages int `json:"total_pages"`
 	} `json:"result_info"`
+}
+
+// Both list endpoints can omit pagination metadata on a single-page response.
+// Bound the combined result as well as each request before retaining the page.
+type listing struct {
+	bytes int
+}
+
+func (l *listing) more(env *envelope, page, count, perPage int) (bool, error) {
+	l.bytes += len(env.Result)
+	if l.bytes > maxListBytes || count > perPage {
+		return false, errors.New("cloudflare listing exceeds the size limit")
+	}
+	if len(env.Result) == 0 {
+		return false, errors.New("cloudflare listing is missing its result")
+	}
+	info := env.ResultInfo
+	if info == nil || info.TotalPages == 0 {
+		if page == 1 && (info == nil || info.Page <= 1 && info.Page >= 0) {
+			return false, nil
+		}
+		return false, errors.New("cloudflare listing is missing pagination information")
+	}
+	if info.TotalPages > maxListPages {
+		return false, fmt.Errorf("cloudflare listing exceeds %d pages", maxListPages)
+	}
+	if info.Page != page || info.TotalPages < page || (count == 0 && page < info.TotalPages) {
+		return false, errors.New("cloudflare returned inconsistent pagination information")
+	}
+	return page < info.TotalPages, nil
 }
 
 // An HTTP error may quote a malformed reply or Location header.
@@ -144,9 +180,14 @@ func (c *Client) do(ctx context.Context, method, path string, body any, out any)
 // Zones lists the zones the token can see.
 func (c *Client) Zones(ctx context.Context) ([]Zone, error) {
 	var all []Zone
+	var list listing
 	for page := 1; ; page++ {
 		var zones []Zone
-		env, err := c.do(ctx, http.MethodGet, "/zones?per_page=50&page="+strconv.Itoa(page), nil, &zones)
+		env, err := c.do(ctx, http.MethodGet, "/zones?per_page="+strconv.Itoa(zonesPerPage)+"&page="+strconv.Itoa(page), nil, &zones)
+		if err != nil {
+			return nil, err
+		}
+		more, err := list.more(env, page, len(zones), zonesPerPage)
 		if err != nil {
 			return nil, err
 		}
@@ -156,7 +197,7 @@ func (c *Client) Zones(ctx context.Context) ([]Zone, error) {
 			}
 		}
 		all = append(all, zones...)
-		if env.ResultInfo.TotalPages == 0 || page >= env.ResultInfo.TotalPages {
+		if !more {
 			return all, nil
 		}
 	}
@@ -184,13 +225,18 @@ func (c *Client) ZoneFor(ctx context.Context, host string) (Zone, error) {
 // Records lists a zone's records, all of them when name is empty.
 func (c *Client) Records(ctx context.Context, zoneID, name string) ([]Record, error) {
 	var all []Record
+	var list listing
 	for page := 1; ; page++ {
-		q := url.Values{"per_page": {"100"}, "page": {strconv.Itoa(page)}}
+		q := url.Values{"per_page": {strconv.Itoa(recordsPerPage)}, "page": {strconv.Itoa(page)}}
 		if name != "" {
 			q.Set("name", name)
 		}
 		var records []Record
 		env, err := c.do(ctx, http.MethodGet, "/zones/"+zoneID+"/dns_records?"+q.Encode(), nil, &records)
+		if err != nil {
+			return nil, err
+		}
+		more, err := list.more(env, page, len(records), recordsPerPage)
 		if err != nil {
 			return nil, err
 		}
@@ -200,7 +246,7 @@ func (c *Client) Records(ctx context.Context, zoneID, name string) ([]Record, er
 			}
 		}
 		all = append(all, records...)
-		if env.ResultInfo.TotalPages == 0 || page >= env.ResultInfo.TotalPages {
+		if !more {
 			return all, nil
 		}
 	}
