@@ -300,22 +300,22 @@ func TestClientDisconnectDoesNotCancelDaemonOperation(t *testing.T) {
 	default:
 	}
 	close(l.release)
-	deadline := time.Now().Add(time.Second)
-	for {
-		ops, err := store.List(context.Background(), 1)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if len(ops) == 1 && ops[0].Status == state.Succeeded {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("operation did not finish: %+v", ops)
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	if err := srv.Drain(context.Background()); err != nil {
+	if err := srv.Drain(t.Context()); err != nil {
 		t.Fatal(err)
+	}
+	ops, err := store.List(t.Context(), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ops) != 1 || ops[0].Status != state.Succeeded {
+		t.Fatalf("disconnected operation after drain: %+v", ops)
+	}
+	var receipt kernel.Receipt
+	if err := json.Unmarshal(ops[0].Receipt, &receipt); err != nil {
+		t.Fatal(err)
+	}
+	if receipt.ID != ops[0].ID || receipt.Status != state.Succeeded {
+		t.Fatalf("disconnected operation's saved receipt: %+v", receipt)
 	}
 	if _, err := srv.RunLocked(context.Background(), l.Kind(), nil, func(kernel.Event) {}); err == nil {
 		t.Fatal("drained server accepted new work")
