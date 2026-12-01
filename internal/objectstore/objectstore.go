@@ -170,7 +170,7 @@ func readBody(resp *http.Response) ([]byte, error) {
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, responseLimit+1))
 	if err != nil {
-		return nil, err
+		return nil, storageTransportError(err)
 	}
 	if len(body) > responseLimit {
 		return nil, fmt.Errorf("response is larger than %d bytes", responseLimit)
@@ -178,16 +178,42 @@ func readBody(resp *http.Response) ([]byte, error) {
 	return body, nil
 }
 
+// Transport errors can include headers from the response or the request URL.
+func storageTransportError(err error) error {
+	if errors.Is(err, context.Canceled) {
+		return context.Canceled
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return context.DeadlineExceeded
+	}
+	return errors.New("could not complete the storage request")
+}
+
 // APIError is a refusal from the store.
 type APIError struct {
-	Status  int
-	Code    string
-	Message string
+	Status int
+	Code   string
+}
+
+// Unrecognized codes and free-form messages may contain private request data.
+// Keep the classifications used for retries, idempotent deletes and diagnostics.
+func newAPIError(status int, code string) *APIError {
+	e := &APIError{Status: status}
+	switch code {
+	case "access_denied", "bad_auth_token", "bad_bucket_id", "bad_request",
+		"cannot_delete_non_empty_bucket", "expired_auth_token", "file_not_present",
+		"service_unavailable", "unauthorized",
+		"AccessDenied", "AuthorizationHeaderMalformed", "BucketNotEmpty",
+		"ExpiredToken", "InvalidAccessKeyId", "NoSuchBucket", "NoSuchKey", "NoSuchUpload",
+		"NoSuchVersion", "NotImplemented", "SignatureDoesNotMatch", "SlowDown":
+		e.Code = code
+	}
+	return e
 }
 
 func (e *APIError) Error() string {
-	if e.Code == "" && e.Message == "" {
+	if e.Code == "" {
 		return fmt.Sprintf("storage answered HTTP %d", e.Status)
 	}
-	return fmt.Sprintf("storage answered HTTP %d %s: %s", e.Status, e.Code, e.Message)
+	return fmt.Sprintf("storage answered HTTP %d %s", e.Status, e.Code)
 }

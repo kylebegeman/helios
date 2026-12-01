@@ -44,7 +44,7 @@ func (n *b2Int) UnmarshalJSON(data []byte) error {
 	}
 	v, err := strconv.ParseInt(text, 10, 64)
 	if err != nil {
-		return fmt.Errorf("not an integer: %s", data)
+		return errors.New("invalid storage integer")
 	}
 	*n = b2Int(v)
 	return nil
@@ -111,9 +111,9 @@ func (c *b2) send(ctx context.Context, build func() (*http.Request, error), out 
 		resp, err := c.http.Do(req)
 		if err != nil {
 			if ctx.Err() != nil {
-				return err
+				return ctx.Err()
 			}
-			last = err
+			last = storageTransportError(err)
 			continue
 		}
 		body, err := readBody(resp)
@@ -126,16 +126,17 @@ func (c *b2) send(ctx context.Context, build func() (*http.Request, error), out 
 				return nil
 			}
 			if err := json.Unmarshal(body, out); err != nil {
-				return fmt.Errorf("read storage answer: %w", err)
+				return errors.New("read storage answer: invalid B2 response")
 			}
 			return nil
 		}
 		var refusal struct {
-			Code    string `json:"code"`
-			Message string `json:"message"`
+			Code string `json:"code"`
 		}
-		_ = json.Unmarshal(body, &refusal)
-		last = &APIError{Status: resp.StatusCode, Code: refusal.Code, Message: refusal.Message}
+		if json.Unmarshal(body, &refusal) != nil {
+			refusal.Code = ""
+		}
+		last = newAPIError(resp.StatusCode, refusal.Code)
 		if !retryable(resp.StatusCode) {
 			return last
 		}
