@@ -102,15 +102,27 @@ func fileInputs(in any, visit func(string) error) error {
 		if in.TargetName == "" {
 			return errors.New("missing bootstrap target")
 		}
-		for _, p := range []string{in.BinaryPath, in.Target.IdentityFile, in.Target.KnownHostsFile} {
-			if p != "" {
+		if in.BinaryPath != "" {
+			if err := path(in.BinaryPath); err != nil {
+				return err
+			}
+		}
+		// SSH accepts relative configuration paths. A managed input is
+		// admitted only with its absolute content name in the journal.
+		for _, p := range []string{in.Target.IdentityFile, in.Target.KnownHostsFile} {
+			if filepath.IsAbs(p) {
 				if err := path(p); err != nil {
 					return err
 				}
 			}
 		}
 	case *kernel.ExerciseInput:
-		return path(in.Dir)
+		if in.Dir == "" {
+			return errors.New("missing exercise directory")
+		}
+		if filepath.IsAbs(in.Dir) {
+			return path(in.Dir)
+		}
 	}
 	return nil
 }
