@@ -507,3 +507,47 @@ func TestRollbackRefusesACheckpointThatAnEarlierRestorationDiscarded(t *testing.
 		t.Fatal(err)
 	}
 }
+
+func TestNewReleaseCheckpointCarriesItsPreviousRevisionsSecretProof(t *testing.T) {
+	x, rev := restoreProvenanceFixture(t)
+	ctx := context.Background()
+	if err := x.r.Store.SaveRevision(ctx, rev); err != nil {
+		t.Fatal(err)
+	}
+	if err := x.r.Store.Activate(ctx, rev.App, rev.ID, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	var m manifest.Manifest
+	if err := json.Unmarshal(rev.Manifest, &m); err != nil {
+		t.Fatal(err)
+	}
+	r := &rollout{d: Deploy{Store: x.r.Store, Secrets: x.r.Secrets}, store: x.r.Store, m: &m, revision: "candidate", stateDir: x.r.StateDir}
+	if _, err := x.r.Secrets.Set(rev.App, "ENCRYPTION_KEY", "candidate-key"); err != nil {
+		t.Fatal(err)
+	}
+	var captured []byte
+	repositoryWhoseBackup(t, func(c *dockertest.Container) {
+		dir := filepath.Join(r.stateDir, "release-checkpoints", m.App, r.revision)
+		var err error
+		captured, err = os.ReadFile(filepath.Join(dir, appBackupProvenanceFile))
+		if err != nil {
+			t.Error("checkpoint is missing its private restore metadata")
+		}
+		c.Logs = resticSummary(strings.Repeat("a", 64), time.Now().UTC())
+	})
+	if err := r.releaseCheckpointStep().Apply(ctx, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(x.staging, appBackupProvenanceFile), captured, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := x.manifest(); err == nil {
+		t.Fatal("ordinary restore accepted candidate keys for a previous-revision checkpoint")
+	}
+	if _, err := x.r.Secrets.Set(m.App, "ENCRYPTION_KEY", "fixture-original"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := x.manifest(); err != nil {
+		t.Fatalf("ordinary restore refused the checkpoint's original keys: %v", err)
+	}
+}
