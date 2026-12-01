@@ -437,7 +437,12 @@ func deployCapturePlan(ctx context.Context, d Deploy, in DeployInput, m *manifes
 	if err != nil {
 		return nil, err
 	}
-	capture := kernel.Step{Name: "capture-source", Change: "capture approved source " + hash + " for " + m.App, Apply: func(ctx context.Context, out io.Writer) error {
+	selected := in.Manifest
+	if selected == "" {
+		selected = manifest.FileName
+	}
+	change := fmt.Sprintf("capture approved source %s for %s, manifest %q (%s), commit %q, signer %q", hash, m.App, selected, manifestDigest(m), commit, in.Signer)
+	capture := kernel.Step{Name: "capture-source", Change: change, Apply: func(ctx context.Context, out io.Writer) error {
 		stored, err := readDeploySourceReservation(stateDir, in)
 		if err != nil {
 			return err
@@ -469,7 +474,7 @@ func deployCapturePlan(ctx context.Context, d Deploy, in DeployInput, m *manifes
 		if err != nil {
 			return err
 		}
-		if got != hash {
+		if got != hash || (in.Commit == "" && sourceCommit(ctx, in.Source) != commit) {
 			return errors.New("deploy source changed after planning; review deployment again")
 		}
 		stored = &deploySourceReservation{Input: in, Manifest: *m, Hash: hash, Commit: commit, Operation: kernel.OperationID(ctx)}
@@ -500,7 +505,7 @@ func deployCapturePlan(ctx context.Context, d Deploy, in DeployInput, m *manifes
 		if err != nil {
 			return err
 		}
-		if got != hash {
+		if got != hash || (in.Commit == "" && sourceCommit(ctx, in.Source) != commit) {
 			return errors.New("deploy source changed while it was captured; review deployment again")
 		}
 		name := in.Manifest

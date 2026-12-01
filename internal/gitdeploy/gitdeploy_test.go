@@ -227,7 +227,7 @@ func TestTheHookDeploysTheBranchAndRefusesAFailure(t *testing.T) {
 	var out bytes.Buffer
 	line := zeroCommit + " " + commit + " refs/heads/main\n"
 	code := hookWithBuilds(t, "hello", line, &out, fakeDeployer(state.Succeeded, &seen))
-	if code != 0 || len(seen) != 1 || seen[0].Commit != commit[:12] || !strings.Contains(out.String(), "helios: hello is live") {
+	if code != 0 || len(seen) != 1 || seen[0].Commit != commit || !strings.Contains(out.String(), "helios: hello is live") {
 		t.Fatalf("code %d, seen %+v, out:\n%s", code, seen, out.String())
 	}
 	if b, err := os.ReadFile(filepath.Join(seen[0].Source, "main.go")); err != nil || string(b) != "package main" {

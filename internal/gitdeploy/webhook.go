@@ -497,7 +497,7 @@ func (r *Receiver) deployOnce(ctx context.Context, batch *pushBatch) {
 			return
 		}
 		var log strings.Builder
-		ok, derr := Deploy(ctx, r.Deploy, dir, short(commit), signer, &log)
+		ok, derr := Deploy(ctx, r.Deploy, dir, commit, signer, &log)
 		switch {
 		case derr != nil:
 			result = "failed: " + derr.Error()

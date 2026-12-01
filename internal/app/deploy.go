@@ -962,7 +962,7 @@ func revertSwitch(ctx context.Context, store *state.Store, sec *secrets.Store, c
 
 // sourceCommit reads the source's git commit, when it is a checkout.
 func sourceCommit(ctx context.Context, source string) string {
-	out, err := exec.CommandContext(ctx, "git", "-C", source, "rev-parse", "--short=12", "HEAD").Output()
+	out, err := exec.CommandContext(ctx, "git", "-C", source, "rev-parse", "--verify", "HEAD^{commit}").Output()
 	if err != nil {
 		return ""
 	}

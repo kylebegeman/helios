@@ -64,6 +64,44 @@ func TestDeployPlanDigestPinsSourceBytesAndPermissionModes(t *testing.T) {
 	}
 }
 
+func TestDeployApprovalBindsManifestSelectionAndCommit(t *testing.T) {
+	d, in := deploySourceFixture(t)
+	data, err := os.ReadFile(filepath.Join(in.Source, manifest.FileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(in.Source, "alternate.yaml"), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	reg := kernel.Registry{}
+	reg.Add(d)
+	engine := kernel.New(d.Store, reg, "test")
+	digest := func(in DeployInput) string {
+		t.Helper()
+		raw, err := json.Marshal(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		view, err := engine.PlanOnly(context.Background(), DeployKind, raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return view.Digest
+	}
+	in.Commit = strings.Repeat("a", 40)
+	approved := digest(in)
+	next := in
+	next.Commit = strings.Repeat("b", 40)
+	if approved == digest(next) {
+		t.Error("commit changed without a new approval")
+	}
+	next = in
+	next.Manifest = "alternate.yaml"
+	if approved == digest(next) {
+		t.Error("selected manifest changed without a new approval")
+	}
+}
+
 func TestDeployRefusesSourceChangesBetweenPlanningAndCapture(t *testing.T) {
 	d, in := deploySourceFixture(t)
 	raw, _ := json.Marshal(in)

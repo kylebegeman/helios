@@ -118,7 +118,7 @@ func TestAWebhookFetchesTheBranchAndDeploysIt(t *testing.T) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if len(seen) != 1 || seen[0].Commit != commit[:12] {
+	if len(seen) != 1 || seen[0].Commit != commit {
 		t.Fatalf("deploys: %+v", seen)
 	}
 	if b, err := os.ReadFile(filepath.Join(seen[0].Source, "main.go")); err != nil || string(b) != "package main" {
