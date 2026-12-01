@@ -215,15 +215,25 @@ func gatherWebGuardFamily(ctx context.Context, env Env, ipt string) WebGuard {
 		}
 	}
 	if hooks, err := env.Run(ctx, ipt, "-S", "DOCKER-USER"); err == nil {
+		// The installer places all three jumps at the start of DOCKER-USER.
+		// A rule before any remaining jump can decide its traffic first.
+		seen := make(map[string]bool, len(edgePorts))
 		for _, p := range edgePorts {
-			matches := 0
-			for _, line := range strings.Split(hooks, "\n") {
-				if strings.TrimSpace(line) == "-A DOCKER-USER "+hookSpec(p) {
-					matches++
+			seen["-A DOCKER-USER "+hookSpec(p)] = false
+		}
+		otherRule := false
+		for _, line := range strings.Split(hooks, "\n") {
+			rule := strings.TrimSpace(line)
+			duplicate, owned := seen[rule]
+			if !owned {
+				if strings.HasPrefix(rule, "-A DOCKER-USER ") {
+					otherRule = true
 				}
+				continue
 			}
-			g.Hooks += matches
-			if matches > 1 {
+			seen[rule] = true
+			g.Hooks++
+			if otherRule || duplicate {
 				g.Malformed = true
 			}
 		}

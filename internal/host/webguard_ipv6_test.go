@@ -143,3 +143,30 @@ func TestWebGuardInspectionRejectsUnsafeRuleOrderAndExtras(t *testing.T) {
 		}
 	}
 }
+
+func TestWebGuardHooksPrecedeDockerUserRules(t *testing.T) {
+	for _, family := range []string{"iptables", "ip6tables"} {
+		var hooks []string
+		for _, port := range edgePorts {
+			hooks = append(hooks, "-A DOCKER-USER "+hookSpec(port))
+		}
+		const dockerReturn = "-A DOCKER-USER -j RETURN"
+		for _, tc := range []struct {
+			name  string
+			rules []string
+			want  bool
+		}{
+			{"owned hooks first", append(slices.Clone(hooks), dockerReturn), true},
+			{"foreign rule before final hook", append(slices.Clone(hooks[:2]), dockerReturn, hooks[2]), false},
+		} {
+			t.Run(family+"/"+tc.name, func(t *testing.T) {
+				m := newFakeMachine(t)
+				m.answers[family+" -S BEDROCK-WEB"] = "-N BEDROCK-WEB\n-A BEDROCK-WEB -j DROP\n"
+				m.answers[family+" -S DOCKER-USER"] = "-N DOCKER-USER\n" + strings.Join(tc.rules, "\n")
+				if got := gatherWebGuardFamily(context.Background(), m.env(), family).InPlace(); got != tc.want {
+					t.Fatalf("guard in place = %v, want %v", got, tc.want)
+				}
+			})
+		}
+	}
+}
