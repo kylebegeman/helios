@@ -52,24 +52,33 @@ func TestS3GuardedDeletionPreservesVersionsAbsentFromInspection(t *testing.T) {
 }
 
 func TestS3GuardedDeletionLeavesALateMultipartUploadForItsWriter(t *testing.T) {
-	fake, store := s3Fixture(t)
-	b := Bucket{Name: "helios-site"}
-	fake.buckets[b.Name] = nil
-	original := s3Upload{Key: "data/aa/" + strings.Repeat("a", 64), UploadID: "original", Initiated: removedAt}
-	late := original
-	late.UploadID = "another-writer"
-	fake.uploads[b.Name] = []s3Upload{original}
-	check := Check{NotWrittenSince: removedAt, Whole: func() error {
-		fake.mu.Lock()
-		defer fake.mu.Unlock()
-		fake.uploads[b.Name] = append(fake.uploads[b.Name], late)
-		return nil
-	}}
-	done, err := store.DeleteBucket(t.Context(), b, check)
-	// Only the exact upload inspected may be aborted. A known late upload
-	// must prevent the bucket deletion request even if the provider would
-	// accept one with unfinished uploads.
-	if err == nil || done.Bucket || fake.deleteRequests != 1 || !slices.Equal(fake.uploads[b.Name], []s3Upload{late}) {
-		t.Fatalf("deleted %+v, error %v, DELETE requests %d, remaining uploads %v", done, err, fake.deleteRequests, fake.uploads[b.Name])
+	for _, name := range []string{"visible upload", "provider stops listing uploads"} {
+		t.Run(name, func(t *testing.T) {
+			fake, store := s3Fixture(t)
+			b := Bucket{Name: "helios-site"}
+			fake.buckets[b.Name] = nil
+			original := s3Upload{Key: "data/aa/" + strings.Repeat("a", 64), UploadID: "original", Initiated: removedAt}
+			late := original
+			late.UploadID = "another-writer"
+			fake.uploads[b.Name] = []s3Upload{original}
+			check := Check{NotWrittenSince: removedAt, Whole: func() error {
+				fake.mu.Lock()
+				defer fake.mu.Unlock()
+				fake.uploads[b.Name] = append(fake.uploads[b.Name], late)
+				if name == "provider stops listing uploads" {
+					fake.uploadPage = func(int, string) string {
+						return "<ListBucketResult><IsTruncated>false</IsTruncated></ListBucketResult>"
+					}
+				}
+				return nil
+			}}
+			done, err := store.DeleteBucket(t.Context(), b, check)
+			// Only the exact upload inspected may be aborted. A known late upload
+			// must prevent the bucket deletion request even if the provider would
+			// accept one with unfinished uploads.
+			if err == nil || done.Bucket || fake.deleteRequests != 1 || !slices.Equal(fake.uploads[b.Name], []s3Upload{late}) {
+				t.Fatalf("deleted %+v, error %v, DELETE requests %d, remaining uploads %v", done, err, fake.deleteRequests, fake.uploads[b.Name])
+			}
+		})
 	}
 }
