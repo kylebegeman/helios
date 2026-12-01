@@ -579,9 +579,10 @@ What to know before turning it on:
   until the old one is deleted.
 - **Never the shared certificate.** Cloudflare's global authenticated origin
   pull certificate is shared by every Cloudflare account, so it proves only
-  that a connection came through Cloudflare, not through your zone. Don't give
-  its CA to `helios edge origin-pull trust`; use the certificate minted for
-  the host.
+  that a connection came through Cloudflare, not through your zone. Helios checks the CA's host-specific subject during import and each time
+  it builds the edge policy. Use the CA from `helios edge origin-pull mint`
+  for that exact host. Previously imported generic CAs need replacement
+  before upgrading a host that requires origin pull.
 - **Never on a `dns: direct` host.** Its visitors connect to the machine
   themselves, with no certificate to present, so the manifest check refuses
   `origin_pull` without `dns: proxied`. Every route to a host within one

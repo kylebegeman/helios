@@ -186,7 +186,11 @@ func TestTrustKeepsEachCAOnceInExpiryOrder(t *testing.T) {
 
 func TestClientCAsAreOnlyTheOnesTheEdgeCanUseNow(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
-	current, _ := testCA(t, now.Add(-time.Hour), now.Add(time.Hour))
+	current, _ := selfSigned(t, &x509.Certificate{
+		SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: originPullCAPrefix + "pull.example.com"},
+		NotBefore: now.Add(-time.Hour), NotAfter: now.Add(time.Hour),
+		KeyUsage: x509.KeyUsageCertSign, BasicConstraintsValid: true, IsCA: true,
+	})
 	expired, _ := testCA(t, now.Add(-2*time.Hour), now.Add(-time.Hour))
 	early, _ := testCA(t, now.Add(time.Hour), now.Add(2*time.Hour))
 	minted, err := MintOriginPull("pull.example.com", now)
@@ -255,5 +259,18 @@ func TestOriginPullTrustRoundTrips(t *testing.T) {
 	}
 	if _, err := ParseOriginPullTrust("{"); err == nil || !strings.Contains(err.Error(), "origin-pull trust doesn't parse") {
 		t.Fatalf("damaged trust: %v", err)
+	}
+}
+
+func TestStoredOriginPullTrustOnlyUsesTheHostsOwnCA(t *testing.T) {
+	now := time.Now()
+	other, err := MintOriginPull("other.example.com", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unscoped, _ := testCA(t, now.Add(-time.Hour), now.Add(time.Hour))
+	trust := OriginPullTrust{"site.example.com": {other.CA, {PEM: unscoped}}}
+	if got := trust.ClientCAs("site.example.com", now); len(got) != 0 {
+		t.Fatal("an unrelated CA was included in the host's edge policy")
 	}
 }

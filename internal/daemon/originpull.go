@@ -72,9 +72,9 @@ func (r *originPullReloader) Tick(ctx context.Context, now time.Time) {
 // the edge was last loaded and still took it, and by now. A CA the edge
 // can't read was never in its configuration.
 func ranOutBetween(trust edge.OriginPullTrust, since, now time.Time) bool {
-	for _, cas := range trust {
+	for host, cas := range trust {
 		for _, ca := range cas {
-			cert, err := edge.ParseOriginPullCA(ca.PEM)
+			cert, err := edge.ParseOriginPullCAForHost(host, ca.PEM)
 			if err != nil {
 				continue
 			}

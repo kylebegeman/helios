@@ -36,6 +36,8 @@ const (
 )
 
 // OriginPullLifetime is how long a minted CA and its leaf last.
+const originPullCAPrefix = "helios origin pull CA for "
+
 const OriginPullLifetime = 365 * 24 * time.Hour
 
 // OriginPullCA is one CA certificate an origin-pull host trusts.
@@ -99,7 +101,7 @@ func (t OriginPullTrust) Trust(host string, ca OriginPullCA) bool {
 func (t OriginPullTrust) ClientCAs(host string, now time.Time) []string {
 	var out []string
 	for _, ca := range t[strings.ToLower(host)] {
-		cert, err := ParseOriginPullCA(ca.PEM)
+		cert, err := ParseOriginPullCAForHost(host, ca.PEM)
 		if err != nil || !now.Before(cert.NotAfter) || now.Before(cert.NotBefore) {
 			continue
 		}
@@ -125,6 +127,19 @@ func ParseOriginPullCA(text string) (*x509.Certificate, error) {
 	}
 	if !cert.BasicConstraintsValid || !cert.IsCA || cert.KeyUsage&x509.KeyUsageCertSign == 0 {
 		return nil, errors.New("that is not a CA's certificate; give the CA helios edge origin-pull mint made, not the leaf uploaded to Cloudflare")
+	}
+	return cert, nil
+}
+
+// ParseOriginPullCAForHost accepts the host-specific CA format produced
+// by MintOriginPull, including when reloading trust kept by an older build.
+func ParseOriginPullCAForHost(host, text string) (*x509.Certificate, error) {
+	cert, err := ParseOriginPullCA(text)
+	if err != nil {
+		return nil, err
+	}
+	if cert.Subject.CommonName != originPullCAPrefix+strings.ToLower(host) {
+		return nil, fmt.Errorf("origin pull requires a dedicated CA minted for %s", host)
 	}
 	return cert, nil
 }
@@ -158,7 +173,7 @@ func MintOriginPull(host string, now time.Time) (*MintedOriginPull, error) {
 	}
 	caTemplate := &x509.Certificate{
 		SerialNumber:          caSerial,
-		Subject:               pkix.Name{CommonName: "helios origin pull CA for " + host},
+		Subject:               pkix.Name{CommonName: originPullCAPrefix + host},
 		NotBefore:             notBefore,
 		NotAfter:              notAfter,
 		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
