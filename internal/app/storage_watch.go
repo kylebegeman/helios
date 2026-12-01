@@ -507,7 +507,15 @@ func (s *storageSession) settle(ctx, budget context.Context, t state.StorageTomb
 	}
 	var check objectstore.Check
 	if o != nil {
-		check = objectstore.Check{NotWrittenSince: t.RemovedAt.Add(bucketWriteSlack), Key: o.key, Whole: o.whole}
+		check = objectstore.Check{
+			NotWrittenSince:         t.RemovedAt.Add(bucketWriteSlack),
+			RequireCompletedUploads: true,
+			Key:                     o.key,
+			Whole:                   o.whole,
+		}
+	}
+	providerReview := func(err error) bool {
+		return errors.Is(err, objectstore.ErrMutableS3Object) || errors.Is(err, objectstore.ErrUnverifiedUploads)
 	}
 	// refused turns what the bucket's contents said into a reason to hold.
 	refused := func(err error) (string, bool) {
@@ -515,7 +523,7 @@ func (s *storageSession) settle(ctx, budget context.Context, t state.StorageTomb
 		switch {
 		case errors.As(err, &theirs):
 			return theirs.why, true
-		case errors.Is(err, objectstore.ErrMutableS3Object):
+		case providerReview(err):
 			return firstLine(err.Error()) + "; review the bucket at the storage provider", true
 		case errors.Is(err, objectstore.ErrWrittenSince):
 			return fmt.Sprintf("something was uploaded to it after %s was removed, so it is still in use, perhaps by another machine; nothing was deleted (%s)", t.App, firstLine(err.Error())), true
@@ -556,7 +564,7 @@ func (s *storageSession) settle(ctx, budget context.Context, t state.StorageTomb
 			return "", nil
 		}
 		const unfinished = "its deletion was started and did not finish: the repository's config is gone, so nothing left in it can be restored; "
-		if errors.Is(err, objectstore.ErrMutableS3Object) && o.unfinished() {
+		if providerReview(err) && o.unfinished() {
 			return hold(unfinished + why)
 		}
 		if held && !t.Kept() {
