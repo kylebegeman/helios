@@ -1130,3 +1130,19 @@ func TestS3NullVersionIsDeletedByItsLiteralID(t *testing.T) {
 		t.Fatalf("deleted %+v, error %v, deletes %v", done, err, fake.deletes)
 	}
 }
+
+func TestS3IncompleteVersionListingPreventsPlainFallback(t *testing.T) {
+	fake, store := s3Fixture(t)
+	b := Bucket{Name: "helios-site"}
+	answer := `<ListVersionsResult><Version><Key>config</Key><VersionId>v1</VersionId></Version></ListVersionsResult>`
+	fake.answer = &answer
+	if err := store.Examine(t.Context(), b, Check{}); err == nil {
+		t.Fatal("incomplete version listing passed examination")
+	}
+	fake.answer = nil
+	fake.ignoresVersions = true
+	done, err := store.DeleteBucket(t.Context(), b, Check{})
+	if err == nil || done != (Deleted{}) || fake.deleteRequests != 0 {
+		t.Fatalf("deleted %+v, error %v, DELETE requests %d", done, err, fake.deleteRequests)
+	}
+}

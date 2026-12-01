@@ -387,7 +387,11 @@ func (c *s3) versions(ctx context.Context, bucket string, each func([]s3Object) 
 			return false, fmt.Errorf("list file versions: %w", err)
 		case out.XMLName.Local == s3PlainListing && c.versioned:
 			return false, errors.New("list file versions: the store listed versions and now answers with a plain listing")
-		case out.XMLName.Local != s3VersionListing && out.XMLName.Local != s3PlainListing:
+		case out.XMLName.Local == s3VersionListing:
+			// Even an incomplete version listing identifies a store that
+			// supports versions. A later plain listing could hide them.
+			c.versioned = true
+		case out.XMLName.Local != s3PlainListing:
 			return false, fmt.Errorf("list file versions: %w", noListing(out.XMLName.Local))
 		}
 		truncated, err := s3Truncated(out.XMLName, out.IsTruncated)
@@ -398,7 +402,6 @@ func (c *s3) versions(ctx context.Context, bucket string, each func([]s3Object) 
 			c.plain = true
 			return false, nil
 		}
-		c.versioned = true
 		// A page lists its versions and its delete markers apart. They
 		// are put back in the order of their names, which is the order
 		// the pages themselves come in.
