@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/kylebegeman/helios/internal/docker/dockertest"
+	"github.com/kylebegeman/helios/internal/integration"
 	"github.com/kylebegeman/helios/internal/kernel"
 	"github.com/kylebegeman/helios/internal/manifest"
 	"github.com/kylebegeman/helios/internal/restic"
@@ -112,6 +113,31 @@ func TestRestoreChecksOriginalPinnedValuesAcrossMachinesAndOnReplay(t *testing.T
 	}
 	if current, err := target.Secrets.Current(x.app); err != nil || current != v+1 {
 		t.Fatalf("restore wrote a new secret version: %d, %v", current, err)
+	}
+}
+
+func TestPortableRestoreRequiresThePasswordUsedAtCapture(t *testing.T) {
+	x, rev := restoreProvenanceFixture(t)
+	storage, err := integration.LoadStorage(x.r.Secrets)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writeAppBackupProvenance(x.staging, rev, time.Now(), x.r.Secrets, storage.Password); err != nil {
+		t.Fatal(err)
+	}
+
+	const rotated = "rotated-fixture-password"
+	if _, _, err := integration.Set(x.r.Secrets, integration.StorageName, map[string]string{"password": rotated}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := x.manifest(context.Background()); err == nil || !strings.Contains(err.Error(), "storage backup password") {
+		t.Fatalf("old capture with the rotated password: %v", err)
+	}
+	if err := writeAppBackupProvenance(x.staging, rev, time.Now(), x.r.Secrets, rotated); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := x.manifest(context.Background()); err != nil {
+		t.Fatalf("fresh capture with the rotated password: %v", err)
 	}
 }
 

@@ -1009,6 +1009,10 @@ The daemon raises it as an alert, and `helios doctor` names the files and the
 `chown` and restart that give them back. Helios never changes the ownership of
 files inside a volume on its own.
 
+For an ordinary app restore, `--snapshot` accepts a full ID or a unique
+lowercase hexadecimal prefix. Helios resolves it against the app's snapshot
+list before replacing staging, then uses the full ID throughout the restore.
+
 Before restoring app data, import the original secrets used by the revision
 that made the snapshot. Each new app backup keeps a private comparison of
 that revision's application and service credentials inside the encrypted
@@ -1020,12 +1024,15 @@ updated reader and writer for this verification. The destination can use a
 different local secret version number. Helios can rebuild manifest literals, derived
 values and the conventional database URL from matching inputs.
 
-For a portable app restore, the configured backup password must both open
-the repository and verify the capture. When rotating it, retain repository
-access with the old password for the snapshots you still need, and take
-fresh backups with the new one. Older snapshots of apps without secret
-dependencies remain usable. An older key-dependent app snapshot can also be restored on its
-original host if the journal identifies the full snapshot as a local capture,
+Keep the backup password used at capture with the recovery materials. A
+portable app restore needs that password both to open the restic repository
+and to verify the snapshot. During password rotation, keep the old password
+valid in restic for as long as you need those snapshots, and take fresh app
+backups with the new password.
+
+Older snapshots of apps without secret dependencies remain usable. An older
+key-dependent app snapshot can also be restored on its original host if the
+journal identifies the full snapshot as a local capture,
 the captured revision matches, and its original sealed key history remains.
 Release rollback uses the same local evidence for its exact checkpoint. On
 another host, whole-machine recovery uses the catalog and sealed history
