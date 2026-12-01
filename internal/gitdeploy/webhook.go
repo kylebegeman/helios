@@ -213,15 +213,47 @@ type Receiver struct {
 
 	mu      sync.Mutex
 	running map[string]bool
-	pending map[string]bool
+	pending map[string]*pushBatch
 }
 
 const maxWebhookBody = 5 << 20
 
+type pushBatch struct {
+	hook state.GitHook
+	tips map[string]bool
+}
+
+func sameHook(a, b state.GitHook) bool {
+	return a.App == b.App && a.Repo == b.Repo && a.Branch == b.Branch && a.CreatedAt.Equal(b.CreatedAt)
+}
+
 type pushEvent struct {
+	Repository struct {
+		CloneURL string `json:"clone_url"`
+		SSHURL   string `json:"ssh_url"`
+	} `json:"repository"`
 	Ref     string `json:"ref"`
 	After   string `json:"after"`
 	Deleted bool   `json:"deleted"`
+}
+
+// GitHub supplies both clone URLs. Compare the configured transport's
+// repository identity, allowing SSH URL and scp-style spellings.
+func repoIdentity(repo string) string {
+	if ValidRepo(repo) != nil {
+		return ""
+	}
+	if strings.HasPrefix(repo, "git@") {
+		host, path, _ := strings.Cut(strings.TrimPrefix(repo, "git@"), ":")
+		repo = "ssh://git@" + host + "/" + path
+	}
+	u, err := url.Parse(repo)
+	if err != nil {
+		return ""
+	}
+	u.Host = strings.ToLower(u.Host)
+	u.Path = strings.TrimSuffix(strings.TrimRight(u.Path, "/"), ".git")
+	return u.String()
 }
 
 // ServeHTTP implements http.Handler.
@@ -284,8 +316,24 @@ func (r *Receiver) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		fmt.Fprintf(w, "ignored: %s isn't %s\n", ev.Ref, hook.Branch)
 		return
 	}
-	if !r.enqueue(appName) {
-		http.Error(w, "webhook receiver is stopping", http.StatusServiceUnavailable)
+	repo := repoIdentity(hook.Repo)
+	if repo == "" || (repoIdentity(ev.Repository.CloneURL) != repo && repoIdentity(ev.Repository.SSHURL) != repo) {
+		w.WriteHeader(http.StatusAccepted)
+		fmt.Fprintln(w, "ignored: repository differs from webhook configuration")
+		return
+	}
+	if !commitPattern.MatchString(ev.After) {
+		http.Error(w, "invalid push commit", http.StatusBadRequest)
+		return
+	}
+	tip := strings.ToLower(ev.After)
+	if hook.LastResult == "deployed" && hook.LastCommit == tip {
+		w.WriteHeader(http.StatusAccepted)
+		fmt.Fprintln(w, "ignored: commit already deployed")
+		return
+	}
+	if !r.enqueue(*hook, tip) {
+		http.Error(w, "webhook receiver unavailable", http.StatusServiceUnavailable)
 		return
 	}
 	w.WriteHeader(http.StatusAccepted)
@@ -330,7 +378,8 @@ func (r *Receiver) appFor(ctx context.Context, host string) (string, error) {
 
 // enqueue starts a deploy for an app, or marks one as wanted after the
 // deploy that is running: the branch's newest commit is what it deploys.
-func (r *Receiver) enqueue(appName string) bool {
+func (r *Receiver) enqueue(hook state.GitHook, tip string) bool {
+	appName := hook.App
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	ctx := r.Context
@@ -341,18 +390,28 @@ func (r *Receiver) enqueue(appName string) bool {
 		return false
 	}
 	if r.running == nil {
-		r.running, r.pending = map[string]bool{}, map[string]bool{}
+		r.running, r.pending = map[string]bool{}, map[string]*pushBatch{}
 	}
 	if r.running[appName] {
-		r.pending[appName] = true
+		pending := r.pending[appName]
+		if pending == nil || !sameHook(pending.hook, hook) {
+			pending = &pushBatch{hook: hook, tips: make(map[string]bool)}
+			r.pending[appName] = pending
+		}
+		const maxPendingTips = 128
+		if len(pending.tips) >= maxPendingTips && !pending.tips[tip] {
+			return false
+		}
+		pending.tips[tip] = true
 		return true
 	}
 	r.running[appName] = true
-	go r.work(ctx, appName)
+	go r.work(ctx, &pushBatch{hook: hook, tips: map[string]bool{tip: true}})
 	return true
 }
 
-func (r *Receiver) work(ctx context.Context, appName string) {
+func (r *Receiver) work(ctx context.Context, batch *pushBatch) {
+	appName := batch.hook.App
 	cleanupNeeded := true
 	defer func() {
 		if p := recover(); p != nil {
@@ -369,16 +428,17 @@ func (r *Receiver) work(ctx context.Context, appName string) {
 		if ctx.Err() != nil {
 			return
 		}
-		r.deployOnce(ctx, appName)
+		r.deployOnce(ctx, batch)
 		r.mu.Lock()
-		pending := r.pending[appName] && ctx.Err() == nil
+		batch = r.pending[appName]
 		delete(r.pending, appName)
-		if !pending {
+		stop := batch == nil || ctx.Err() != nil
+		if stop {
 			delete(r.running, appName)
 			cleanupNeeded = false
 		}
 		r.mu.Unlock()
-		if !pending {
+		if stop {
 			return
 		}
 	}
@@ -407,12 +467,22 @@ func (r *Receiver) Wait(ctx context.Context) {
 	}
 }
 
-func (r *Receiver) deployOnce(ctx context.Context, appName string) {
+func (r *Receiver) deployOnce(ctx context.Context, batch *pushBatch) {
+	appName := batch.hook.App
 	hook, err := r.Store.GitHookFor(ctx, appName)
-	if err != nil || hook == nil {
+	if err != nil || hook == nil || !sameHook(*hook, batch.hook) {
 		return
 	}
-	commit, signer, dir, err := r.fetch(ctx, *hook)
+	if hook.LastResult == "deployed" {
+		delete(batch.tips, hook.LastCommit)
+	}
+	if len(batch.tips) == 0 {
+		return
+	}
+	commit, signer, dir, err := r.fetch(ctx, *hook, batch.tips)
+	if errors.Is(err, errSuperseded) {
+		return
+	}
 	var result string
 	var refused refusal
 	switch {
@@ -421,6 +491,11 @@ func (r *Receiver) deployOnce(ctx context.Context, appName string) {
 	case err != nil:
 		result = "fetch failed: " + err.Error()
 	default:
+		current, err := r.Store.GitHookFor(ctx, appName)
+		if err != nil || current == nil || !sameHook(*current, *hook) {
+			_ = os.RemoveAll(dir)
+			return
+		}
 		var log strings.Builder
 		ok, derr := Deploy(ctx, r.Deploy, dir, short(commit), signer, &log)
 		switch {
@@ -433,7 +508,9 @@ func (r *Receiver) deployOnce(ctx context.Context, appName string) {
 		}
 		PruneBuilds(r.BuildsDir, appName, 3)
 	}
-	_ = r.Store.RecordGitHook(ctx, appName, short(commit), result, time.Now().UTC())
+	if err := r.Store.RecordGitHook(ctx, *hook, commit, result, time.Now().UTC()); err != nil {
+		r.log("recording webhook result for %s: %v", appName, err)
+	}
 	r.log("webhook deploy of %s %s: %s", appName, short(commit), result)
 	switch {
 	case result == "deployed" || r.Notify == nil || ctx.Err() != nil:
@@ -464,10 +541,12 @@ type refusal struct{ error }
 
 func (r refusal) Unwrap() error { return r.error }
 
+var errSuperseded = errors.New("the advertised commits no longer include the branch tip")
+
 // fetch brings the branch's newest commit into the app's mirror, holds it
 // to the signing policy, and writes its tree out. It returns the commit,
 // who signed it when the app deploys only signed commits, and the tree.
-func (r *Receiver) fetch(ctx context.Context, h state.GitHook) (string, string, string, error) {
+func (r *Receiver) fetch(ctx context.Context, h state.GitHook, tips map[string]bool) (string, string, string, error) {
 	if !ValidApp(h.App) {
 		return "", "", "", errors.New("invalid webhook app name")
 	}
@@ -523,6 +602,9 @@ func (r *Receiver) fetch(ctx context.Context, h state.GitHook) (string, string, 
 		return "", "", "", err
 	}
 	commit := strings.TrimSpace(string(out))
+	if !tips[commit] {
+		return "", "", "", errSuperseded
+	}
 	// As the push hook does, the commit is checked before its tree is
 	// written anywhere.
 	policy := r.SigningDir

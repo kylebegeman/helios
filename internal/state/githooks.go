@@ -39,8 +39,8 @@ func (s *Store) SaveGitHook(ctx context.Context, h GitHook) error {
 }
 
 // RecordGitHook notes what the last delivery did.
-func (s *Store) RecordGitHook(ctx context.Context, app, commit, result string, at time.Time) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE git_hooks SET last_commit = ?, last_result = ?, last_at = ? WHERE app = ?`, commit, result, unix(at), app)
+func (s *Store) RecordGitHook(ctx context.Context, hook GitHook, commit, result string, at time.Time) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE git_hooks SET last_commit = ?, last_result = ?, last_at = ? WHERE app = ? AND repo = ? AND branch = ? AND created_at = ?`, commit, result, unix(at), hook.App, hook.Repo, hook.Branch, unix(hook.CreatedAt))
 	return err
 }
 

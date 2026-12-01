@@ -79,7 +79,14 @@ func TestAWebhookFetchesTheBranchAndDeploysIt(t *testing.T) {
 	if w := post("ping", ping, sign(hook.Secret, ping)); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "hears hello's pushes to main") {
 		t.Fatalf("ping: %d %s", w.Code, w.Body)
 	}
-	push := []byte(`{"ref":"refs/heads/main","after":"` + commit + `"}`)
+	pushBody := func(repo, after string) []byte {
+		b, err := json.Marshal(map[string]any{"repository": map[string]string{"clone_url": repo}, "ref": "refs/heads/main", "after": after})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	push := pushBody("file://"+bare, commit)
 	if w := post("push", push, sign("wrong", push)); w.Code != http.StatusUnauthorized {
 		t.Fatalf("a bad signature must be refused: %d", w.Code)
 	}
@@ -87,12 +94,28 @@ func TestAWebhookFetchesTheBranchAndDeploysIt(t *testing.T) {
 	if w := post("push", other, sign(hook.Secret, other)); w.Code != http.StatusAccepted || !strings.Contains(w.Body.String(), "ignored") {
 		t.Fatalf("another branch: %d %s", w.Code, w.Body)
 	}
+	for _, body := range [][]byte{pushBody("file://"+bare, strings.Repeat("1", 40)), pushBody("https://other.example.invalid/repo.git", commit)} {
+		post("push", body, sign(hook.Secret, body))
+		ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		r.Wait(ctx)
+		cancel()
+		mu.Lock()
+		hits := len(seen)
+		mu.Unlock()
+		if hits != 0 {
+			t.Fatal("unbound delivery reached deploy")
+		}
+	}
 	if w := post("push", push, sign(hook.Secret, push)); w.Code != http.StatusAccepted || !strings.Contains(w.Body.String(), "deploying "+commit[:12]) {
 		t.Fatalf("push: %d %s", w.Code, w.Body)
 	}
 	wait, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	r.Wait(wait)
+	for _, delivery := range [][]byte{push, pushBody("file://"+bare, strings.Repeat("1", 40)), pushBody("https://other.example.invalid/repo.git", commit)} {
+		post("push", delivery, sign(hook.Secret, delivery))
+		r.Wait(wait)
+	}
 	mu.Lock()
 	defer mu.Unlock()
 	if len(seen) != 1 || seen[0].Commit != commit[:12] {
@@ -102,7 +125,7 @@ func TestAWebhookFetchesTheBranchAndDeploysIt(t *testing.T) {
 		t.Fatalf("fetched tree: %v %q", err, b)
 	}
 	hooks, _ := store.GitHooks(ctx)
-	if len(hooks) != 1 || hooks[0].LastResult != "deployed" || hooks[0].LastCommit != commit[:12] {
+	if len(hooks) != 1 || hooks[0].LastResult != "deployed" || hooks[0].LastCommit != commit {
 		t.Fatalf("%+v", hooks)
 	}
 	// Another app's host, or no webhook at all, is not found.

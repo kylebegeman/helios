@@ -453,7 +453,7 @@ func newGitWebhooks(a *app) *cobra.Command {
 			for _, h := range hooks {
 				last := "nothing yet"
 				if !h.LastAt.IsZero() {
-					last = fmt.Sprintf("%s %s: %s", h.LastAt.Local().Format("2006-01-02 15:04"), h.LastCommit, h.LastResult)
+					last = fmt.Sprintf("%s %.12s: %s", h.LastAt.Local().Format("2006-01-02 15:04"), h.LastCommit, h.LastResult)
 				}
 				fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", h.App, h.Repo, h.Branch, last)
 			}

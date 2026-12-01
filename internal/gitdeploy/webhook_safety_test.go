@@ -67,8 +67,8 @@ func TestWebhookRefusesBodiesBeyondTheAuthenticatedLimit(t *testing.T) {
 
 func TestFailedWebhookSourceValidationRemovesItsTemporaryExport(t *testing.T) {
 	r, _ := webhookSafetyFixture(t)
-	bare, _ := signedRepo(t, map[string]string{"helios.yaml": "app: another\nworkloads:\n  worker: {kind: worker, image: alpine}\n"}, "")
-	_, _, _, err := r.fetch(context.Background(), state.GitHook{App: "hello", Repo: "file://" + bare, Branch: "main"})
+	bare, commit := signedRepo(t, map[string]string{"helios.yaml": "app: another\nworkloads:\n  worker: {kind: worker, image: alpine}\n"}, "")
+	_, _, _, err := r.fetch(context.Background(), state.GitHook{App: "hello", Repo: "file://" + bare, Branch: "main"}, map[string]bool{commit: true})
 	if err == nil {
 		t.Fatal("webhook accepted another app's source")
 	}
