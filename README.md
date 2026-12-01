@@ -1230,10 +1230,9 @@ leaves the sums unsigned and prints the command the key holder runs. An
 unsigned release is never published.
 
 **Verifying.** Every build of Helios pins the release keys in
-`internal/release/trust.go`. `helios upgrade --version` and
-`scripts/install-release.sh` download `SHA256SUMS.sig` and refuse a release
-unless a pinned key signed its sums for `helios-release`. The check happens
-before any build is downloaded or run. `helios upgrade` prints the signer's
+`internal/release/trust.go`. CLI upgrades and bootstrap downloads verify
+the signature on `SHA256SUMS` with a pinned key in the `helios-release`
+namespace before fetching the build. `helios upgrade` prints the signer's
 fingerprint, and the upgrade plan and its receipt name it. To check a release
 by hand:
 
@@ -1244,16 +1243,19 @@ ssh-keygen -Y verify -f release/allowed_signers -I helios-release \
 
 For CLI upgrades and bootstrap downloads, a checksum supplied from reviewed
 source must also match the signed entry for the selected platform. Releases
-before 0.7.16 have no signed sums. The standalone installer has a separate
-legacy path that accepts an operator-supplied `HELIOS_SHA256` for those builds.
+before 0.7.16 have no signed sums. Production installs require signed sums.
+When using the standalone installer, leave both `HELIOS_SHA256` and
+`BEDROCK_SHA256` unset. Either override selects its legacy checksum-only
+path. Use CLI bootstrap when an additional checksum pin is required.
 
 **Rotating.** Add the new key to `internal/release/trust.go` and
 `release/allowed_signers` (a test keeps the two equal), and publish that
 release signed by the old key. Machines that install it trust both keys, so
 the release after it can be signed by the new key alone. The old key leaves
-both lists the same way. If a release key may have leaked, stop trusting it:
-publish a release without it and install that release everywhere with a
-pinned checksum, since the leaked key could sign anything else.
+both lists the same way. If a release key may have leaked, pause upgrades.
+Establish the replacement key over an independent trusted channel, update
+the verifier on each host from that trusted source, then verify the new
+release with the replacement key before installation.
 
 Consumers pin the version and SHA-256 in reviewed source, verify before
 execution, and never pipe a downloaded script into a shell. An artifact
