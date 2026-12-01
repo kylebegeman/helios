@@ -35,6 +35,7 @@ func TestBackupRetentionRequiresLocalCaptureOwnership(t *testing.T) {
 			{"only local captures", []string{current}, []string{local}, []string{local}, false},
 			{"foreign candidate", []string{current}, []string{local, foreign}, []string{local}, true},
 			{"foreign capture displaces a local keeper", []string{foreign}, []string{local, current}, nil, true},
+			{"policy omits its keep list", nil, []string{local}, nil, true},
 		} {
 			t.Run(map[bool]string{false: "app", true: "machine"}[machine]+"/"+tc.name, func(t *testing.T) {
 				b, raw := backupIdentityFixture(t, machine)
