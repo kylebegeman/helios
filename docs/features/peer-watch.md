@@ -57,8 +57,9 @@ The daemon follows these changes on its own: it starts answering within 30
 seconds and watches a new peer from its next round. Nothing needs a restart.
 
 On a machine with no Helios secrets yet, such as the Mac, `helios peer init`
-first makes the secrets key and prints its recovery identity once. Keep it
-with the machine's other recovery material.
+first makes the secrets key. With terminal input and error output, normal
+text mode displays the recovery identity once. For a redirected or JSON
+invocation, secure the private key file recorded in the setup message.
 
 ### The firewall
 
