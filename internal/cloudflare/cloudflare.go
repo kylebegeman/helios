@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -32,6 +33,9 @@ type Client struct {
 func New(token string) *Client {
 	return &Client{Token: token, Base: DefaultBase, http: &http.Client{Timeout: 30 * time.Second}}
 }
+
+// Provider IDs occupy one path segment in subsequent mutation requests.
+var validID = regexp.MustCompile(`^[A-Za-z0-9_-]+$`).MatchString
 
 // Zone is a DNS zone the token can see.
 type Zone struct {
@@ -132,6 +136,11 @@ func (c *Client) Zones(ctx context.Context) ([]Zone, error) {
 		if err != nil {
 			return nil, err
 		}
+		for _, z := range zones {
+			if !validID(z.ID) {
+				return nil, errors.New("cloudflare returned an invalid zone ID")
+			}
+		}
 		all = append(all, zones...)
 		if env.ResultInfo.TotalPages == 0 || page >= env.ResultInfo.TotalPages {
 			return all, nil
@@ -170,6 +179,11 @@ func (c *Client) Records(ctx context.Context, zoneID, name string) ([]Record, er
 		env, err := c.do(ctx, http.MethodGet, "/zones/"+zoneID+"/dns_records?"+q.Encode(), nil, &records)
 		if err != nil {
 			return nil, err
+		}
+		for _, r := range records {
+			if !validID(r.ID) || (name != "" && !strings.EqualFold(r.Name, name)) {
+				return nil, errors.New("cloudflare returned a record outside the requested scope")
+			}
 		}
 		all = append(all, records...)
 		if env.ResultInfo.TotalPages == 0 || page >= env.ResultInfo.TotalPages {

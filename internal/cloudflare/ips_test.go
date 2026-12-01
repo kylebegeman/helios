@@ -39,3 +39,15 @@ func TestTheProxysRangesAreReadWithoutAToken(t *testing.T) {
 		t.Fatal("a list with no IPv4 ranges must be refused")
 	}
 }
+
+func TestScopedListingChecksEveryReturnedRecordName(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"success":true,"result":[{"id":"fixture","type":"A","name":"other.example.com"}]}`))
+	}))
+	defer srv.Close()
+	c := cloudflare.New("")
+	c.Base = srv.URL
+	if records, err := c.Records(context.Background(), "zone", "site.example.com"); err == nil || len(records) != 0 {
+		t.Fatal("a scoped listing must reject an inconsistent provider answer")
+	}
+}
