@@ -68,8 +68,8 @@ func TestRemovingAnAppStartsItsBucketsThirtyDays(t *testing.T) {
 	backedUp(t, r.Store, "blog", state.BackupRunBackup, strings.Repeat("a", 64))
 	before := time.Now().UTC().Add(-time.Second)
 	change := remove(t, r, RemoveInput{App: "blog"})
-	if want := "; its backups in bucket helios-blog are deleted after 30 days unless helios storage keep blog cancels that"; !strings.HasSuffix(change, want) {
-		t.Fatalf("the plan does not say the bucket expires: %s", change)
+	if !strings.Contains(change, "checks bucket helios-blog for deletion at 30 days unless helios storage keep blog cancels expiry") || !strings.Contains(change, "Review intact repositories at the storage provider") {
+		t.Fatalf("the plan does not explain the expiry check: %s", change)
 	}
 	got, err := r.Store.StorageTombstone(ctx, "blog")
 	if err != nil {
@@ -90,7 +90,7 @@ func TestRemovingAnAppStartsItsBucketsThirtyDays(t *testing.T) {
 	fake.AddVolume("bedrock-blog-uploads", map[string]string{"bedrock.owner": "bedrock", "bedrock.app": "blog"})
 	change = remove(t, r, RemoveInput{App: "blog", Data: true})
 	expires := got.RemovedAt.Add(BucketExpiry).Format("2006-01-02")
-	if !strings.Contains(change, "its backups in bucket helios-blog stay until "+expires+" unless helios storage keep blog cancels their expiry") {
+	if !strings.Contains(change, "bucket helios-blog is eligible for a deletion check from "+expires+" unless helios storage keep blog cancels expiry") {
 		t.Fatalf("the leftovers plan: %s", change)
 	}
 	after, err := r.Store.StorageTombstone(ctx, "blog")
@@ -110,7 +110,7 @@ func TestRemovingAnAppStartsItsBucketsThirtyDays(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, step := range plan.Steps {
-		if step.Name == "data" && !strings.Contains(step.Change, "no way back except a backup; its backups in the storage bucket stay for 30 more days") {
+		if step.Name == "data" && !strings.Contains(step.Change, "no way back except a backup; its backups in the storage bucket stay for at least 30 days") {
 			t.Fatalf("the data step: %s", step.Change)
 		}
 	}

@@ -494,7 +494,7 @@ func TestPurgeDeletesARemovedAppsBucketNow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := "delete bucket helios-blog and every backup in it, the backups of blog removed on 2026-11-25 (no way back)"; plan.Steps[0].Change != want {
+	if change := plan.Steps[0].Change; !strings.Contains(change, "bucket helios-blog of blog, removed on 2026-11-25, for irreversible deletion") || !strings.Contains(change, "Review intact repositories at the storage provider") {
 		t.Fatalf("plan: %s", plan.Steps[0].Change)
 	}
 	// Removed again, later, between the review and the apply: the plan no

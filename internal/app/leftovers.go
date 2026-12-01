@@ -125,7 +125,7 @@ func (r Remove) findLeftovers(ctx context.Context, app, stateDir string) (*lefto
 	case err != nil:
 		return nil, err
 	case !t.Moved && !t.Kept():
-		l.backups = fmt.Sprintf("its backups in bucket %s stay until %s unless helios storage keep %s cancels their expiry", t.Bucket, t.RemovedAt.Add(BucketExpiry).UTC().Format("2006-01-02"), app)
+		l.backups = fmt.Sprintf("bucket %s is eligible for a deletion check from %s unless helios storage keep %s cancels expiry. %s", t.Bucket, t.RemovedAt.Add(BucketExpiry).UTC().Format("2006-01-02"), app, bucketDeletionScope)
 	}
 	if r.Secrets != nil {
 		names, version, err := r.Secrets.Names(app)

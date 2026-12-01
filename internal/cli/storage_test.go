@@ -187,8 +187,8 @@ func TestStoragePurgeShowsItsPlanFirst(t *testing.T) {
 	}
 	setTestStorage(t, dir)
 	out, errOut, code := run(t, dir, "storage", "purge", "blog", "--plan")
-	want := "delete bucket helios-blog and every backup in it, the backups of blog removed on " + removed.Format("2006-01-02") + " (no way back)"
-	if code != 0 || !strings.Contains(out, want) || !strings.Contains(out, "plan digest ") {
+	want := "check bucket helios-blog of blog, removed on " + removed.Format("2006-01-02") + ", for irreversible deletion"
+	if code != 0 || !strings.Contains(out, want) || !strings.Contains(out, "storage provider") || !strings.Contains(out, "plan digest ") {
 		t.Fatalf("plan: exit %d, out %q, stderr %q", code, out, errOut)
 	}
 	if out, _, _ := run(t, dir, "storage"); !strings.Contains(out, "helios-blog") {

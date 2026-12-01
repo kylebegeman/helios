@@ -56,6 +56,8 @@ const (
 // an accidental removal and restore the app.
 const BucketExpiry = 30 * 24 * time.Hour
 
+const bucketDeletionScope = "The bucket must be empty or contain only snapshots this machine recorded writing. Review intact repositories at the storage provider."
+
 // bucketWriteSlack is how long after a removal an upload still counts as
 // the removed app's own. The removal is recorded when its last step ends,
 // after anything of the app could write; an hour covers a clock that
@@ -239,7 +241,7 @@ func (w StorageSweep) Plan(ctx context.Context, _ json.RawMessage) (*kernel.Plan
 	}
 	change := "no removed app's bucket has reached its 30 days; delete nothing"
 	if len(due) > 0 {
-		change = "delete the buckets of apps removed more than 30 days ago, with every backup in them (no way back): " + strings.Join(named, ", ")
+		change = "check buckets of apps removed at least 30 days ago for irreversible deletion (" + strings.Join(named, ", ") + "). " + bucketDeletionScope
 	}
 	return &kernel.Plan{Target: "storage", Recovery: kernel.Resume, Steps: []kernel.Step{
 		{Name: "sample", Change: "record the size and snapshots of every bucket this machine owns, and the size of the others under its prefix", Apply: w.sample},
@@ -526,7 +528,7 @@ func (s *storageSession) settle(ctx, budget context.Context, t state.StorageTomb
 		return "", s.forget(ctx, t)
 	case bucketDelete:
 		if !mayDelete {
-			fmt.Fprintf(out, "bucket %s is due, but the plan that was reviewed does not name it; the next sweep takes it\n", t.Bucket)
+			fmt.Fprintf(out, "bucket %s is due, but the plan that was reviewed does not name it; the next sweep checks it\n", t.Bucket)
 			return "", nil
 		}
 	default:
@@ -585,7 +587,7 @@ func (s *storageSession) settle(ctx, budget context.Context, t state.StorageTomb
 	if why != "" {
 		return hold(why)
 	}
-	fmt.Fprintf(out, "deleting bucket %s, the backups of %s removed on %s\n", t.Bucket, t.App, t.RemovedAt.UTC().Format("2006-01-02"))
+	fmt.Fprintf(out, "checking bucket %s for deletion, the backups of %s removed on %s\n", t.Bucket, t.App, t.RemovedAt.UTC().Format("2006-01-02"))
 	done, err := s.obj.DeleteBucket(budget, s.listed[t.Bucket], check)
 	if why, held := refused(err); held {
 		return hold(why)
@@ -877,7 +879,7 @@ func (w StoragePurge) Plan(ctx context.Context, raw json.RawMessage) (*kernel.Pl
 	app, removed := t.App, t.RemovedAt
 	return &kernel.Plan{Target: app, Recovery: kernel.Resume, Steps: []kernel.Step{{
 		Name:   "purge",
-		Change: fmt.Sprintf("delete bucket %s and every backup in it, the backups of %s removed on %s (no way back)", t.Bucket, app, removed.UTC().Format("2006-01-02")),
+		Change: fmt.Sprintf("check bucket %s of %s, removed on %s, for irreversible deletion. %s", t.Bucket, app, removed.UTC().Format("2006-01-02"), bucketDeletionScope),
 		Apply: func(ctx context.Context, out io.Writer) error {
 			// The tombstone is read again: it must be the removal the plan
 			// described, not a later one of an app that came and went.
@@ -971,13 +973,13 @@ func (f bucketFate) change(app string) string {
 	case f.moved:
 		return fmt.Sprintf("; its backups in bucket %s stay, because a move is on record for it and the machine at the other end may use the bucket", f.bucket)
 	}
-	return fmt.Sprintf("; its backups in bucket %s are deleted after %d days unless helios storage keep %s cancels that", f.bucket, int(BucketExpiry/(24*time.Hour)), app)
+	return fmt.Sprintf(". The sweep checks bucket %s for deletion at %d days unless helios storage keep %s cancels expiry. %s", f.bucket, int(BucketExpiry/(24*time.Hour)), app, bucketDeletionScope)
 }
 
 // afterData is what the data step says about the backups.
 func (f bucketFate) afterData() string {
 	if f.bucket != "" && !f.moved {
-		return fmt.Sprintf("its backups in the storage bucket stay for %d more days", int(BucketExpiry/(24*time.Hour)))
+		return fmt.Sprintf("its backups in the storage bucket stay for at least %d days", int(BucketExpiry/(24*time.Hour)))
 	}
 	return "its backups in the storage bucket stay"
 }

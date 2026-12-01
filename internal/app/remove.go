@@ -341,7 +341,7 @@ func (x *removal) forgetStep() kernel.Step {
 			}
 			fmt.Fprintf(out, "%s forgotten\n", x.in.App)
 			if tombstone != nil {
-				fmt.Fprintf(out, "bucket %s is deleted with its backups after %s; helios storage keep %s cancels that\n", tombstone.Bucket, tombstone.RemovedAt.Add(BucketExpiry).Local().Format("2006-01-02"), x.in.App)
+				fmt.Fprintf(out, "bucket %s is eligible for a deletion check from %s unless helios storage keep %s cancels expiry. %s\n", tombstone.Bucket, tombstone.RemovedAt.Add(BucketExpiry).Local().Format("2006-01-02"), x.in.App, bucketDeletionScope)
 			}
 			return nil
 		},
