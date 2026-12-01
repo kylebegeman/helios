@@ -175,3 +175,72 @@ existing remote SMTP policy fixture onto loopback so the complete package can
 run locally. The exec and restore-capture regression group also passed on its
 integration source. Advisory scan attempts for Linux/amd64 and Darwin/arm64
 stopped before analysis because the lane has no Go vulnerability database.
+
+## Additional findings and cross-branch verification
+
+| Priority and result | Evidence | Fix |
+| --- | --- | --- |
+| Medium, confirmed. A Git transport error could put provider text into the webhook result, notification and log. | TestWebhookFetchReportsOnlyLocalDiagnostics | 348bb3c |
+| High, confirmed. Selected workload, extra job and database credentials could enter streamed operation output, saved job tails and adopted runs. | TestSelectedJobSecretsStayOutOfRunAndOperationOutput, TestCredentialFilterAcrossDockerFrames, TestRecoveredJobTailUsesThePinnedBundleIncludingOneOffSecrets | a60feda |
+| High, confirmed. Person-facing alerts, Loom evidence and delivery retries needed to filter retained secret versions and suppress unverifiable detail. | TestDeliveryRedactsStoredAppDiagnosticsBeforePersonLegsReceiveThem, TestShortAppCredentialsNeverReachNotificationTextOrLoomEvidence | f2105bd |
+| High, confirmed. Public checks could connect to local addresses selected by DNS or redirects. Check the resolved destination for each connection. An operator can explicitly register one numeric watch socket. | TestManifestPublicCheckRequiresAPublicDestination, TestRegisteredNumericWatchIsLimitedToItsSelectedLocalEndpoint, TestPublicProbeChecksTheResolvedAddressOfEachConnection | 8c4a6e2 |
+| High, confirmed. Firewall inspection counted hooks without checking whether each preceded other DOCKER-USER rules. | TestWebGuardHooksPrecedeDockerUserRules failed for both IPv4 and IPv6 rule listings, then passed for both | 119a9ec |
+| High, confirmed. More than one account could supply the same zone name. Reconciliation now requires one ID for the most specific matching zone. | TestZoneSelectionRequiresOneIDForTheMostSpecificName | c75168a |
+| High, confirmed. Record metadata that named a different zone could reach reconciliation. | TestRecordListChecksOptionalZoneIdentity | 0f83cf3 |
+| High, confirmed. Null, partial or inconsistent DNS lists could be interpreted as a complete inventory. | TestCloudflareListsRequireCompleteResults | 2b083bd |
+| Medium, confirmed. Concurrent copies of the same authenticated body could retry a failed job, and coalescing could lose a separate push back to a previous tip. | TestWebhookCoalescesActiveDeliveriesAndKeepsNewPushes failed in both cases, passed twice with the race detector | 6c066a8 |
+| High, confirmed. The restic entrypoint did not recheck the mounted credential file's permissions before reading it. | TestBackupHelperGetsCredentialsOnlyFromItsReadOnlyMount failed with the group-readable fixture and passed with the permission check from the parallel review | 04ea28a |
+| High, confirmed. Snapshot writers on the two development branches initially produced incompatible key checks. The writer and reader now share a versioned, stretched proof and a fixed interoperability vector. | TestPortableRestoreProofV1 | 114ff47 |
+| High, confirmed. New release checkpoints also need the previous revision's key proof for ordinary restore. | TestNewReleaseCheckpointCarriesItsPreviousRevisionsSecretProof | 1f671bd |
+| High, confirmed. A legacy same-host restore requires the full locally written snapshot ID, original revision, manifest and authenticated sealed history. A change to the staged manifest is also checked when it declares no secret. | TestAppRestoreLegacyNeedsLocalCaptureAndOriginalSealedVersion, TestRestoreRechecksSnapshotManifestWhenSecretDeclarationsChange | 9d27e83 |
+
+The parallel backup review independently exercised credential file permissions
+and identified an unrelated 50 ms restic fixture deadline that could expire
+before the fake created its helper. The reused fixture checks per-operation
+deadlines separately from removal of a running helper (8e60e7b). Real restic
+and Docker remain host-side checks.
+
+## Documentation coverage
+
+The cold read and corrected task index distinguish offline validation from
+the edge actually serving a protected route. A pass over 17 maintained Markdown
+pages checked 304 command examples or fragments, 93 CLI paths and 190 long
+option occurrences against the command inventory. The 69 extracted repository
+paths and all 12 referenced Make target names resolved. A separate scan of the
+maintained guides matched the ten named HELIOS, BEDROCK and lane settings in
+source or the Docker test opt-in. This lexical check does not validate operator
+credentials, live network configuration or every historical example.
+
+The static, web/PostgreSQL, worker and cron scaffolds and the local bootstrap
+profile write/check ran in the lane. The quick start now creates a static site
+that passes the offline checker (b024dc9). The bootstrap profile example uses
+a signed release (21fb89c, 5ebdc0f), the peer guide describes observation
+submission (3eb7a95), and the README describes the route and redirect rules on
+a credentialed edge check (43f26f7). Historical release notes describe older
+versions. SSH, Linux host, provider and publishing examples were checked from
+source only.
+
+## Proposals and Needs Kyle
+
+| Priority and label | Disposition and evidence |
+| --- | --- |
+| High, confirmed design exposure. Workload secrets can be persisted in Docker configuration or raw journald output. | Docker container creation supplies selected values in Config.Env, logging uses journald, and the CLI can read those logs directly. The synthetic job fixture confirms the selected-value path. Helios now filters its own job records and alerts. Introduce read-only secret files for applications and service images that support them, filter before durable host logging, migrate the two hosts and retire old copies under their retention policies. Inspect historical access and rotate affected credentials if warranted. |
+| High, plausible. A peer credential is reusable at other registered receivers. | The observer presents its bearer token over mesh HTTP and recipients store its fingerprint. The application depends on the mesh for transport encryption and peer endpoint identity. Provision receiver-specific credentials or authenticated mutual TLS with an overlap period. Cross-host credential rotation, ACLs and receiver impersonation were not exercised here. |
+| Medium, plausible. Webhook replay protection after a restart is limited to the last successful commit. | The SQLite git_hooks row retains one result. The receiver checks the signed body, branch tip, enrollment and active deliveries. Persist a receipt keyed by enrollment and the digest of the signed body, link it to the accepted operation and resume by operation ID. A failed or uncertain receipt needs an explicit retry policy. Delivery GUIDs are unsigned. A schema/retry decision is needed before implementing durable delivery receipts. |
+| High, plausible. The standalone installer accepts a checksum-only override. | Source inspection of scripts/install-release.sh shows that a supplied pin bypasses the signed-sums path. Require both checks in the installer when release-script changes are authorized. The CLI and bootstrap have a passing signature-plus-pin fixture. |
+| High, plausible policy boundary. Automatic deploys carry the workload privileges granted by a repository's manifest. | Git push and webhook deployment pass the approved source through the ordinary deployment and isolation code. An explicit privileged workload is supported by the parser and Docker spec. Decide which enrolled repositories are trusted to request host-level workloads. A host-owned per-app grant or separate approval for privilege increases would preserve automatic deployment of ordinary revisions. Review existing privileged workloads before changing that policy. |
+
+- Stage a current, dated official Go vulnerability database at
+  `space/data/vulndb` under the lane. The scanner is available offline; it
+  needs the database to compute Darwin/arm64 and Linux/amd64 reachability.
+  No dependency updates were selected without advisory evidence.
+- Review the credential delivery and webhook receipt proposals above. New
+  portable app snapshots need the backup password used at capture. Preserve it
+  through rotation and review the cross-branch compatibility fixture before
+  shipping. Existing key-dependent snapshots require independently verifiable
+  history.
+- Validate Unix socket group and Git service access, Docker/journald behavior,
+  kernel firewall ordering and IPv6 availability, active Caddy guarded routes,
+  per-host origin-pull enrollment, private mesh ACLs and provider scopes on
+  the intended hosts. Release and rollout of the next 0.7.x patch are the
+  maintainer's steps.
