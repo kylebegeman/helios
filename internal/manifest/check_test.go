@@ -170,3 +170,26 @@ func TestOfflineCheckKeepsDockerfileLinksInsideTheirBuildContext(t *testing.T) {
 		})
 	}
 }
+
+func TestManifestResourceLimitsAtEachEntryPoint(t *testing.T) {
+	const valid = "app: api\nworkloads: {worker: {kind: worker, image: alpine}}\n"
+	for _, tc := range []struct{ name, body, want string }{
+		{"bytes", valid + "#" + strings.Repeat(" ", 1<<20), "byte limit"},
+		{"nesting", valid + "unused: " + strings.Repeat("[", 65) + "0" + strings.Repeat("]", 65), "nesting limit"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := checkFixture(t, tc.body)
+			_, parseErr := Parse([]byte(tc.body))
+			_, loadErr := Load(dir)
+			for _, err := range []error{parseErr, loadErr} {
+				if err == nil || !strings.Contains(err.Error(), tc.want) {
+					t.Errorf("expected %s refusal", tc.want)
+				}
+			}
+			report := CheckSource(dir, "")
+			if report.Valid || len(report.Diagnostics) != 1 || !strings.Contains(report.Diagnostics[0].Message, tc.want) {
+				t.Errorf("offline check must report %s", tc.want)
+			}
+		})
+	}
+}

@@ -4,6 +4,7 @@
 package manifest
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -19,6 +20,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/robfig/cron/v3"
@@ -543,21 +545,79 @@ func Parse(data []byte) (*Manifest, error) {
 	return parseNamed(data, FileName)
 }
 
+const (
+	maxManifestBytes = 1 << 20
+	maxManifestDepth = 64
+)
+
+var (
+	errManifestBytes     = fmt.Errorf("manifest exceeds the %d byte limit", maxManifestBytes)
+	errManifestDepth     = fmt.Errorf("manifest exceeds the nesting limit of %d", maxManifestDepth)
+	errManifestDocuments = errors.New("manifest must contain exactly one YAML document")
+	errManifestFile      = errors.New("manifest must be a plain file, not a link")
+)
+
 func parseNamed(data []byte, name string) (*Manifest, error) {
+	return parseWithPositions(data, name, nil)
+}
+
+func parseWithPositions(data []byte, name string, positions map[string]*yaml.Node) (*Manifest, error) {
+	if len(data) > maxManifestBytes {
+		return nil, errManifestBytes
+	}
+	var doc yaml.Node
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	if err := dec.Decode(&doc); err != nil {
+		return nil, fmt.Errorf("%s: %w", name, err)
+	}
+	if err := dec.Decode(new(yaml.Node)); !errors.Is(err, io.EOF) {
+		return nil, fmt.Errorf("%s: %w", name, errManifestDocuments)
+	}
+	if _, err := nodeHeight(&doc, 0, make(map[*yaml.Node]int)); err != nil {
+		return nil, err
+	}
+	if positions != nil && len(doc.Content) > 0 {
+		indexPositions(doc.Content[0], "", positions)
+	}
 	var m Manifest
-	dec := yaml.NewDecoder(strings.NewReader(string(data)))
+	dec = yaml.NewDecoder(bytes.NewReader(data))
 	dec.KnownFields(true)
 	if err := dec.Decode(&m); err != nil {
 		return nil, fmt.Errorf("%s: %w", name, err)
-	}
-	var extra yaml.Node
-	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
-		return nil, fmt.Errorf("%s must contain exactly one YAML document", name)
 	}
 	if err := m.Validate(); err != nil {
 		return nil, err
 	}
 	return &m, nil
+}
+
+// Count aliases along their expanded path. Memoized heights keep shared
+// YAML subtrees linear in the number of nodes and references.
+func nodeHeight(n *yaml.Node, depth int, heights map[*yaml.Node]int) (int, error) {
+	if depth > maxManifestDepth {
+		return 0, errManifestDepth
+	}
+	if height, ok := heights[n]; ok {
+		if height < 0 || depth+height > maxManifestDepth {
+			return 0, errManifestDepth
+		}
+		return height, nil
+	}
+	heights[n] = -1
+	children := n.Content
+	if n.Kind == yaml.AliasNode {
+		children = []*yaml.Node{n.Alias}
+	}
+	height := 0
+	for _, child := range children {
+		h, err := nodeHeight(child, depth+1, heights)
+		if err != nil {
+			return 0, err
+		}
+		height = max(height, 1+h)
+	}
+	heights[n] = height
+	return height, nil
 }
 
 // Load reads dir/helios.yaml.
@@ -575,19 +635,37 @@ func LoadFile(dir, name string) (*Manifest, error) {
 	if err != nil {
 		return nil, err
 	}
-	path := filepath.Join(dir, name)
-	info, err := os.Lstat(path)
-	if err != nil {
-		return nil, err
-	}
-	if !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("%s must be a plain file, not a link", name)
-	}
-	data, err := os.ReadFile(path)
+	data, err := readManifestFile(dir, name)
 	if err != nil {
 		return nil, err
 	}
 	return parseNamed(data, name)
+}
+
+func readManifestFile(dir, name string) ([]byte, error) {
+	f, err := os.OpenFile(filepath.Join(dir, name), os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if errors.Is(err, syscall.ELOOP) {
+		return nil, fmt.Errorf("%s: %w", name, errManifestFile)
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s: %w", name, errManifestFile)
+	}
+	if info.Size() > maxManifestBytes {
+		return nil, errManifestBytes
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxManifestBytes+1))
+	if len(data) > maxManifestBytes {
+		return nil, errManifestBytes
+	}
+	return data, err
 }
 
 // ResolveFileName selects the sole default manifest, or preserves an explicit
