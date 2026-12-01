@@ -201,6 +201,13 @@ type b2File struct {
 	Uploaded b2Int  `json:"uploadTimestamp"`
 }
 
+func (f b2File) uploadedAt() time.Time {
+	if f.Uploaded <= 0 {
+		return time.Time{}
+	}
+	return time.UnixMilli(int64(f.Uploaded)).UTC()
+}
+
 // versions walks every file version in a bucket: uploads, hide markers and
 // unfinished large files, which the listing reports as "start".
 func (c *b2) versions(ctx context.Context, b Bucket, each func([]b2File) error) error {
@@ -237,7 +244,7 @@ func (c *b2) Usage(ctx context.Context, b Bucket) (Usage, error) {
 		for _, f := range files {
 			u.Files++
 			u.Bytes += int64(f.Length)
-			if at := time.UnixMilli(int64(f.Uploaded)).UTC(); f.Uploaded > 0 && at.After(u.LastWrite) {
+			if at := f.uploadedAt(); at.After(u.LastWrite) {
 				u.LastWrite = at
 			}
 		}
@@ -249,7 +256,7 @@ func (c *b2) Usage(ctx context.Context, b Bucket) (Usage, error) {
 func b2Checked(check Check) func([]b2File) error {
 	return func(files []b2File) error {
 		for _, f := range files {
-			if err := check.file(f.Name, time.UnixMilli(int64(f.Uploaded))); err != nil {
+			if err := check.file(f.Name, f.uploadedAt()); err != nil {
 				return err
 			}
 		}

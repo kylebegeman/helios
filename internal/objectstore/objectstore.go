@@ -60,7 +60,13 @@ type Check struct {
 }
 
 func (c Check) written(key string, at time.Time) error {
-	if !c.NotWrittenSince.IsZero() && at.After(c.NotWrittenSince) {
+	if c.NotWrittenSince.IsZero() {
+		return nil
+	}
+	if at.IsZero() {
+		return fmt.Errorf("cannot verify the upload time of %q", key)
+	}
+	if at.After(c.NotWrittenSince) {
 		return fmt.Errorf("%w: %s on %s", ErrWrittenSince, key, at.UTC().Format(time.RFC3339))
 	}
 	return nil
