@@ -178,7 +178,7 @@ func (t MoveTest) Plan(ctx context.Context, raw json.RawMessage) (*kernel.Plan, 
 			if manifestDigestFromRaw(data) != h.ManifestDigest {
 				return errors.New("rehearsal snapshot manifest does not match source")
 			}
-			return writeRestoreSnapshot(d.names.dir, d.found)
+			return writeRestoreSnapshot(d.names.dir, d.found, kernel.OperationID(ctx))
 		}
 		plan.Steps = append(plan.Steps, restore)
 		if m.PostgresVersion() != "" {

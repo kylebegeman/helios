@@ -30,7 +30,7 @@ func TestRestorePinnedStepRecordsDownstreamFailure(t *testing.T) {
 	r, _ := recoveryFixture(t)
 	x := &restoring{r: RestoreDef{Store: r.Store, Secrets: r.Secrets, StateDir: r.StateDir}, app: "hello", staging: t.TempDir(),
 		run: &backupRun{store: r.Store, app: "hello", kind: state.BackupRunRestore}}
-	if err := writeRestoreSnapshot(x.staging, &restic.Snapshot{ID: strings.Repeat("a", 64)}); err != nil {
+	if err := writeRestoreSnapshot(x.staging, &restic.Snapshot{ID: strings.Repeat("a", 64)}, ""); err != nil {
 		t.Fatal(err)
 	}
 	failure := errors.New("downstream restore failed")

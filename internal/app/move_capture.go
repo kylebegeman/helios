@@ -223,11 +223,11 @@ func (c MoveCapture) Plan(ctx context.Context, raw json.RawMessage) (*kernel.Pla
 						return err
 					}
 					if m.PostgresVersion() != "" {
-						if err := x.dump(ctx, e, m, out); err != nil {
+						if err := x.dump(ctx, e, m, rev.SecretsVersion, out); err != nil {
 							return err
 						}
 					}
-					if err := writeAppBackupProvenance(x.staging, *rev, time.Now().UTC()); err != nil {
+					if err := writeAppBackupProvenance(x.staging, *rev, time.Now().UTC(), c.Backup.Secrets, r.Repo.Password); err != nil {
 						return err
 					}
 					x.summary, err = r.Backup(ctx, in.App, snapshotMounts(x.staging, in.App, m), restic.DataRoot)

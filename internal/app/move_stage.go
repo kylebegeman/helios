@@ -204,30 +204,17 @@ func (s MoveStage) Plan(ctx context.Context, raw json.RawMessage) (*kernel.Plan,
 			return saveMigration(r.store.Path(), &migrationRecord{Handoff: h, Role: "target", Phase: "restoring", TargetRevision: in.Revision, RestoringVolumes: map[string]bool{}, RestoredVolumes: map[string]bool{}})
 		}})
 	if h.HasData {
-		x := &restoring{r: RestoreDef{Store: r.store, Secrets: r.d.Secrets, StateDir: stateDir}, app: m.App, asked: h.Snapshot, staging: filepath.Join(stateDir, "moves", m.App, "restore"), run: &backupRun{store: r.store, app: m.App, kind: state.BackupRunRestore}}
+		x := &restoring{r: RestoreDef{Store: r.store, Secrets: r.d.Secrets, StateDir: stateDir}, app: m.App, asked: h.Snapshot, move: &h, staging: filepath.Join(stateDir, "moves", m.App, "restore"), run: &backupRun{store: r.store, app: m.App, kind: state.BackupRunRestore}}
 		fetch := x.fetchStep()
 		fetch.Name = "restore-fetch"
 		fetch.Change += " for " + identity
-		apply := fetch.Apply
-		fetch.Apply = func(ctx context.Context, out io.Writer) error {
-			if err := apply(ctx, out); err != nil {
-				return err
-			}
-			snapshotManifest, err := x.manifest()
+		plan.Steps = append(plan.Steps, fetch, x.pinned(moveRestoreVolumes(x, h, in.Revision)), x.pinned(moveRestoreDatabase(x, h, in.Revision)))
+		plan.Steps = append(plan.Steps, x.pinned(kernel.Step{Name: "restore-record", Change: "record completion of exact final restore " + h.Snapshot, Apply: func(ctx context.Context, out io.Writer) error {
+			mf, err := x.manifest()
 			if err != nil {
 				return err
 			}
-			if manifestDigest(snapshotManifest) != h.ManifestDigest {
-				return errors.New("snapshot manifest differs from the captured source revision")
-			}
-			return nil
-		}
-		plan.Steps = append(plan.Steps, fetch, x.pinned(moveRestoreVolumes(x, h, in.Revision)), x.pinned(moveRestoreDatabase(x, h, in.Revision)))
-		plan.Steps = append(plan.Steps, x.pinned(kernel.Step{Name: "restore-record", Change: "record completion of exact final restore " + h.Snapshot, Apply: func(ctx context.Context, out io.Writer) error {
-			detail := "exact final move snapshot restored under destination fence"
-			if mf, err := x.manifest(); err == nil {
-				detail += createdEmptyNote(mf)
-			}
+			detail := "exact final move snapshot restored under destination fence" + createdEmptyNote(mf)
 			return x.run.done(ctx, state.BackupRun{Snapshot: h.Snapshot, SnapshotAt: h.TakenAt, Detail: detail})
 		}}))
 	}

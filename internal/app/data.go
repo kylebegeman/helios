@@ -120,8 +120,7 @@ func ensureServiceCredentials(store *secrets.Store, m *manifest.Manifest, out io
 			set(postgresPasswordName, randomHex(24))
 		}
 		if m.InjectsDatabaseURL() && values[DatabaseURLName] == "" {
-			user, database := m.PostgresIdentity()
-			set(DatabaseURLName, fmt.Sprintf("postgres://%s:%s@%s:5432/%s?sslmode=disable", user, values[postgresPasswordName], PostgresContainer(m.App), database))
+			set(DatabaseURLName, postgresURL(m, values[postgresPasswordName]))
 		}
 	}
 	if m.HasObjects() {
@@ -140,6 +139,11 @@ func ensureServiceCredentials(store *secrets.Store, m *manifest.Manifest, out io
 	}
 	fmt.Fprintf(out, "data service credentials made: %s\n", strings.Join(sortedKeys(changes), ", "))
 	return nil
+}
+
+func postgresURL(m *manifest.Manifest, password string) string {
+	user, database := m.PostgresIdentity()
+	return fmt.Sprintf("postgres://%s:%s@%s:5432/%s?sslmode=disable", user, password, PostgresContainer(m.App), database)
 }
 
 // ensureAppSecrets makes the secrets the manifest asks helios to generate
@@ -321,6 +325,13 @@ func ensurePostgres(ctx context.Context, e *docker.Engine, store *secrets.Store,
 		if values, _, err = store.LoadCurrent(m.App); err != nil {
 			return err
 		}
+	}
+	return startPostgres(ctx, e, m, values, initDir, dump, out)
+}
+
+func startPostgres(ctx context.Context, e *docker.Engine, m *manifest.Manifest, values map[string]string, initDir, dump string, out io.Writer) error {
+	if values[postgresPasswordName] == "" {
+		return errors.New("the database needs its original service password")
 	}
 	svc, err := postgresService(m, values, initDir)
 	if err != nil {

@@ -981,9 +981,22 @@ The daemon raises it as an alert, and `helios doctor` names the files and the
 `chown` and restart that give them back. Helios never changes the ownership of
 files inside a volume on its own.
 
-Restore the app's original secrets from the sealed machine backup before
-restoring data on a new machine. Helios refuses to generate replacement keys
-for restored data, which could make encrypted records unreadable.
+Before restoring app data, import the original secrets used by the revision
+that made the snapshot. Each new app backup keeps a private comparison of
+that revision's application and service credentials inside the encrypted
+snapshot. Restore checks the destination values before restoring volumes or a
+database and checks again on resume. The destination can use a different
+local secret version number. Helios can rebuild manifest literals, derived
+values and the conventional database URL from matching inputs.
+
+For an app that uses these credentials, ordinary restore needs a snapshot
+made with this check and the storage backup password used at capture. After
+upgrading, take a fresh backup on the source before relying on ordinary app
+restore. Keep the capture password with the recovery materials if you change
+repository passwords. Older snapshots of apps without secret dependencies
+remain usable. For older key-dependent data, whole-machine recovery uses the
+catalog and sealed history from its machine backup. Release rollback uses
+the exact checkpoint recorded for its previous revision.
 
 > [!IMPORTANT]
 > The pause journal survives daemon restarts: the daemon restores paused

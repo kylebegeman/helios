@@ -1,0 +1,241 @@
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/kylebegeman/helios/internal/docker/dockertest"
+	"github.com/kylebegeman/helios/internal/kernel"
+	"github.com/kylebegeman/helios/internal/manifest"
+	"github.com/kylebegeman/helios/internal/restic"
+	"github.com/kylebegeman/helios/internal/state"
+)
+
+func restoreProvenanceFixture(t *testing.T) (*restoring, state.Revision) {
+	t.Helper()
+	r, _ := recoveryFixture(t)
+	m := recoveryManifest()
+	web := m.Workloads["web"]
+	web.Secrets = []string{"ENCRYPTION_KEY"}
+	m.Workloads["web"] = web
+	m.Data = &manifest.Data{Volumes: map[string]manifest.Volume{"uploads": {}}}
+	body, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, err := r.Secrets.Set(m.App, "ENCRYPTION_KEY", "fixture-original")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rev := state.Revision{App: m.App, ID: "fixture-revision", SecretsVersion: v, Manifest: body, CreatedAt: time.Now().Add(-time.Hour)}
+	x := &restoring{r: RestoreDef{Store: r.Store, Secrets: r.Secrets, StateDir: r.StateDir}, app: m.App, staging: t.TempDir(),
+		run: &backupRun{store: r.Store, app: m.App, kind: state.BackupRunRestore}}
+	if err := os.WriteFile(filepath.Join(x.staging, "manifest.json"), body, 0600); err != nil {
+		t.Fatal(err)
+	}
+	return x, rev
+}
+
+func TestRestoreRejectsLegacySnapshotBeforeCompletingResumedRestore(t *testing.T) {
+	x, rev := restoreProvenanceFixture(t)
+	if err := writeRecoveryJSON(filepath.Join(x.staging, appBackupProvenanceFile), newAppBackupProvenance(rev, time.Now())); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeRestoreSnapshot(x.staging, &restic.Snapshot{ID: strings.Repeat("a", 64)}, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := x.manifest(); err == nil {
+		t.Error("secret names and the source version number admitted a legacy snapshot")
+	}
+	err := x.pinned(x.doneStep()).Apply(context.Background(), io.Discard)
+	if err == nil {
+		t.Fatal("resumed restore recorded success without the original value proof")
+	}
+}
+
+func TestRestoreChecksOriginalPinnedValuesAcrossMachinesAndOnReplay(t *testing.T) {
+	x, rev := restoreProvenanceFixture(t)
+	const password = "same-backup-password"
+	source := x.r.Secrets
+	if _, err := source.Set(x.app, "ENCRYPTION_KEY", "fixture-rotation"); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeAppBackupProvenance(x.staging, rev, time.Now(), source, password); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(x.staging, appBackupProvenanceFile)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "fixture-original") || strings.Contains(string(data), "fixture-rotation") || strings.Contains(string(data), password) {
+		t.Fatal("private snapshot metadata contains a credential")
+	}
+	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0600 {
+		t.Fatal("snapshot metadata is not owner-private")
+	}
+	target, _ := recoveryFixture(t)
+	x.r.Secrets = target.Secrets
+	if v, err := target.Secrets.Set(x.app, "ENCRYPTION_KEY", "fixture-rotation"); err != nil || v != rev.SecretsVersion {
+		t.Fatalf("fixture needs equal source and destination version numbers: %v", err)
+	}
+	if _, err := x.manifest(); err == nil || strings.Contains(err.Error(), "fixture-rotation") || strings.Contains(err.Error(), string(data)) {
+		t.Fatal("equal version numbers and a rotated value must fail privately")
+	}
+	if _, err := target.Secrets.Set(x.app, "ENCRYPTION_KEY", "fixture-original"); err != nil {
+		t.Fatal(err)
+	}
+	v, err := target.Secrets.Set(x.app, "UNRELATED", "target-only")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := x.manifest(); err != nil {
+		t.Fatal("matching original value at a different local version:", err)
+	}
+	if _, err := target.Secrets.Remove(x.app, "ENCRYPTION_KEY"); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeRestoreSnapshot(x.staging, &restic.Snapshot{ID: strings.Repeat("a", 64)}, ""); err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []kernel.Step{x.volumesStep(), x.databaseStep(), x.doneStep()} {
+		if err := x.pinned(step).Apply(context.Background(), io.Discard); err == nil || !strings.Contains(err.Error(), "original secrets") {
+			t.Fatalf("%s did not refuse the missing original before using staged data: %v", step.Name, err)
+		}
+	}
+	if current, err := target.Secrets.Current(x.app); err != nil || current != v+1 {
+		t.Fatalf("restore wrote a new secret version: %d, %v", current, err)
+	}
+}
+
+func TestRestoreComparesServiceCredentialsAndRebuiltDerivedValues(t *testing.T) {
+	x, rev := restoreProvenanceFixture(t)
+	var m manifest.Manifest
+	if err := json.Unmarshal(rev.Manifest, &m); err != nil {
+		t.Fatal(err)
+	}
+	m.Secrets = &manifest.Secrets{Generate: map[string]string{"MODE": "value:fixture", "TOKEN": "hex:16"},
+		Derive: map[string]string{"ENCRYPTION_KEY": "{sha256:EXTERNAL}", "DSN": "{MODE}/{DATABASE_URL}"}}
+	m.Data.Postgres = &manifest.Postgres{Version: "16", Secrets: []string{"DSN"}}
+	m.Data.Objects = &manifest.Objects{}
+	body, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rev.Manifest = body
+	if err := os.WriteFile(filepath.Join(x.staging, "manifest.json"), body, 0600); err != nil {
+		t.Fatal(err)
+	}
+	base := map[string]string{"TOKEN": "synthetic-generated", "EXTERNAL": "synthetic-input", postgresPasswordName: "fixture-pg",
+		ObjectsPasswordName: "fixture-objects", ObjectsUserName: "fixture-account"}
+	source := newSecrets(t)
+	sourceValues, err := restoreSecretValues(&m, base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, value := range sourceValues {
+		rev.SecretsVersion, err = source.Set(m.App, name, value)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := writeAppBackupProvenance(x.staging, rev, time.Now(), source, "same-backup-password"); err != nil {
+		t.Fatal(err)
+	}
+	for name, value := range base {
+		if _, err := x.r.Secrets.Set(m.App, name, value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, values, err := x.inputs()
+	if err != nil || values["DSN"] != sourceValues["DSN"] || values["ENCRYPTION_KEY"] != sourceValues["ENCRYPTION_KEY"] {
+		t.Fatalf("database initialization did not receive verified derived values: %v", err)
+	}
+	for _, name := range []string{"TOKEN", "EXTERNAL", postgresPasswordName, ObjectsPasswordName, ObjectsUserName, "MODE", DatabaseURLName} {
+		if _, err := x.r.Secrets.Set(m.App, name, "other-fixture"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := x.manifest(); err == nil {
+			t.Errorf("accepted changed %s", name)
+		}
+		if value, ok := base[name]; ok {
+			if _, err := x.r.Secrets.Set(m.App, name, value); err != nil {
+				t.Fatal(err)
+			}
+		} else if _, err := x.r.Secrets.Remove(m.App, name); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestRestoreFetchChecksPrivateSnapshotMetadataBeforeVolumeCreation(t *testing.T) {
+	x, rev := restoreProvenanceFixture(t)
+	if err := writeAppBackupProvenance(x.staging, rev, time.Now(), x.r.Secrets, "same-backup-password"); err != nil {
+		t.Fatal(err)
+	}
+	metadata, err := os.ReadFile(filepath.Join(x.staging, appBackupProvenanceFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := x.r.Secrets.Set(x.app, "ENCRYPTION_KEY", "fixture-replacement"); err != nil {
+		t.Fatal(err)
+	}
+	snapshot := strings.Repeat("a", 64)
+	fake := dockertest.New(t)
+	sawMetadata := false
+	fake.OnCreate = func(c dockertest.Container) {
+		fake.Update(c.Name, func(c *dockertest.Container) {
+			c.ExitAfter = 1
+			switch c.Cmd[0] {
+			case "snapshots":
+				c.Logs = snapshotList(snapshot, `{"total_bytes_processed":1}`)
+			case "restore":
+				if c.Cmd[1] != snapshot {
+					t.Errorf("fetch did not use the resolved snapshot ID")
+				}
+				if !slices.Contains(c.Cmd, restic.DataRoot+"/"+appBackupProvenanceFile) {
+					t.Error("fetch omitted private metadata")
+					return
+				}
+				sawMetadata = true
+				for _, bind := range c.HostConfig.Binds {
+					if dir, ok := strings.CutSuffix(bind, ":"+restic.DataRoot); ok {
+						if err := os.WriteFile(filepath.Join(dir, "manifest.json"), rev.Manifest, 0600); err != nil {
+							t.Error(err)
+						}
+						if err := os.WriteFile(filepath.Join(dir, appBackupProvenanceFile), metadata, 0600); err != nil {
+							t.Error(err)
+						}
+					}
+				}
+				c.Logs = `{"message_type":"summary","files_restored":2}`
+			}
+		})
+	}
+	raw, _ := json.Marshal(RestoreInput{App: x.app, Snapshot: snapshot[:12]})
+	plan, err := x.r.Plan(context.Background(), raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out strings.Builder
+	err = plan.Steps[0].Apply(context.Background(), &out)
+	if !sawMetadata || err == nil || !strings.Contains(err.Error(), "do not match") || len(fake.VolumeNames()) != 0 {
+		t.Fatalf("fetch did not reject the wrong key before volume creation: %v", err)
+	}
+	run, err := x.r.Store.LastBackupRun(context.Background(), x.app, state.BackupRunRestore)
+	if err != nil || run == nil || run.OK {
+		t.Fatalf("failed restore was not recorded: %v", err)
+	}
+	for _, secret := range []string{"fixture-replacement", "fixture-original", "same-backup-password"} {
+		if strings.Contains(out.String()+run.Error, secret) {
+			t.Fatal("restore disclosed a credential")
+		}
+	}
+}

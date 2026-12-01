@@ -515,17 +515,17 @@ func TestResumedPullKeepsEarlierImagesAndPinnedSecrets(t *testing.T) {
 func TestRestoreKeepsItsSnapshotIdentityAcrossReplanning(t *testing.T) {
 	staging := t.TempDir()
 	original := &restic.Snapshot{ID: "0123456789abcdef", ShortID: "01234567", Time: time.Now().UTC()}
-	if err := writeRestoreSnapshot(staging, original); err != nil {
+	if err := writeRestoreSnapshot(staging, original, ""); err != nil {
 		t.Fatal(err)
 	}
-	resumed, err := readRestoreSnapshot(staging)
+	resumed, err := readRestoreSnapshot(staging, "")
 	if err != nil || resumed.ID != original.ID || !resumed.Time.Equal(original.Time) {
 		t.Fatalf("lost pinned snapshot: %+v %v", resumed, err)
 	}
-	if err := writeRestoreSnapshot(staging, &restic.Snapshot{ID: "latest"}); err != nil {
+	if err := writeRestoreSnapshot(staging, &restic.Snapshot{ID: "latest"}, ""); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := readRestoreSnapshot(staging); err == nil {
+	if _, err := readRestoreSnapshot(staging, ""); err == nil {
 		t.Fatal("accepted a moving snapshot target")
 	}
 }
@@ -547,7 +547,7 @@ func TestRestoreResumeAdoptsItsRunAndUsesTheFetchedSnapshot(t *testing.T) {
 		t.Fatal(err)
 	}
 	snapshot := &restic.Snapshot{ID: "0123456789abcdef", ShortID: "01234567", Time: time.Now().UTC()}
-	if err := writeRestoreSnapshot(staging, snapshot); err != nil {
+	if err := writeRestoreSnapshot(staging, snapshot, ""); err != nil {
 		t.Fatal(err)
 	}
 	id, err := store.StartBackupRun(ctx, "test", state.BackupRunRestore, time.Now().UTC())

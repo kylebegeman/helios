@@ -109,7 +109,7 @@ func TestARestoreCreatesAVolumeLeftOutOfBackupsEmpty(t *testing.T) {
 		"restore": func(t *testing.T, x *restoring) kernel.Step { return x.volumesStep() },
 		"move": func(t *testing.T, x *restoring) kernel.Step {
 			h := Handoff{App: x.app, From: "old.example.test", To: "new.example.test", Migration: "move-0123456789abcdef", Phase: "final",
-				Revision: "source-r1", ManifestDigest: manifestDigest(x.m), HasData: true, Bucket: "example-hello", Snapshot: x.snapshot.ID}
+				Revision: "source-r1", ManifestDigest: manifestDigest(stagedFixtureManifest(t, x)), HasData: true, Bucket: "example-hello", Snapshot: x.snapshot.ID}
 			record := &migrationRecord{Handoff: h, Role: "target", Phase: "restoring", TargetRevision: "target-r1"}
 			if err := saveMigration(x.r.Store.Path(), record); err != nil {
 				t.Fatal(err)
@@ -120,7 +120,11 @@ func TestARestoreCreatesAVolumeLeftOutOfBackupsEmpty(t *testing.T) {
 	for _, name := range sortedKeys(steps) {
 		t.Run(name, func(t *testing.T) {
 			x, fake := restoreFixture(t, &restic.Snapshot{ID: strings.Repeat("b", 64), Summary: &restic.Summary{TotalBytes: 12, TotalFiles: 1}})
-			withScratch(x.m)
+			m := stagedFixtureManifest(t, x)
+			withScratch(m)
+			if err := writeRecoveryJSON(filepath.Join(x.staging, "manifest.json"), m); err != nil {
+				t.Fatal(err)
+			}
 			roomToRestore(t)
 			var restores [][]string
 			fake.OnCreate = func(c dockertest.Container) {

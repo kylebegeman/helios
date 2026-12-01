@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/kylebegeman/helios/internal/manifest"
+	"github.com/kylebegeman/helios/internal/secrets"
 	"github.com/kylebegeman/helios/internal/state"
 )
 
@@ -75,17 +77,33 @@ func readAppBackupProvenance(dir string, rev state.Revision) (appBackupProvenanc
 	return p, nil
 }
 
-func writeAppBackupProvenance(dir string, rev state.Revision, captured time.Time) error {
-	manifest, err := os.ReadFile(filepath.Join(dir, "manifest.json"))
+func writeAppBackupProvenance(dir string, rev state.Revision, captured time.Time, store *secrets.Store, password string) error {
+	raw, err := os.ReadFile(filepath.Join(dir, "manifest.json"))
 	if err != nil {
 		return err
 	}
-	if backupManifestHash(manifest) != backupManifestHash(rev.Manifest) {
+	if backupManifestHash(raw) != backupManifestHash(rev.Manifest) {
 		return errors.New("the active revision changed after this backup was prepared; start a fresh app backup")
 	}
 	p := newAppBackupProvenance(rev, captured)
 	if err := validateAppBackupProvenance(rev, p); err != nil {
 		return err
 	}
-	return writeRecoveryJSON(filepath.Join(dir, appBackupProvenanceFile), p)
+	var m manifest.Manifest
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return err
+	}
+	metadata := appSnapshotMetadata{appBackupProvenance: p}
+	if names := snapshotSecretNames(&m); len(names) != 0 {
+		values, err := store.Load(rev.App, rev.SecretsVersion)
+		if err != nil {
+			return err
+		}
+		mac, err := snapshotSecretMAC(p, names, values, password)
+		if err != nil {
+			return err
+		}
+		metadata.SecretMAC = hex.EncodeToString(mac)
+	}
+	return writeRecoveryJSON(filepath.Join(dir, appBackupProvenanceFile), metadata)
 }

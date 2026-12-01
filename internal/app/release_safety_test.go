@@ -252,6 +252,9 @@ func TestCheckpointRestoreRetainsAuthorityHistoryAndReplaysPartialDataUnderFence
 	ctx := context.Background()
 	store := releaseTestStore(t)
 	m := releaseTestManifest()
+	web := m.Workloads["web"]
+	web.Secrets = []string{"TOKEN"}
+	m.Workloads["web"] = web
 	now := time.Now().UTC().Truncate(time.Millisecond)
 	sec := newSecrets(t)
 	original, err := sec.Set(m.App, "TOKEN", "original-value")
