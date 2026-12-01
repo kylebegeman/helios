@@ -94,7 +94,7 @@ func TestForgettingAnAppClearsWhatTheMachineKeptForIt(t *testing.T) {
 	}
 	sec := newSecrets(t)
 	hook, key, storage := "hook", "key", "storage"
-	if _, err := sec.SetAll(integration.App, map[string]*string{integration.WebhookSecretName("hello"): &hook, integration.DeployKeyName("hello"): &key, "STORAGE_KEY": &storage}); err != nil {
+	if _, err := sec.SetAll(integration.App, map[string]*string{integration.WebhookSecretName("hello"): &hook, integration.LegacyWebhookSecretName("hello"): &hook, integration.DeployKeyName("hello"): &key, "STORAGE_KEY": &storage}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := sec.Set("hello", "API_KEY", "v"); err != nil {
@@ -128,8 +128,10 @@ func TestForgettingAnAppClearsWhatTheMachineKeptForIt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := own[integration.WebhookSecretName("hello")]; ok {
-		t.Fatal("the webhook secret survived")
+	for _, name := range integration.WebhookCredentialNames("hello") {
+		if _, ok := own[name]; ok {
+			t.Fatalf("webhook credential %s survived", name)
+		}
 	}
 	if own["STORAGE_KEY"] != "storage" {
 		t.Fatal("an integration credential went with the app")

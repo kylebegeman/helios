@@ -105,9 +105,12 @@ long-running workloads on internal networks. It publishes no ports, installs
 no live app routes, changes no DNS records and runs no release or cron jobs.
 Restored file contents are verified against their snapshot before private
 health probes verify the restored runtime. The source host profile is
-applied; missing non-storage integrations and operational keys are
-recovered while target storage and already configured target values remain
-authoritative. The CAs the edge trusts for origin pull are merged host by
+applied. Recovery restores missing non-storage integrations and read-only Git
+deploy keys. The target keeps its existing configuration and storage. Imported
+webhooks retain their last result and require a new signing key because the
+snapshot can predate deliveries. Re-enroll each one with
+`helios git webhook <app> --repo <repository> --branch <branch>` and update
+the secret and any deploy key in GitHub. The CAs the edge trusts for origin pull are merged host by
 host: the target keeps every CA it already trusts and gains each one the
 source trusts that it lacks. A CA that ran out comes too. The edge checks
 against none that did, but one beside a newer CA stays a critical alert

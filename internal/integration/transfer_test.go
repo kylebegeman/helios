@@ -123,7 +123,8 @@ func TestIntegrationConflictAndRecoveryPreserveTargetConfiguration(t *testing.T)
 	Set(target, "loom", map[string]string{"verify_url": "https://target.example.com/verify"})
 	target.Set(App, "DEPLOY_KEY_API", "target-key")
 	source.Set(App, "DEPLOY_KEY_API", "source-key")
-	source.Set(App, "WEBHOOK_SECRET_API", "source-hook")
+	source.Set(App, LegacyWebhookSecretName("api"), "old-source-hook")
+	source.Set(App, WebhookSecretName("api"), "source-hook")
 	if _, err := RecoverMissing(target, source); err != nil {
 		t.Fatal(err)
 	}
@@ -132,7 +133,7 @@ func TestIntegrationConflictAndRecoveryPreserveTargetConfiguration(t *testing.T)
 		t.Fatal("recovery changed target integration")
 	}
 	raw, _, _ := target.LoadCurrent(App)
-	if raw["DEPLOY_KEY_API"] != "target-key" || raw["WEBHOOK_SECRET_API"] != "source-hook" {
+	if raw["DEPLOY_KEY_API"] != "target-key" || raw[LegacyWebhookSecretName("api")] != "" || raw[WebhookSecretName("api")] != "" {
 		t.Fatal("recovery operational keys wrong")
 	}
 }

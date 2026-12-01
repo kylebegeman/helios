@@ -125,7 +125,11 @@ func Configure(ctx context.Context, store *state.Store, sec *secrets.Store, appN
 	}
 	w := &Webhook{URL: "https://" + host + edge.HookPath, Secret: hex.EncodeToString(b[:])}
 	secret := w.Secret
-	changes := map[string]*string{integration.WebhookSecretName(appName): &secret, integration.DeployKeyName(appName): nil}
+	changes := map[string]*string{
+		integration.LegacyWebhookSecretName(appName): nil,
+		integration.WebhookSecretName(appName):       &secret,
+		integration.DeployKeyName(appName):           nil,
+	}
 	if usesSSH(repo) {
 		private, public, err := newDeployKey(appName)
 		if err != nil {
@@ -137,7 +141,7 @@ func Configure(ctx context.Context, store *state.Store, sec *secrets.Store, appN
 	if _, err := sec.SetAll(integration.App, changes); err != nil {
 		return nil, err
 	}
-	if err := store.SaveGitHook(ctx, state.GitHook{App: appName, Repo: repo, Branch: branch, CreatedAt: time.Now().UTC()}); err != nil {
+	if err := store.SaveGitHook(ctx, state.GitHook{App: appName, Repo: repo, Branch: branch, Registration: registrationID(secret), CreatedAt: time.Now().UTC()}); err != nil {
 		return nil, err
 	}
 	return w, nil
@@ -148,7 +152,11 @@ func Disable(ctx context.Context, store *state.Store, sec *secrets.Store, appNam
 	if err := store.RemoveGitHook(ctx, appName); err != nil {
 		return err
 	}
-	_, err := sec.SetAll(integration.App, map[string]*string{integration.WebhookSecretName(appName): nil, integration.DeployKeyName(appName): nil})
+	changes := map[string]*string{}
+	for _, name := range integration.WebhookCredentialNames(appName) {
+		changes[name] = nil
+	}
+	_, err := sec.SetAll(integration.App, changes)
 	return err
 }
 
@@ -174,6 +182,11 @@ func newDeployKey(appName string) (string, string, error) {
 		return "", "", err
 	}
 	return string(private), strings.TrimSpace(string(public)), nil
+}
+
+func registrationID(secret string) string {
+	sum := sha256.Sum256([]byte(secret))
+	return hex.EncodeToString(sum[:])
 }
 
 // VerifySignature checks GitHub's X-Hub-Signature-256 header against the
@@ -221,11 +234,11 @@ const maxWebhookBody = 5 << 20
 type pushBatch struct {
 	hook       state.GitHook
 	tips       map[string]bool
-	deliveries map[[sha256.Size]byte]bool
+	deliveries int
 }
 
 func sameHook(a, b state.GitHook) bool {
-	return a.App == b.App && a.Repo == b.Repo && a.Branch == b.Branch && a.CreatedAt.Equal(b.CreatedAt)
+	return a.Registration != "" && a.Registration == b.Registration && a.App == b.App && a.Repo == b.Repo && a.Branch == b.Branch && a.CreatedAt.Equal(b.CreatedAt)
 }
 
 type pushEvent struct {
@@ -292,9 +305,22 @@ func (r *Receiver) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		http.Error(w, "secrets unavailable", http.StatusInternalServerError)
 		return
 	}
-	if !VerifySignature(values[integration.WebhookSecretName(appName)], body, req.Header.Get("X-Hub-Signature-256")) {
+	secretName := integration.WebhookSecretName(appName)
+	if hook.Registration == "" {
+		secretName = integration.LegacyWebhookSecretName(appName)
+	}
+	secret := values[secretName]
+	if !VerifySignature(secret, body, req.Header.Get("X-Hub-Signature-256")) {
 		r.log("webhook for %s: bad signature from %s", appName, logSafe(req.Header.Get("X-Forwarded-For")))
 		http.Error(w, "bad signature", http.StatusUnauthorized)
+		return
+	}
+	if hook.Registration == "" {
+		http.Error(w, "webhook requires re-enrollment with helios git webhook", http.StatusConflict)
+		return
+	}
+	if registrationID(secret) != hook.Registration {
+		http.Error(w, "webhook credentials do not match the registration; re-enroll with helios git webhook", http.StatusServiceUnavailable)
 		return
 	}
 	switch req.Header.Get("X-GitHub-Event") {
@@ -330,11 +356,17 @@ func (r *Receiver) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	tip := strings.ToLower(ev.After)
 	// The previous deployment can change before this batch starts. The worker
 	// checks the recorded result after earlier work for this app has finished.
-	if !r.enqueue(*hook, tip, sha256.Sum256(body)) {
+	queued, err := r.enqueue(*hook, tip, sha256.Sum256(body))
+	if err != nil {
+		r.log("accepting webhook for %s: %v", appName, err)
 		http.Error(w, "webhook receiver unavailable", http.StatusServiceUnavailable)
 		return
 	}
 	w.WriteHeader(http.StatusAccepted)
+	if !queued {
+		fmt.Fprintln(w, "already accepted. "+webhookRecovery)
+		return
+	}
 	fmt.Fprintf(w, "deploying %s of %s\n", short(ev.After), appName)
 }
 
@@ -374,9 +406,13 @@ func (r *Receiver) appFor(ctx context.Context, host string) (string, error) {
 	return "", nil
 }
 
-// enqueue starts a deploy for an app, or marks one as wanted after the
-// deploy that is running: the branch's newest commit is what it deploys.
-func (r *Receiver) enqueue(hook state.GitHook, tip string, delivery [sha256.Size]byte) bool {
+const maxPendingDeliveries = 128
+
+const webhookRecovery = "Check helios git webhooks and helios history. If another deployment is needed, review a fresh checkout and run helios deploy explicitly."
+
+// enqueue returns true only for newly admitted work. The durable claim must
+// commit before a worker starts or the sender receives an acknowledgment.
+func (r *Receiver) enqueue(hook state.GitHook, tip string, delivery [sha256.Size]byte) (bool, error) {
 	appName := hook.App
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -384,36 +420,38 @@ func (r *Receiver) enqueue(hook state.GitHook, tip string, delivery [sha256.Size
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	if ctx.Err() != nil {
-		return false
-	}
-	if r.running == nil {
-		r.running, r.pending = map[string]*pushBatch{}, map[string]*pushBatch{}
-	}
-	active := r.running[appName]
-	if active != nil && sameHook(active.hook, hook) && active.deliveries[delivery] {
-		return true
+	if err := ctx.Err(); err != nil {
+		return false, err
 	}
 	batch := r.pending[appName]
 	if batch == nil || !sameHook(batch.hook, hook) {
-		batch = &pushBatch{hook: hook, tips: map[string]bool{}, deliveries: map[[sha256.Size]byte]bool{}}
+		batch = &pushBatch{hook: hook, tips: map[string]bool{}}
 	}
-	if batch.deliveries[delivery] {
-		return true
+	if batch.deliveries >= maxPendingDeliveries {
+		// A full queue can still acknowledge an old claim. Leave new work
+		// unclaimed so the sender can try it again when there is capacity.
+		seen, err := r.Store.GitHookDeliveryClaimed(ctx, hook.Registration, delivery)
+		if err != nil || seen {
+			return false, err
+		}
+		return false, errors.New("webhook queue is full")
 	}
-	const maxPendingDeliveries = 128
-	if len(batch.deliveries) >= maxPendingDeliveries {
-		return false
+	claimed, err := r.Store.ClaimGitHookDelivery(ctx, hook.Registration, delivery)
+	if err != nil || !claimed {
+		return false, err
 	}
-	batch.deliveries[delivery] = true
+	batch.deliveries++
 	batch.tips[tip] = true
-	if active != nil {
-		r.pending[appName] = batch
-		return true
+	if r.running == nil {
+		r.running, r.pending = map[string]*pushBatch{}, map[string]*pushBatch{}
 	}
-	r.running[appName] = batch
-	go r.work(ctx, batch)
-	return true
+	if r.running[appName] != nil {
+		r.pending[appName] = batch
+	} else {
+		r.running[appName] = batch
+		go r.work(ctx, batch)
+	}
+	return true, nil
 }
 
 func (r *Receiver) work(ctx context.Context, batch *pushBatch) {
@@ -529,7 +567,7 @@ func (r *Receiver) deployOnce(ctx context.Context, batch *pushBatch) {
 			fmt.Sprintf("A push to %s of %s asked for a deploy, and the machine refused it: %s.\n\nThe running revision stays. helios git webhooks shows the last result, and helios git signers list shows whose signature deploys.\n", hook.Branch, hook.Repo, refused.Error()))
 	default:
 		r.Notify(ctx, appName, appName+": the deploy from "+hook.Repo+" failed",
-			fmt.Sprintf("A push to %s of %s asked for a deploy, and it %s.\n\nThe running revision stays. helios history on the machine has the receipt.\n", hook.Branch, hook.Repo, result))
+			fmt.Sprintf("A push to %s of %s asked for a deploy, and it %s.\n\n%s\n", hook.Branch, hook.Repo, result, webhookRecovery))
 	}
 }
 

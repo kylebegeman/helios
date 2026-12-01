@@ -12,13 +12,12 @@ import (
 func TestWebhookFetchReportsOnlyLocalDiagnostics(t *testing.T) {
 	r, _ := webhookSafetyFixture(t)
 	ctx := t.Context()
+	if _, err := Configure(ctx, r.Store, r.Secrets, "hello", "file://"+t.TempDir(), "main", "hello.example.com"); err != nil {
+		t.Fatal(err)
+	}
 	hook, err := r.Store.GitHookFor(ctx, "hello")
 	if err != nil || hook == nil {
 		t.Fatal("missing fixture registration")
-	}
-	hook.Repo = "file://" + t.TempDir()
-	if err := r.Store.SaveGitHook(ctx, *hook); err != nil {
-		t.Fatal(err)
 	}
 
 	// The stand-in for Git emits the same diagnostic a transport might forward.
