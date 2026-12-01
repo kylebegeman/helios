@@ -60,63 +60,56 @@ func (s *Store) Version(ctx context.Context) (int, error) {
 // Checkpoint writes one consistent, private state copy before a binary switch.
 // A successful previous attempt is retained during operation recovery.
 func (s *Store) Checkpoint(ctx context.Context, path string) error {
-	if _, err := os.Lstat(path); err == nil {
-		info, err := os.Lstat(path)
-		if err != nil {
-			return err
-		}
-		if !info.Mode().IsRegular() {
-			return errors.New("upgrade checkpoint must be a regular file")
-		}
-		saved, err := OpenReadOnly(path)
-		if err != nil {
-			return err
-		}
-		defer saved.Close()
-		expected, err := s.Version(ctx)
-		if err != nil {
-			return err
-		}
-		actual, err := saved.Version(ctx)
-		if err != nil {
-			return err
-		}
-		if actual != expected {
-			return fmt.Errorf("upgrade checkpoint state version %d does not match %d", actual, expected)
-		}
-		var result string
-		if err := saved.db.QueryRowContext(ctx, "PRAGMA integrity_check").Scan(&result); err != nil {
-			return err
-		}
-		if result != "ok" {
-			return fmt.Errorf("upgrade checkpoint is invalid: %s", result)
-		}
-		// Retain the original snapshot on recovery, with the same privacy
-		// guarantee as a newly written checkpoint.
-		return os.Chmod(path, 0o600)
-	} else if !errors.Is(err, os.ErrNotExist) {
+	if err := s.validateCheckpoint(ctx, path); !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	temp, err := os.CreateTemp(filepath.Dir(path), ".checkpoint-*")
+	// Another writer may publish between validation and the end of the copy.
+	// A hard link claims the name without replacing the first complete snapshot.
+	if err := s.backupTo(ctx, path, os.Link); errors.Is(err, os.ErrExist) {
+		return s.validateCheckpoint(ctx, path)
+	} else if err != nil {
+		return fmt.Errorf("checkpoint state: %w", err)
+	}
+	return nil
+}
+
+func (s *Store) validateCheckpoint(ctx context.Context, path string) error {
+	info, err := os.Lstat(path)
 	if err != nil {
 		return err
 	}
-	tmp := temp.Name()
-	temp.Close()
-	defer os.Remove(tmp)
-	if err := s.BackupTo(ctx, tmp); err != nil {
-		return fmt.Errorf("checkpoint state: %w", err)
+	if !info.Mode().IsRegular() {
+		return errors.New("upgrade checkpoint must be a regular file")
 	}
-	if err := os.Chmod(tmp, 0o600); err != nil {
+	saved, err := OpenReadOnly(path)
+	if err != nil {
 		return err
 	}
-	if err := os.Rename(tmp, path); err != nil {
+	defer saved.Close()
+	expected, err := s.Version(ctx)
+	if err != nil {
 		return err
 	}
-	return nil
+	actual, err := saved.Version(ctx)
+	if err != nil {
+		return err
+	}
+	if actual != expected {
+		return fmt.Errorf("upgrade checkpoint state version %d does not match %d", actual, expected)
+	}
+	var result string
+	if err := saved.db.QueryRowContext(ctx, "PRAGMA integrity_check").Scan(&result); err != nil {
+		return err
+	}
+	if result != "ok" {
+		return fmt.Errorf("upgrade checkpoint is invalid: %s", result)
+	}
+	// Retain the original snapshot on recovery, with the same privacy
+	// guarantee as a newly written checkpoint.
+	return os.Chmod(path, 0o600)
 }
 
 const recoveryImportSchema = `CREATE TABLE IF NOT EXISTS machine_recoveries (

@@ -89,6 +89,12 @@ func (s *Store) Path() string { return s.path }
 
 // BackupTo writes a consistent copy of the database to path.
 func (s *Store) BackupTo(ctx context.Context, path string) error {
+	return s.backupTo(ctx, path, os.Rename)
+}
+
+// publish installs the complete private file, replacing a backup or claiming
+// a checkpoint for its first writer. Both paths sync the directory afterward.
+func (s *Store) backupTo(ctx context.Context, path string, publish func(string, string) error) error {
 	sourceAbs, err := filepath.Abs(s.path)
 	if err != nil {
 		return err
@@ -116,7 +122,7 @@ func (s *Store) BackupTo(ctx context.Context, path string) error {
 	}
 	defer os.Remove(tmp)
 	// VACUUM INTO accepts an empty file. Keep the reservation and its 0600
-	// mode while writing, then replace the destination only after success.
+	// mode while writing, then publish the destination only after success.
 	query := "VACUUM INTO '" + strings.ReplaceAll(tmp, "'", "''") + "'"
 	finish := func() error {
 		file, err := os.OpenFile(tmp, os.O_RDWR, 0)
@@ -124,11 +130,11 @@ func (s *Store) BackupTo(ctx context.Context, path string) error {
 			return err
 		}
 		// VACUUM INTO does not sync its output. Flush the complete copy
-		// before the rename, then persist the destination directory entry.
+		// before publication, then persist the destination directory entry.
 		if err := errors.Join(file.Chmod(0o600), file.Sync(), file.Close()); err != nil {
 			return err
 		}
-		if err := os.Rename(tmp, path); err != nil {
+		if err := publish(tmp, path); err != nil {
 			return err
 		}
 		dir, err := os.Open(filepath.Dir(path))
