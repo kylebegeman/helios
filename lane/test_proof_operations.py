@@ -249,7 +249,7 @@ class M2Proof(ProofFixture, unittest.TestCase):
 
 
 EXERCISE_TRANSPORT = r"""#!/usr/bin/env python3
-import json, os, shlex, subprocess, sys, threading, time
+import json, os, shlex, signal, subprocess, sys, time
 from pathlib import Path
 root = Path(os.environ["M2_TEST_ROOT"])
 path = root / "state.json"
@@ -277,25 +277,33 @@ elif "nohup " in command:
         index = args.index("python3")
         events, crash = root / "watcher.events", root / "watcher.crash"
         events.write_text("")
-        def admit():
-            time.sleep(0.05)
-            events.write_text(json.dumps({"type": "planned", "operation": operation,
-                                         "plan": {"kind": "kernel.exercise", "digest": "d" * 24}}) + "\n")
-        thread = threading.Thread(target=admit)
-        thread.start()
-        # Execute the actual guest watcher against fixture CLI responses. Record
-        # its signal request, without sending any operating-system signal.
-        recorder = ('import os, json; from pathlib import Path; '
-                    'os.kill = lambda pid, sig: Path(os.environ["M2_TEST_ROOT"], "signal.json").write_text(json.dumps([pid, sig]))\n')
-        result = subprocess.run([sys.executable, "-c", recorder + args[index + 2], str(events), str(crash),
-                                 str(time.time() + 2), "2"], text=True, capture_output=True)
-        thread.join()
-        code, out = result.returncode, result.stdout
-        sys.stderr.write(result.stderr)
+        from unittest.mock import patch
+        now = 0.0
+        planned = {"type": "planned", "operation": operation, "plan": {"kind": "kernel.exercise", "digest": "d" * 24}}
+
+        def wait(seconds):
+            # The first poll sees an empty stream. Admission arrives while
+            # the watcher is waiting for its next poll.
+            global now
+            now += seconds
+            if not events.read_text():
+                events.write_text(json.dumps(planned) + "\n")
+
+        def record_signal(pid, signum):
+            event = events.read_text()
+            running = [step["name"] for step in receipt["steps"] if step["status"] == "running"]
+            s.setdefault("signals", []).append({"pid": pid, "signal": signal.Signals(signum).name,
+                "admitted": json.loads(event)["operation"] if event else None, "running": running})
+
+        # Run the actual guest watcher in this disposable transport process.
+        # Its budget advances only on polling; every signal is intercepted.
+        with (patch.object(time, "time", lambda: now),
+              patch.object(time, "monotonic", lambda: now),
+              patch.object(time, "sleep", wait),
+              patch.object(os, "kill", record_signal),
+              patch.object(sys, "argv", ["watcher", str(events), str(crash), "2", "2"])):
+            exec(args[index + 2], {})
         s["crash"] = json.loads(crash.read_text())
-        s["killed"] = (root / "signal.json").exists()
-        s["killed_before_admission"] = s["killed"] and not events.read_text()
-        s["killed_step"] = 3 if s["killed"] else None
 elif command.startswith("cat ") and command.endswith(".events"):
     s["reads"] += 1
     # The host sees admission late, after the watcher already performed the
@@ -318,8 +326,7 @@ elif command.startswith("bedrock history ") and "--limit" not in command:
 elif command.startswith("bedrock history "):
     out = json.dumps([{"id": old, "status": "succeeded", "interruptions": 1}])
 elif 'kill -9 "$pid"' in command:
-    s["killed_before_admission"] = True
-    s["killed"] = True
+    s.setdefault("signals", []).append({"unbound": command})
 elif command.startswith("python3 -c ") and "markers" in command:
     markers = root / "markers"
     markers.mkdir(exist_ok=True)
@@ -349,34 +356,35 @@ class M1Proof(ProofFixture, unittest.TestCase):
     def test_delayed_exercise_admission_kills_only_its_running_third_step(self):
         result, state = self.run_proof("delayed")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertFalse(state.get("killed_before_admission"), state)
-        self.assertEqual(state.get("killed_step"), 3, state)
-        self.assertEqual(set(state["queried"]), {"op-20261021-130000-aaaaa"})
+        operation = "op-20261021-130000-aaaaa"
+        self.assertEqual(state.get("signals"), [{"pid": 424242, "signal": "SIGKILL", "admitted": operation,
+                                                 "running": ["step-3"]}])
+        self.assertEqual(set(state["queried"]), {operation})
         self.assertIn("M1 proven", result.stdout)
 
     def test_missing_marker_cannot_pass_a_successful_receipt(self):
         result, state = self.run_proof("missing-marker")
         self.assertNotEqual(result.returncode, 0, result.stdout)
-        self.assertTrue(state.get("killed"), state)
+        self.assertTrue(state.get("signals"), state)
         self.assertIn("exercise must have all six marker files", result.stderr)
         self.assertNotIn("M1 proven", result.stdout)
 
     def test_unrelated_receipt_cannot_trigger_kill(self):
         result, state = self.run_proof("unrelated")
         self.assertNotEqual(result.returncode, 0, result.stdout)
-        self.assertFalse(state.get("killed"), state)
+        self.assertFalse(state.get("signals"), state)
 
     def test_remote_recheck_refuses_signal_if_third_step_finished(self):
         result, state = self.run_proof("moved-before-kill")
         self.assertNotEqual(result.returncode, 0, result.stdout)
         self.assertIn("step-3 no longer running; no signal sent", result.stderr)
-        self.assertFalse(state.get("killed"), state)
+        self.assertFalse(state.get("signals"), state)
         self.assertNotIn("M1 proven", result.stdout)
 
     def test_passing_the_intended_step_without_kill_fails(self):
         result, state = self.run_proof("no-step3")
         self.assertNotEqual(result.returncode, 0, result.stdout)
-        self.assertFalse(state.get("killed"), state)
+        self.assertFalse(state.get("signals"), state)
 
 
 if __name__ == "__main__":
