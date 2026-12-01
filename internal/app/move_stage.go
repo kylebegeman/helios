@@ -131,7 +131,7 @@ func (s MoveStage) Plan(ctx context.Context, raw json.RawMessage) (*kernel.Plan,
 	if err != nil {
 		return nil, err
 	}
-	if record != nil && (record.Role != "target" || !sameMigration(record.Handoff, h) || record.Handoff.Snapshot != h.Snapshot || record.TargetRevision != in.Revision) {
+	if record != nil && !record.matchesTarget(h, in.Revision) {
 		return nil, errors.New("target already holds another migration; do not overwrite its data")
 	}
 	if record != nil && (record.Phase == "cutting-over" || record.Phase == "cutover") {
@@ -175,7 +175,7 @@ func (s MoveStage) Plan(ctx context.Context, raw json.RawMessage) (*kernel.Plan,
 				return err
 			}
 			if existing != nil {
-				if existing.Role == "target" && sameMigration(existing.Handoff, h) && existing.Handoff.Snapshot == h.Snapshot && existing.TargetRevision == in.Revision {
+				if existing.matchesTarget(h, in.Revision) {
 					if existing.Phase == "cutting-over" || existing.Phase == "cutover" {
 						return errors.New("target cutover has already begun; retry move cutover instead of staging its live data again")
 					}
@@ -306,7 +306,7 @@ func targetMigration(stateFile string, h Handoff, revision string) (*migrationRe
 	if err != nil {
 		return nil, err
 	}
-	if record == nil || record.Role != "target" || !sameMigration(record.Handoff, h) || record.Handoff.Snapshot != h.Snapshot || record.TargetRevision != revision {
+	if !record.matchesTarget(h, revision) {
 		return nil, errors.New("target migration identity or exact snapshot changed")
 	}
 	return record, nil

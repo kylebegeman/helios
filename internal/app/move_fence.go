@@ -38,6 +38,10 @@ type migrationRecord struct {
 	LiveContainers   map[string]bool   `json:"live_containers,omitempty"`
 }
 
+func (r *migrationRecord) matchesTarget(h Handoff, revision string) bool {
+	return r != nil && r.Role == "target" && r.TargetRevision == revision && sameMigration(r.Handoff, h) && r.Handoff.Snapshot == h.Snapshot
+}
+
 func migrationFile(stateFile, app string) string {
 	return filepath.Join(filepath.Dir(stateFile), "locks", app+".migration.json")
 }
@@ -54,6 +58,13 @@ func readMigration(stateFile, app string) (*migrationRecord, error) {
 	if err := json.Unmarshal(data, &record); err != nil {
 		return nil, fmt.Errorf("read %s migration fence: %w", app, err)
 	}
+	if err := record.validate(app); err != nil {
+		return nil, err
+	}
+	return &record, nil
+}
+
+func (record *migrationRecord) validate(app string) error {
 	h := record.Handoff
 	valid := h.App == app && manifest.ValidApp(app) && h.Phase == "final" && migrationIDPattern.MatchString(h.Migration) &&
 		h.From != "" && h.To != "" && h.From != h.To && h.Revision != "" && snapshotIDPattern.MatchString(h.ManifestDigest)
@@ -76,9 +87,9 @@ func readMigration(stateFile, app string) (*migrationRecord, error) {
 		valid = valid && h.Bucket != ""
 	}
 	if !valid {
-		return nil, fmt.Errorf("%s has an invalid migration fence; repair it before admitting writers", app)
+		return fmt.Errorf("%s has an invalid migration fence; repair it before admitting writers", app)
 	}
-	return &record, nil
+	return nil
 }
 
 // CheckMigrationAccess refuses all new operator commands, jobs, deploys and

@@ -75,6 +75,16 @@ type rehearsalReservation struct {
 	Proof     RehearsalProof    `json:"proof"`
 }
 
+func (r *rehearsalReservation) validate() error {
+	if err := r.Candidate.Validate(); err != nil {
+		return err
+	}
+	if r.Candidate.App != r.Active.App || r.Proof.App != r.Candidate.App || r.Proof.Revision != r.Input.Revision || r.Proof.ActiveRevision != r.Active.ID || len(r.Proof.SourceSHA256) != 64 {
+		return errors.New("interrupted rehearsal reservation has an invalid identity")
+	}
+	return nil
+}
+
 func rehearsalReservationPath(stateDir string, in RehearseInput) string {
 	key := sha256.Sum256([]byte(in.Source + "\x00" + in.Revision))
 	return filepath.Join(stateDir, "rehearsals", ".pending", hex.EncodeToString(key[:])+".json")
@@ -111,13 +121,10 @@ func (r Rehearse) Plan(ctx context.Context, raw json.RawMessage) (*kernel.Plan, 
 		if captured.Input.Source != in.Source || captured.Input.Revision != in.Revision || captured.Input.Snapshot != in.Snapshot {
 			return nil, errors.New("interrupted rehearsal reservation does not match this request")
 		}
-		if err := captured.Candidate.Validate(); err != nil {
+		if err := captured.validate(); err != nil {
 			return nil, err
 		}
 		candidate, active, proof = &captured.Candidate, &captured.Active, captured.Proof
-		if candidate.App != active.App || proof.App != candidate.App || proof.Revision != in.Revision || proof.ActiveRevision != active.ID || len(proof.SourceSHA256) != 64 {
-			return nil, errors.New("interrupted rehearsal reservation has an invalid identity")
-		}
 	} else {
 		var err error
 		candidate, err = manifest.Load(in.Source)
