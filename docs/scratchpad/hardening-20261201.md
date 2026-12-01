@@ -396,3 +396,24 @@ advisory workflow. The preceding full-suite results are recorded separately
 under verification at handoff. The control-specific race fixtures passed in
 the webhook checkout. All changes in this hardening review were selected for
 local next. The separate backup branch owns its combined storage integration.
+
+### Delegated recovery changes reconciled against local next
+
+The combined backup and hardening landing at c9d20d8 included the staged
+manifest check from 417d908 and the historical checkpoint behavior from
+2d5aef5. TestRestoreRechecksSnapshotManifestWhenSecretDeclarationsChange
+and TestCheckpointRestoreConsumesOriginalDerivedValueFromSealedRevision
+exercise them. The README already described the restic capture password and
+rotation. Commit 677c598 makes that guidance explicit and checks the portable
+proof with a rotated password and a fresh capture.
+
+For 5630930, the missing behavior was selection of a unique app snapshot
+prefix shorter than eight characters. The six-character fixtures failed at
+planning and passed after 1e97d7d. Ordinary restore resolves the prefix
+in the app's inventory and pins the full ID. Missing or unreadable inventory
+stops the restore before staging, including for a full ID. Machine recovery
+retains its eight-character minimum. The other three delegated branches
+were patch-equivalent to local next.
+
+The isolated app, restic and CLI package suites passed. The focused restore
+selection, manifest, checkpoint, replay and password-rotation checks passed.
