@@ -65,11 +65,7 @@ func (s *Store) EnsureKey() (recipient string, created bool, identity string, er
 		return "", false, "", err
 	}
 
-	if data, err := os.ReadFile(s.KeyPath); err == nil {
-		id, err := parseIdentity(string(data))
-		if err != nil {
-			return "", false, "", fmt.Errorf("%s: %w", s.KeyPath, err)
-		}
+	if id, err := s.identity(); err == nil {
 		return id.Recipient().String(), false, "", nil
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return "", false, "", err
@@ -78,10 +74,13 @@ func (s *Store) EnsureKey() (recipient string, created bool, identity string, er
 	if err != nil {
 		return "", false, "", err
 	}
-	if err := os.MkdirAll(filepath.Dir(s.KeyPath), 0o700); err != nil {
+	f, err := os.OpenFile(s.KeyPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
 		return "", false, "", err
 	}
-	if err := os.WriteFile(s.KeyPath, []byte(id.String()+"\n"), 0o600); err != nil {
+	_, writeErr := io.WriteString(f, id.String()+"\n")
+	if err := errors.Join(writeErr, f.Close()); err != nil {
+		_ = os.Remove(s.KeyPath)
 		return "", false, "", err
 	}
 	if err := os.WriteFile(s.KeyPath+".pub", []byte(id.Recipient().String()+"\n"), 0o644); err != nil {
@@ -94,16 +93,44 @@ func parseIdentity(text string) (*age.X25519Identity, error) {
 	for _, line := range strings.Split(text, "\n") {
 		line = strings.TrimSpace(line)
 		if strings.HasPrefix(line, "AGE-SECRET-KEY-") {
-			return age.ParseX25519Identity(line)
+			id, err := age.ParseX25519Identity(line)
+			if err != nil {
+				return nil, errors.New("invalid age identity in key file")
+			}
+			return id, nil
 		}
 	}
 	return nil, errors.New("no identity in the key file")
 }
 
-func (s *Store) identity() (*age.X25519Identity, error) {
-	data, err := os.ReadFile(s.KeyPath)
+// OpenIdentityFile checks the opened descriptor so a changed path cannot
+// substitute a link or a less private file between the check and the read.
+func OpenIdentityFile(path string) (*os.File, error) {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
-		return nil, fmt.Errorf("this machine has no secrets key yet: %w", err)
+		return nil, err
+	}
+	info, err := f.Stat()
+	if err == nil && (!info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0) {
+		err = errors.New("identity must be a regular file readable only by its owner")
+	}
+	if err != nil {
+		f.Close()
+		return nil, err
+	}
+	return f, nil
+}
+
+func (s *Store) identity() (*age.X25519Identity, error) {
+	f, err := OpenIdentityFile(s.KeyPath)
+	if err != nil {
+		return nil, fmt.Errorf("opening machine secrets key: %w", err)
+	}
+	defer f.Close()
+	const maxIdentityBytes = 64 << 10
+	data, err := io.ReadAll(io.LimitReader(f, maxIdentityBytes+1))
+	if err != nil || len(data) > maxIdentityBytes {
+		return nil, errors.New("cannot read machine secrets identity within size limit")
 	}
 	return parseIdentity(string(data))
 }

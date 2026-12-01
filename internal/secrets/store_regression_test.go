@@ -145,3 +145,19 @@ func TestRemovingAnAppDoesNotSplitItsWritersAcrossTwoLocks(t *testing.T) {
 		t.Fatalf("unexpected lock failure: %v", err)
 	}
 }
+
+func TestAllStoreIdentityReadsRequirePrivatePermissions(t *testing.T) {
+	s := DefaultStore(t.TempDir())
+	if _, _, _, err := s.EnsureKey(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(s.KeyPath, 0o640); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := s.EnsureKey(); err == nil {
+		t.Error("key setup accepted group-readable identity")
+	}
+	if _, err := s.identity(); err == nil {
+		t.Error("store opened a group-readable identity")
+	}
+}
