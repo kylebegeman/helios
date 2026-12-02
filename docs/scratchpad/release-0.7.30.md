@@ -157,7 +157,8 @@ The receipt records the pinned release signer. At 11:29 UTC the installed
 version was `0.7.30 (75cdc91a0c01)`, the daemon was active, the edge check
 passed, all 17 apps were healthy, and zero operations were open. The only
 doctor warning concerned available OS updates. Two existing webhook
-enrollments paused and are awaiting re-enrollment.
+enrollments paused as expected. Both were re-enrolled later the same
+morning, as described under Webhooks below.
 
 **braintreelabs, 2 December 2026.** The first preflight held the host on
 0.7.29. B2 returned HTTP 401 during the only backup-enabled app's 03:00 UTC
@@ -182,11 +183,26 @@ host reported `0.7.30 (75cdc91a0c01)`, an active daemon, a passing edge
 check, four healthy apps and zero open operations. The only doctor warning
 concerned available OS updates. This host has no webhook enrollments.
 
-**Webhooks.** The two enrollments on personal-vps remained paused. GitHub
-confirmed repository administration access, and both repositories had an
-active push webhook and a read-only deploy key. Helios refused enrollment
-over the noninteractive Vault SSH session before rotating the signing
-secret. Neither repository received a key update or a verification delivery.
+**Webhooks.** Both personal-vps enrollments were re-enrolled at 11:58 UTC.
+Enrollment needs a terminal, so `helios git webhook` ran under a
+pseudo-terminal on the host. Its secret and deploy key went straight into
+GitHub API calls and were never printed or written to disk.
+
+- `kylebegeman`: the repository had been renamed to
+  `kylebegeman/kylebegeman-dot-com`. Helios compares a push payload's
+  `ssh_url` with the enrolled repository, so the hook was enrolled with the
+  new SSH URL on branch `master`.
+- `packrat`: enrolled as `git@github.com:kylebegeman/packrat.git` on `main`.
+
+For each repository, the existing push webhook received the new signing
+secret and a new read-only deploy key was added. The previous Helios deploy
+key, whose private half the re-enrollment replaced, was removed. Each
+repository now has exactly one deploy key.
+
+GitHub ping deliveries to both hooks returned 200. Helios sends that only
+after the signature and the new registration both verify. `helios git
+webhooks` lists both enrollments without the pause note. The first push to
+each repository will be the first fetch using the new deploy key.
 
 **Mac CLI.** The operator CLI moved from 0.7.11 to the published darwin_arm64
 build. Its SHA-256 matched the signed checksum list. Both `helios version`
