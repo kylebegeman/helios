@@ -111,3 +111,32 @@ vet, tests, builds and the disposable Linux daemon recovery proof passed.
 The isolated Mac `make check` also passed on the source changes. The separate
 lane VM proofs were skipped for this release.
 [Source CI](https://github.com/kylebegeman/helios/actions/runs/46764018514)
+
+The release commit is `75cdc91a0c018cb167d5c9ff54c181b554dfd40e`. All six
+jobs passed on that commit, including the disposable Linux daemon recovery
+proof. Each of the four advisory logs reported zero reachable vulnerabilities.
+[Release CI](https://github.com/kylebegeman/helios/actions/runs/46863660850)
+
+All four Go 1.27.4 builds carry the tagged revision and `vcs.modified=false`.
+The ARM64 Mac build reports `helios 0.7.30 (75cdc91a0c01, go1.27.4 darwin/arm64)`.
+Each legacy `bedrock` binary is byte-identical to its `helios` counterpart.
+The pinned Ed25519 signer
+`SHA256:/63CRHxNsgYsxKBVy3TSHuIVNnY4y+y/Rx9w3bH0xnY` signed the checksum
+list in the `helios-release` namespace. All ten draft assets were downloaded
+and matched against the local SHA-256 values and GitHub's asset digests.
+Fresh downloads from the published release passed the same digest and
+signature checks. The tag resolves to the release commit.
+[Published release](https://github.com/kylebegeman/helios/releases/tag/v0.7.30)
+
+| Asset | SHA-256 |
+|---|---|
+| `SHA256SUMS` | `89065a9a3a63d0d1b4ab5bb9f600e89a29f53f77083c796158088799fec63961` |
+| `SHA256SUMS.sig` | `9e1d01f2bb060c4f7ef5afd1ec74a763e1f1809c8f5fe1079282f412902b1b09` |
+| `bedrock_0.7.30_darwin_amd64` | `6de828cfa81e4e09ce081ecf58d163ba6fc792163a89fe999b6231cd1b21133e` |
+| `bedrock_0.7.30_darwin_arm64` | `f01363a8c191488d6c34343e07a591f6723433b53597b578f6c8b6756e20d206` |
+| `bedrock_0.7.30_linux_amd64` | `1f261e483710d7cbec0b9f6391dd051817e4eed8c57bfe6e554dde77eb85fa97` |
+| `bedrock_0.7.30_linux_arm64` | `1237ed6accb5deac35b614d32c8f626a3615f428b765b5e86c463e444bd5dd8e` |
+| `helios_0.7.30_darwin_amd64` | `6de828cfa81e4e09ce081ecf58d163ba6fc792163a89fe999b6231cd1b21133e` |
+| `helios_0.7.30_darwin_arm64` | `f01363a8c191488d6c34343e07a591f6723433b53597b578f6c8b6756e20d206` |
+| `helios_0.7.30_linux_amd64` | `1f261e483710d7cbec0b9f6391dd051817e4eed8c57bfe6e554dde77eb85fa97` |
+| `helios_0.7.30_linux_arm64` | `1237ed6accb5deac35b614d32c8f626a3615f428b765b5e86c463e444bd5dd8e` |
