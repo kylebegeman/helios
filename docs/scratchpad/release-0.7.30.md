@@ -140,3 +140,29 @@ signature checks. The tag resolves to the release commit.
 | `helios_0.7.30_darwin_arm64` | `f01363a8c191488d6c34343e07a591f6723433b53597b578f6c8b6756e20d206` |
 | `helios_0.7.30_linux_amd64` | `1f261e483710d7cbec0b9f6391dd051817e4eed8c57bfe6e554dde77eb85fa97` |
 | `helios_0.7.30_linux_arm64` | `1237ed6accb5deac35b614d32c8f626a3615f428b765b5e86c463e444bd5dd8e` |
+
+## Rollout
+
+**personal-vps, 2 December 2026.** With zero operations open, the daemon
+and edge were healthy and all 17 apps reported healthy. All 12 apps with
+backups enabled had a successful recent backup. The machine backup finished
+at 03:42 UTC, the 05:00 storage sweep succeeded, and an app backup completed
+at 11:21 UTC using the current B2 integration. The earlier report of HTTP 401
+on this host predates these successful checks.
+
+The inspected plan selected the published Linux amd64 digest above. Applying
+plan `9f91b92bc6392d405472bf1b` produced receipt
+`op-20261202-112841-ptkl7`. Stage, switch, restart and verify succeeded.
+The receipt records the pinned release signer. At 11:29 UTC the installed
+version was `0.7.30 (75cdc91a0c01)`, the daemon was active, the edge check
+passed, all 17 apps were healthy, and zero operations were open. The only
+doctor warning concerned available OS updates. Two existing webhook
+enrollments paused and are awaiting re-enrollment.
+
+**braintreelabs, 2 December 2026.** The rollout stopped at the backup check
+before an upgrade plan was requested. The host runs `0.7.29 (ddd30c0302db)`.
+Zero operations were open. The daemon, edge and four apps were healthy. B2
+returned HTTP 401 during the only backup-enabled app's 03:00 UTC backup and
+again during the 05:00 storage sweep. The 03:30 machine backup also failed.
+The last successful app and machine backups finished on 1 December at
+03:00 and 03:31 UTC respectively. This host has no webhook enrollments.
