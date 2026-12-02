@@ -159,10 +159,35 @@ passed, all 17 apps were healthy, and zero operations were open. The only
 doctor warning concerned available OS updates. Two existing webhook
 enrollments paused and are awaiting re-enrollment.
 
-**braintreelabs, 2 December 2026.** The rollout stopped at the backup check
-before an upgrade plan was requested. The host runs `0.7.29 (ddd30c0302db)`.
-Zero operations were open. The daemon, edge and four apps were healthy. B2
-returned HTTP 401 during the only backup-enabled app's 03:00 UTC backup and
-again during the 05:00 storage sweep. The 03:30 machine backup also failed.
-The last successful app and machine backups finished on 1 December at
-03:00 and 03:31 UTC respectively. This host has no webhook enrollments.
+**braintreelabs, 2 December 2026.** The first preflight held the host on
+0.7.29. B2 returned HTTP 401 during the only backup-enabled app's 03:00 UTC
+backup and again during the 05:00 storage sweep. The 03:30 machine backup
+also failed. The operator rotated the two B2 credential fields using an
+encrypted handoff to the destination. The destination kept its restic
+password, endpoint and bucket prefix.
+
+Both backups then succeeded against their existing repositories. The
+`corbelo-staging` backup finished at 11:49:38 UTC with snapshot
+`c6b818e5` and receipt `op-20261202-114921-d5kbn`. The machine backup
+finished at 11:50:59 UTC with snapshot `38d58535` and receipt
+`op-20261202-114938-szr23`. Both receipts and snapshot records were
+verified before the upgrade. The earlier storage-sweep warning was still
+open at the post-upgrade check.
+
+With zero operations open, the inspected plan selected the signed Linux
+amd64 build. Applying digest `9f91b92bc6392d405472bf1b` produced receipt
+`op-20261202-115227-4yy4t` at 11:52:43 UTC. It records the pinned release
+signer and success for staging, switching, restarting and verifying. The
+host reported `0.7.30 (75cdc91a0c01)`, an active daemon, a passing edge
+check, four healthy apps and zero open operations. The only doctor warning
+concerned available OS updates. This host has no webhook enrollments.
+
+**Webhooks.** The two enrollments on personal-vps remained paused. GitHub
+confirmed repository administration access, and both repositories had an
+active push webhook and a read-only deploy key. Helios refused enrollment
+over the noninteractive Vault SSH session before rotating the signing
+secret. Neither repository received a key update or a verification delivery.
+
+**Mac CLI.** The operator CLI moved from 0.7.11 to the published darwin_arm64
+build. Its SHA-256 matched the signed checksum list. Both `helios version`
+and the `bedrock` symlink reported `0.7.30 (75cdc91a0c01)`.
