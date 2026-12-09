@@ -22,6 +22,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/kylebegeman/helios/internal/cloudflare"
 	"github.com/kylebegeman/helios/internal/docker"
@@ -611,22 +612,120 @@ func probeReady(ctx context.Context, e *docker.Engine, container string, info *d
 	return true, ""
 }
 
+// healthCommandTimeout bounds one execution of a workload's health command.
+// Tests replace it.
+var healthCommandTimeout = 30 * time.Second
+
+// healthCommandOutputMax bounds the combined stdout/stderr snippet included
+// in a health-command error so alerts stay readable and within leg limits.
+const healthCommandOutputMax = 512
+
+// healthCommandLineOmitted replaces an individual health-command output line
+// longer than healthCommandOutputMax bytes. Unredacted lines are never sliced
+// mid-line so downstream secret redaction sees complete values.
+const healthCommandLineOmitted = "[output line exceeded 512 bytes]"
+
 // HealthCommand runs a workload's health command inside its container;
 // it is healthy when the command exits 0 within 30 seconds.
 func HealthCommand(ctx context.Context, e *docker.Engine, container string, command []string) error {
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	parent := ctx
+	timeout := healthCommandTimeout
+	execCtx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
-	out, err := e.Exec(ctx, container, nil, command...)
-	if err != nil {
-		if ctx.Err() != nil {
-			return errors.New("the health command took longer than 30s")
-		}
-		if words := lastWords(out); words != "it wrote nothing; see helios logs" {
-			return fmt.Errorf("the health command failed: %s", words)
-		}
-		return errors.New("the health command failed")
+	out, err := e.Exec(execCtx, container, nil, command...)
+	if err == nil {
+		return nil
 	}
-	return nil
+	snippet := healthCommandSnippet(out)
+	var reason string
+	switch {
+	case execCtx.Err() != nil:
+		switch {
+		case parent.Err() == nil && errors.Is(execCtx.Err(), context.DeadlineExceeded):
+			reason = fmt.Sprintf("the health command timed out after %s", timeout)
+		case errors.Is(parent.Err(), context.DeadlineExceeded):
+			reason = "the health command timed out"
+		default:
+			reason = "the health command was canceled"
+		}
+	default:
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
+			if code := exitErr.ExitCode(); code >= 0 {
+				reason = fmt.Sprintf("the health command failed (exit code %d)", code)
+			} else {
+				reason = fmt.Sprintf("the health command failed (%s)", exitErr.Error())
+			}
+		} else {
+			cause := err
+			if out != "" {
+				if unwrapped := errors.Unwrap(err); unwrapped != nil {
+					cause = unwrapped
+				}
+			}
+			reason = fmt.Sprintf("the health command failed (%s)", cause)
+		}
+	}
+	if snippet != "" {
+		return fmt.Errorf("%s: %s", reason, snippet)
+	}
+	return errors.New(reason)
+}
+
+// healthCommandSnippet returns a single-line, UTF-8-safe snippet of a health
+// command's combined stdout and stderr, bounded to healthCommandOutputMax bytes.
+// It keeps whole lines only and omits individual lines longer than
+// healthCommandOutputMax rather than slicing unredacted text mid-line.
+func healthCommandSnippet(out string) string {
+	if !utf8.ValidString(out) {
+		out = strings.ToValidUTF8(out, "\uFFFD")
+	}
+	out = strings.ReplaceAll(out, "\r\n", "\n")
+	out = strings.ReplaceAll(out, "\r", "\n")
+	var lines []string
+	for line := range strings.SplitSeq(out, "\n") {
+		cleaned := strings.TrimSpace(strings.Map(func(r rune) rune {
+			if r != '\t' && unicode.IsControl(r) {
+				return -1
+			}
+			return r
+		}, line))
+		if cleaned == "" {
+			continue
+		}
+		if len(cleaned) > healthCommandOutputMax {
+			if len(lines) > 0 && lines[len(lines)-1] == healthCommandLineOmitted {
+				continue
+			}
+			cleaned = healthCommandLineOmitted
+		}
+		lines = append(lines, cleaned)
+	}
+	if len(lines) == 0 {
+		return ""
+	}
+	joined := strings.Join(lines, " | ")
+	if len(joined) <= healthCommandOutputMax {
+		return joined
+	}
+	// Keep as many trailing whole lines as fit within healthCommandOutputMax.
+	const ellipsis = "… "
+	last := lines[len(lines)-1]
+	if len(ellipsis)+len(last) > healthCommandOutputMax {
+		return last
+	}
+	budget := healthCommandOutputMax - len(ellipsis)
+	start := len(lines) - 1
+	total := len(last)
+	for start > 0 {
+		next := len(lines[start-1]) + len(" | ")
+		if total+next > budget {
+			break
+		}
+		start--
+		total += next
+	}
+	return ellipsis + strings.Join(lines[start:], " | ")
 }
 
 // servePort is the port a route reaches, or with no route the port the
