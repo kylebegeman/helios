@@ -620,6 +620,11 @@ var healthCommandTimeout = 30 * time.Second
 // in a health-command error so alerts stay readable and within leg limits.
 const healthCommandOutputMax = 512
 
+// healthCommandLineOmitted replaces an individual health-command output line
+// longer than healthCommandOutputMax bytes. Unredacted lines are never sliced
+// mid-line so downstream secret redaction sees complete values.
+const healthCommandLineOmitted = "[output line exceeded 512 bytes]"
+
 // HealthCommand runs a workload's health command inside its container;
 // it is healthy when the command exits 0 within 30 seconds.
 func HealthCommand(ctx context.Context, e *docker.Engine, container string, command []string) error {
@@ -653,8 +658,10 @@ func HealthCommand(ctx context.Context, e *docker.Engine, container string, comm
 			}
 		} else {
 			cause := err
-			if unwrapped := errors.Unwrap(err); unwrapped != nil {
-				cause = unwrapped
+			if out != "" {
+				if unwrapped := errors.Unwrap(err); unwrapped != nil {
+					cause = unwrapped
+				}
 			}
 			reason = fmt.Sprintf("the health command failed (%s)", cause)
 		}
@@ -667,6 +674,8 @@ func HealthCommand(ctx context.Context, e *docker.Engine, container string, comm
 
 // healthCommandSnippet returns a single-line, UTF-8-safe snippet of a health
 // command's combined stdout and stderr, bounded to healthCommandOutputMax bytes.
+// It keeps whole lines only and omits individual lines longer than
+// healthCommandOutputMax rather than slicing unredacted text mid-line.
 func healthCommandSnippet(out string) string {
 	if !utf8.ValidString(out) {
 		out = strings.ToValidUTF8(out, "\uFFFD")
@@ -676,17 +685,21 @@ func healthCommandSnippet(out string) string {
 	var lines []string
 	for line := range strings.SplitSeq(out, "\n") {
 		cleaned := strings.TrimSpace(strings.Map(func(r rune) rune {
-			if r == '\t' {
-				return ' '
-			}
-			if unicode.IsControl(r) {
+			if r != '\t' && unicode.IsControl(r) {
 				return -1
 			}
 			return r
 		}, line))
-		if cleaned != "" {
-			lines = append(lines, cleaned)
+		if cleaned == "" {
+			continue
 		}
+		if len(cleaned) > healthCommandOutputMax {
+			if len(lines) > 0 && lines[len(lines)-1] == healthCommandLineOmitted {
+				continue
+			}
+			cleaned = healthCommandLineOmitted
+		}
+		lines = append(lines, cleaned)
 	}
 	if len(lines) == 0 {
 		return ""
@@ -695,57 +708,24 @@ func healthCommandSnippet(out string) string {
 	if len(joined) <= healthCommandOutputMax {
 		return joined
 	}
-	const ellipsis = "…"
-	if len(lines) == 1 {
-		return trimHeadBytes(joined, healthCommandOutputMax-len(ellipsis)) + ellipsis
-	}
 	// Keep as many trailing whole lines as fit within healthCommandOutputMax.
-	rawStart := len(joined) - (healthCommandOutputMax - len(ellipsis) - 1)
-	for rawStart < len(joined) && !utf8.RuneStart(joined[rawStart]) {
-		rawStart++
+	const ellipsis = "… "
+	last := lines[len(lines)-1]
+	if len(ellipsis)+len(last) > healthCommandOutputMax {
+		return last
 	}
-	if rawStart >= 3 && joined[rawStart-3:rawStart] == " | " {
-		return ellipsis + " " + joined[rawStart:]
+	budget := healthCommandOutputMax - len(ellipsis)
+	start := len(lines) - 1
+	total := len(last)
+	for start > 0 {
+		next := len(lines[start-1]) + len(" | ")
+		if total+next > budget {
+			break
+		}
+		start--
+		total += next
 	}
-	rawTail := joined[rawStart:]
-	if i := strings.Index(rawTail, " | "); i >= 0 && len(rawTail)-(i+3) >= healthCommandOutputMax/4 {
-		return ellipsis + " " + rawTail[i+3:]
-	}
-	return ellipsis + trimTailBytes(joined, healthCommandOutputMax-len(ellipsis))
-}
-
-func trimHeadBytes(s string, limit int) string {
-	if limit <= 0 {
-		return ""
-	}
-	if len(s) <= limit {
-		return s
-	}
-	end := limit
-	for end > 0 && !utf8.RuneStart(s[end]) {
-		end--
-	}
-	if space := strings.LastIndexByte(s[:end], ' '); space >= end/2 {
-		end = space
-	}
-	return strings.TrimRight(s[:end], " ")
-}
-
-func trimTailBytes(s string, limit int) string {
-	if limit <= 0 {
-		return ""
-	}
-	if len(s) <= limit {
-		return s
-	}
-	start := len(s) - limit
-	for start < len(s) && !utf8.RuneStart(s[start]) {
-		start++
-	}
-	if space := strings.IndexByte(s[start:], ' '); space >= 0 && space < (len(s)-start)/2 {
-		start += space + 1
-	}
-	return strings.TrimLeft(s[start:], " ")
+	return ellipsis + strings.Join(lines[start:], " | ")
 }
 
 // servePort is the port a route reaches, or with no route the port the

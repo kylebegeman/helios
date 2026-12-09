@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -224,8 +225,30 @@ case "$WATCH_HEALTH_CASE" in
 		printf 'imap check failed auth=%s code=503\n' "$WATCH_HEALTH_SECRET" >&2
 		exit 22
 		;;
+	boundary_single)
+		i=1
+		while [ "$i" -le 50 ]; do
+			printf 'xxxxxxxxxx' >&2
+			i=$((i + 1))
+		done
+		printf '%s\n' "$WATCH_HEALTH_SECRET" >&2
+		exit 22
+		;;
+	boundary_multi)
+		printf 'xauth=%s' "$WATCH_HEALTH_SECRET" >&2
+		i=1
+		while [ "$i" -le 47 ]; do
+			printf 'yyyyyyyyyy' >&2
+			i=$((i + 1))
+		done
+		printf 'yyyyyyyyy\n503\n' >&2
+		exit 22
+		;;
 	timeout)
 		printf 'waiting for imap greeting\n' >&2
+		if [ -n "$WATCH_HEALTH_READY" ]; then
+			: > "$WATCH_HEALTH_READY"
+		fi
 		exec sleep 10
 		;;
 esac
@@ -267,7 +290,60 @@ exit 99
 		}
 	}
 
-	// Recover so a second incident opens for the timeout case.
+	// Recover and verify sealed secrets straddling the 512-byte boundary never
+	// leak partial fragments into Loom evidence or person-facing notices.
+	for _, tc := range []struct {
+		name     string
+		wantText string
+	}{
+		{name: "boundary_single", wantText: "exit code 22"},
+		{name: "boundary_multi", wantText: "503"},
+	} {
+		*r.now = r.now.Add(time.Minute)
+		t.Setenv("WATCH_HEALTH_CASE", "ok")
+		if err := r.w.Round(t.Context(), p.Observe(t.Context())); err != nil {
+			t.Fatal(err)
+		}
+		*r.now = r.now.Add(time.Minute)
+		t.Setenv("WATCH_HEALTH_CASE", tc.name)
+		bConds := p.Observe(t.Context())
+		if len(bConds) != 1 {
+			t.Fatalf("%s: got %d conditions (%+v), want 1", tc.name, len(bConds), bConds)
+		}
+		if err := r.w.Round(t.Context(), bConds); err != nil {
+			t.Fatal(err)
+		}
+		_, bBody := r.loom.last(t)
+		var bEv incident.Evidence
+		if err := json.Unmarshal(bBody.Evidence, &bEv); err != nil {
+			t.Fatal(err)
+		}
+		if bEv.Redaction.Status != incident.RedactionApplied {
+			t.Errorf("%s: redaction status %q, want %q", tc.name, bEv.Redaction.Status, incident.RedactionApplied)
+		}
+		noticeSubj, noticeBody, safe := incident.NoticeText(t.Context(), incident.Sources{Store: r.w.Store, Secrets: r.sec}, bConds[0].Key, bConds[0].Subject, bConds[0].Message)
+		if !safe {
+			t.Fatalf("%s: NoticeText rejected boundary message %q", tc.name, bConds[0].Message)
+		}
+		for label, msg := range map[string]string{
+			"message":  bBody.Message,
+			"evidence": bEv.Incident.Message,
+			"notice":   noticeSubj + " " + noticeBody,
+		} {
+			for _, want := range []string{"idle:", "exit code 22", tc.wantText} {
+				if !strings.Contains(msg, want) {
+					t.Errorf("%s %s %q missing %q", tc.name, label, msg, want)
+				}
+			}
+			for _, leak := range []string{secret, "fixture-imap", "password-value"} {
+				if strings.Contains(msg, leak) {
+					t.Errorf("%s %s leaked secret fragment %q: %q", tc.name, label, leak, msg)
+				}
+			}
+		}
+	}
+
+	// Recover so another incident opens for the timeout case.
 	*r.now = r.now.Add(time.Minute)
 	t.Setenv("WATCH_HEALTH_CASE", "ok")
 	if err := r.w.Round(t.Context(), p.Observe(t.Context())); err != nil {
@@ -275,10 +351,18 @@ exit 99
 	}
 
 	*r.now = r.now.Add(time.Minute)
+	ready := filepath.Join(t.TempDir(), "ready")
 	t.Setenv("WATCH_HEALTH_CASE", "timeout")
-	probeCtx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
-	defer cancel()
-	timeoutConds := p.Observe(probeCtx)
+	t.Setenv("WATCH_HEALTH_READY", ready)
+	probeCtx := newWatchManualDeadlineContext(t.Context())
+	defer probeCtx.expire()
+	observed := make(chan []Condition, 1)
+	go func() {
+		observed <- p.Observe(probeCtx)
+	}()
+	waitForWatchReadyFile(t, ready, 5*time.Second)
+	probeCtx.expire()
+	timeoutConds := <-observed
 	if err := r.w.Round(t.Context(), timeoutConds); err != nil {
 		t.Fatal(err)
 	}
@@ -293,5 +377,44 @@ exit 99
 				t.Errorf("timeout %s %q missing %q", label, msg, want)
 			}
 		}
+	}
+}
+
+type watchManualDeadlineContext struct {
+	context.Context
+	done chan struct{}
+	once sync.Once
+}
+
+func newWatchManualDeadlineContext(parent context.Context) *watchManualDeadlineContext {
+	return &watchManualDeadlineContext{Context: parent, done: make(chan struct{})}
+}
+
+func (c *watchManualDeadlineContext) Done() <-chan struct{} { return c.done }
+
+func (c *watchManualDeadlineContext) Err() error {
+	select {
+	case <-c.done:
+		return context.DeadlineExceeded
+	default:
+		return nil
+	}
+}
+
+func (c *watchManualDeadlineContext) expire() {
+	c.once.Do(func() { close(c.done) })
+}
+
+func waitForWatchReadyFile(t *testing.T, path string, timeout time.Duration) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for {
+		if _, err := os.Stat(path); err == nil {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for ready marker %s", path)
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
 }

@@ -6,8 +6,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -150,6 +153,9 @@ case "$HEALTH_CASE" in
 		;;
 	timeout)
 		printf 'connecting to imap.example.com:993\n' >&2
+		if [ -n "$HEALTH_READY" ]; then
+			: > "$HEALTH_READY"
+		fi
 		exec sleep 10
 		;;
 esac
@@ -209,15 +215,18 @@ exit 99
 		}
 	})
 
-	t.Run("single oversized line is bounded", func(t *testing.T) {
+	t.Run("single oversized line is omitted rather than sliced", func(t *testing.T) {
 		t.Setenv("HEALTH_CASE", "longline")
 		err := HealthCommand(t.Context(), &engine, "c", []string{"/check"})
 		if err == nil {
 			t.Fatal("expected failure")
 		}
 		msg := err.Error()
-		if !strings.Contains(msg, "exit code 4") || !strings.Contains(msg, "error:") {
-			t.Fatalf("got %q, want exit code 4 and error prefix", msg)
+		if !strings.Contains(msg, "exit code 4") || !strings.Contains(msg, healthCommandLineOmitted) {
+			t.Fatalf("got %q, want exit code 4 and omitted-line placeholder", msg)
+		}
+		if strings.Contains(msg, "abcdefghij") {
+			t.Fatalf("oversized line was sliced instead of omitted: %q", msg)
 		}
 		if len(msg) > 640 {
 			t.Fatalf("error message is not bounded: %d bytes", len(msg))
@@ -225,10 +234,18 @@ exit 99
 	})
 
 	t.Run("timeout surfaces timeout reason and partial stderr", func(t *testing.T) {
+		ready := filepath.Join(t.TempDir(), "ready")
 		t.Setenv("HEALTH_CASE", "timeout")
-		ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
-		defer cancel()
-		err := HealthCommand(ctx, &engine, "c", []string{"/check"})
+		t.Setenv("HEALTH_READY", ready)
+		ctx := newManualDeadlineContext(t.Context())
+		defer ctx.expire()
+		done := make(chan error, 1)
+		go func() {
+			done <- HealthCommand(ctx, &engine, "c", []string{"/check"})
+		}()
+		waitForReadyFile(t, ready, 5*time.Second)
+		ctx.expire()
+		err := <-done
 		if err == nil {
 			t.Fatal("expected timeout error")
 		}
@@ -240,24 +257,33 @@ exit 99
 
 	t.Run("built-in timeout names duration and preserves partial stderr", func(t *testing.T) {
 		saved := healthCommandTimeout
-		healthCommandTimeout = 200 * time.Millisecond
+		healthCommandTimeout = time.Second
 		t.Cleanup(func() { healthCommandTimeout = saved })
 		t.Setenv("HEALTH_CASE", "timeout")
+		t.Setenv("HEALTH_READY", "")
 		err := HealthCommand(t.Context(), &engine, "c", []string{"/check"})
 		if err == nil {
 			t.Fatal("expected timeout error")
 		}
 		msg := err.Error()
-		if !strings.Contains(msg, "timed out after 200ms") || !strings.Contains(msg, "connecting to imap.example.com:993") {
+		if !strings.Contains(msg, "timed out after 1s") || !strings.Contains(msg, "connecting to imap.example.com:993") {
 			t.Fatalf("got %q, want built-in timeout duration and partial output", msg)
 		}
 	})
 
 	t.Run("canceled context reports cancellation", func(t *testing.T) {
+		ready := filepath.Join(t.TempDir(), "ready")
 		t.Setenv("HEALTH_CASE", "timeout")
+		t.Setenv("HEALTH_READY", ready)
 		ctx, cancel := context.WithCancel(t.Context())
-		time.AfterFunc(150*time.Millisecond, cancel)
-		err := HealthCommand(ctx, &engine, "c", []string{"/check"})
+		defer cancel()
+		done := make(chan error, 1)
+		go func() {
+			done <- HealthCommand(ctx, &engine, "c", []string{"/check"})
+		}()
+		waitForReadyFile(t, ready, 5*time.Second)
+		cancel()
+		err := <-done
 		if err == nil {
 			t.Fatal("expected cancellation error")
 		}
@@ -267,10 +293,113 @@ exit 99
 		}
 	})
 
+	t.Run("host docker execution errors keep invocation context", func(t *testing.T) {
+		t.Run("missing docker binary", func(t *testing.T) {
+			t.Setenv("PATH", t.TempDir())
+			err := HealthCommand(t.Context(), &engine, "c", []string{"/check"})
+			if err == nil {
+				t.Fatal("expected missing-docker error")
+			}
+			msg := err.Error()
+			if !strings.Contains(msg, `exec: "docker":`) {
+				t.Fatalf("got %q, want host docker exec context", msg)
+			}
+		})
+		t.Run("unexecable docker binary", func(t *testing.T) {
+			badBin := t.TempDir()
+			badDocker := filepath.Join(badBin, "docker")
+			if err := os.WriteFile(badDocker, []byte("#!/nonexistent/helios-test-interpreter\n"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("PATH", badBin)
+			err := HealthCommand(t.Context(), &engine, "c", []string{"/check"})
+			if err == nil {
+				t.Fatal("expected fork/exec error")
+			}
+			msg := err.Error()
+			if !strings.Contains(msg, "fork/exec") || !strings.Contains(msg, badDocker) {
+				t.Fatalf("got %q, want fork/exec path context for %q", msg, badDocker)
+			}
+		})
+	})
+
+	t.Run("snippet never slices lines mid-line across secret boundaries", func(t *testing.T) {
+		const secret = "tok_fake_boundary_secret_value"
+		const prefix = "tok_fake"
+		const suffix = "secret_value"
+
+		single := strings.Repeat("x", 500) + secret
+		if got := healthCommandSnippet(single); got != healthCommandLineOmitted {
+			t.Fatalf("single oversized line got %q, want %q", got, healthCommandLineOmitted)
+		}
+
+		// Short trailing line after a 512-byte line must keep the whole short line
+		// without slicing the preceding line from the left.
+		shortTail := "xauth=" + secret + strings.Repeat("y", healthCommandOutputMax-len("xauth=")-len(secret)) + "\n503\n"
+		if got := healthCommandSnippet(shortTail); got != "… 503" {
+			t.Fatalf("short trailing line got %q, want %q", got, "… 503")
+		}
+
+		// Preceding fitting line is kept while trailing oversized line is omitted.
+		mixed := "checking socket\n" + strings.Repeat("x", 500) + secret + "\n" + strings.Repeat("z", 600) + "\n"
+		wantMixed := "checking socket | " + healthCommandLineOmitted
+		if got := healthCommandSnippet(mixed); got != wantMixed || strings.Contains(got, prefix) || strings.Contains(got, suffix) {
+			t.Fatalf("mixed output got %q, want %q", got, wantMixed)
+		}
+
+		// A 512-byte trailing line after earlier output fits whole without slicing.
+		exact := "earlier\n" + strings.Repeat("a", healthCommandOutputMax)
+		if got := healthCommandSnippet(exact); got != strings.Repeat("a", healthCommandOutputMax) {
+			t.Fatalf("exact 512-byte tail got %d bytes (%q), want exact whole line", len(got), got)
+		}
+	})
+
 	t.Run("snippet stays valid UTF-8 and bounded on multibyte and control input", func(t *testing.T) {
 		got := healthCommandSnippet("a\x00\x1bb\r\n" + strings.Repeat("漢", 300))
 		if !utf8.ValidString(got) || len(got) > healthCommandOutputMax || strings.ContainsAny(got, "\x00\x1b\r\n") {
 			t.Fatalf("invalid snippet (%d bytes): %q", len(got), got)
 		}
+		if !strings.Contains(got, "ab") || strings.Contains(got, "漢") {
+			t.Fatalf("got %q, want intact clean line and omitted oversized line", got)
+		}
 	})
+}
+
+type manualDeadlineContext struct {
+	context.Context
+	done chan struct{}
+	once sync.Once
+}
+
+func newManualDeadlineContext(parent context.Context) *manualDeadlineContext {
+	return &manualDeadlineContext{Context: parent, done: make(chan struct{})}
+}
+
+func (c *manualDeadlineContext) Done() <-chan struct{} { return c.done }
+
+func (c *manualDeadlineContext) Err() error {
+	select {
+	case <-c.done:
+		return context.DeadlineExceeded
+	default:
+		return nil
+	}
+}
+
+func (c *manualDeadlineContext) expire() {
+	c.once.Do(func() { close(c.done) })
+}
+
+func waitForReadyFile(t *testing.T, path string, timeout time.Duration) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for {
+		if _, err := os.Stat(path); err == nil {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for ready marker %s", path)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
 }
