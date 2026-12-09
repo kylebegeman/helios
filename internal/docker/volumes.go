@@ -187,8 +187,11 @@ func (e *Engine) ExecEnv(ctx context.Context, container string, env map[string]s
 	out, err := c.CombinedOutput()
 	text := strings.TrimSpace(string(out))
 	if err != nil {
+		if text == "" {
+			return "", err
+		}
 		lines := strings.Split(text, "\n")
-		return text, fmt.Errorf("%s: %s", err, lines[len(lines)-1])
+		return text, fmt.Errorf("%w: %s", err, lines[len(lines)-1])
 	}
 	return text, nil
 }

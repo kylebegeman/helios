@@ -22,6 +22,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/kylebegeman/helios/internal/cloudflare"
 	"github.com/kylebegeman/helios/internal/docker"
@@ -611,22 +612,140 @@ func probeReady(ctx context.Context, e *docker.Engine, container string, info *d
 	return true, ""
 }
 
+// healthCommandTimeout bounds one execution of a workload's health command.
+// Tests replace it.
+var healthCommandTimeout = 30 * time.Second
+
+// healthCommandOutputMax bounds the combined stdout/stderr snippet included
+// in a health-command error so alerts stay readable and within leg limits.
+const healthCommandOutputMax = 512
+
 // HealthCommand runs a workload's health command inside its container;
 // it is healthy when the command exits 0 within 30 seconds.
 func HealthCommand(ctx context.Context, e *docker.Engine, container string, command []string) error {
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	parent := ctx
+	timeout := healthCommandTimeout
+	execCtx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
-	out, err := e.Exec(ctx, container, nil, command...)
-	if err != nil {
-		if ctx.Err() != nil {
-			return errors.New("the health command took longer than 30s")
-		}
-		if words := lastWords(out); words != "it wrote nothing; see helios logs" {
-			return fmt.Errorf("the health command failed: %s", words)
-		}
-		return errors.New("the health command failed")
+	out, err := e.Exec(execCtx, container, nil, command...)
+	if err == nil {
+		return nil
 	}
-	return nil
+	snippet := healthCommandSnippet(out)
+	var reason string
+	switch {
+	case execCtx.Err() != nil:
+		switch {
+		case parent.Err() == nil && errors.Is(execCtx.Err(), context.DeadlineExceeded):
+			reason = fmt.Sprintf("the health command timed out after %s", timeout)
+		case errors.Is(parent.Err(), context.DeadlineExceeded):
+			reason = "the health command timed out"
+		default:
+			reason = "the health command was canceled"
+		}
+	default:
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
+			if code := exitErr.ExitCode(); code >= 0 {
+				reason = fmt.Sprintf("the health command failed (exit code %d)", code)
+			} else {
+				reason = fmt.Sprintf("the health command failed (%s)", exitErr.Error())
+			}
+		} else {
+			cause := err
+			if unwrapped := errors.Unwrap(err); unwrapped != nil {
+				cause = unwrapped
+			}
+			reason = fmt.Sprintf("the health command failed (%s)", cause)
+		}
+	}
+	if snippet != "" {
+		return fmt.Errorf("%s: %s", reason, snippet)
+	}
+	return errors.New(reason)
+}
+
+// healthCommandSnippet returns a single-line, UTF-8-safe snippet of a health
+// command's combined stdout and stderr, bounded to healthCommandOutputMax bytes.
+func healthCommandSnippet(out string) string {
+	if !utf8.ValidString(out) {
+		out = strings.ToValidUTF8(out, "\uFFFD")
+	}
+	out = strings.ReplaceAll(out, "\r\n", "\n")
+	out = strings.ReplaceAll(out, "\r", "\n")
+	var lines []string
+	for line := range strings.SplitSeq(out, "\n") {
+		cleaned := strings.TrimSpace(strings.Map(func(r rune) rune {
+			if r == '\t' {
+				return ' '
+			}
+			if unicode.IsControl(r) {
+				return -1
+			}
+			return r
+		}, line))
+		if cleaned != "" {
+			lines = append(lines, cleaned)
+		}
+	}
+	if len(lines) == 0 {
+		return ""
+	}
+	joined := strings.Join(lines, " | ")
+	if len(joined) <= healthCommandOutputMax {
+		return joined
+	}
+	const ellipsis = "…"
+	if len(lines) == 1 {
+		return trimHeadBytes(joined, healthCommandOutputMax-len(ellipsis)) + ellipsis
+	}
+	// Keep as many trailing whole lines as fit within healthCommandOutputMax.
+	rawStart := len(joined) - (healthCommandOutputMax - len(ellipsis) - 1)
+	for rawStart < len(joined) && !utf8.RuneStart(joined[rawStart]) {
+		rawStart++
+	}
+	if rawStart >= 3 && joined[rawStart-3:rawStart] == " | " {
+		return ellipsis + " " + joined[rawStart:]
+	}
+	rawTail := joined[rawStart:]
+	if i := strings.Index(rawTail, " | "); i >= 0 && len(rawTail)-(i+3) >= healthCommandOutputMax/4 {
+		return ellipsis + " " + rawTail[i+3:]
+	}
+	return ellipsis + trimTailBytes(joined, healthCommandOutputMax-len(ellipsis))
+}
+
+func trimHeadBytes(s string, limit int) string {
+	if limit <= 0 {
+		return ""
+	}
+	if len(s) <= limit {
+		return s
+	}
+	end := limit
+	for end > 0 && !utf8.RuneStart(s[end]) {
+		end--
+	}
+	if space := strings.LastIndexByte(s[:end], ' '); space >= end/2 {
+		end = space
+	}
+	return strings.TrimRight(s[:end], " ")
+}
+
+func trimTailBytes(s string, limit int) string {
+	if limit <= 0 {
+		return ""
+	}
+	if len(s) <= limit {
+		return s
+	}
+	start := len(s) - limit
+	for start < len(s) && !utf8.RuneStart(s[start]) {
+		start++
+	}
+	if space := strings.IndexByte(s[start:], ' '); space >= 0 && space < (len(s)-start)/2 {
+		start += space + 1
+	}
+	return strings.TrimLeft(s[start:], " ")
 }
 
 // servePort is the port a route reaches, or with no route the port the

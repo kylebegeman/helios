@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/kylebegeman/helios/internal/docker"
 	"github.com/kylebegeman/helios/internal/docker/dockertest"
@@ -108,4 +109,168 @@ func TestReadinessTimeoutBoundsAnInFlightProbe(t *testing.T) {
 		<-done
 		t.Fatal("in-flight probe exceeded the configured readiness timeout")
 	}
+}
+
+func TestHealthCommandReportsExitCodeTimeoutAndBoundedOutput(t *testing.T) {
+	dockerCLI(t, `
+case "$HEALTH_CASE" in
+	ok)
+		exit 0
+		;;
+	silent)
+		exit 7
+		;;
+	nonwordy)
+		printf '503\n' >&2
+		exit 22
+		;;
+	both)
+		printf 'checking idle socket\n'
+		printf 'dial tcp 127.0.0.1:993: connection refused\n' >&2
+		exit 3
+		;;
+	oversized)
+		i=1
+		while [ "$i" -le 100 ]; do
+			printf 'noise line %03d padding padding padding padding padding\n' "$i"
+			i=$((i + 1))
+		done
+		printf 'final failure line\n' >&2
+		exit 2
+		;;
+	longline)
+		printf 'error: ' >&2
+		i=1
+		while [ "$i" -le 200 ]; do
+			printf 'abcdefghij' >&2
+			i=$((i + 1))
+		done
+		printf '\n' >&2
+		exit 4
+		;;
+	timeout)
+		printf 'connecting to imap.example.com:993\n' >&2
+		exec sleep 10
+		;;
+esac
+exit 99
+`)
+	var engine docker.Engine
+
+	t.Run("healthy", func(t *testing.T) {
+		t.Setenv("HEALTH_CASE", "ok")
+		if err := HealthCommand(t.Context(), &engine, "c", []string{"/check"}); err != nil {
+			t.Fatalf("healthy command failed: %v", err)
+		}
+	})
+
+	t.Run("silent exit surfaces exit code", func(t *testing.T) {
+		t.Setenv("HEALTH_CASE", "silent")
+		err := HealthCommand(t.Context(), &engine, "c", []string{"/check"})
+		if err == nil || !strings.Contains(err.Error(), "exit code 7") {
+			t.Fatalf("got %v, want exit code 7", err)
+		}
+	})
+
+	t.Run("short non-wordy stderr surfaces exit code and output", func(t *testing.T) {
+		t.Setenv("HEALTH_CASE", "nonwordy")
+		err := HealthCommand(t.Context(), &engine, "c", []string{"/check"})
+		if err == nil || !strings.Contains(err.Error(), "exit code 22") || !strings.Contains(err.Error(), "503") {
+			t.Fatalf("got %v, want exit code 22 and output 503", err)
+		}
+	})
+
+	t.Run("stdout and stderr surface exit code and output", func(t *testing.T) {
+		t.Setenv("HEALTH_CASE", "both")
+		err := HealthCommand(t.Context(), &engine, "c", []string{"/check"})
+		if err == nil {
+			t.Fatal("expected failure")
+		}
+		msg := err.Error()
+		for _, want := range []string{"exit code 3", "checking idle socket", "connection refused"} {
+			if !strings.Contains(msg, want) {
+				t.Errorf("got %q, want substring %q", msg, want)
+			}
+		}
+	})
+
+	t.Run("oversized output is bounded and keeps trailing detail", func(t *testing.T) {
+		t.Setenv("HEALTH_CASE", "oversized")
+		err := HealthCommand(t.Context(), &engine, "c", []string{"/check"})
+		if err == nil {
+			t.Fatal("expected failure")
+		}
+		msg := err.Error()
+		if !strings.Contains(msg, "exit code 2") || !strings.Contains(msg, "final failure line") {
+			t.Fatalf("got %q, want exit code 2 and trailing output", msg)
+		}
+		if len(msg) > 640 {
+			t.Fatalf("error message is not bounded: %d bytes (%q)", len(msg), msg)
+		}
+	})
+
+	t.Run("single oversized line is bounded", func(t *testing.T) {
+		t.Setenv("HEALTH_CASE", "longline")
+		err := HealthCommand(t.Context(), &engine, "c", []string{"/check"})
+		if err == nil {
+			t.Fatal("expected failure")
+		}
+		msg := err.Error()
+		if !strings.Contains(msg, "exit code 4") || !strings.Contains(msg, "error:") {
+			t.Fatalf("got %q, want exit code 4 and error prefix", msg)
+		}
+		if len(msg) > 640 {
+			t.Fatalf("error message is not bounded: %d bytes", len(msg))
+		}
+	})
+
+	t.Run("timeout surfaces timeout reason and partial stderr", func(t *testing.T) {
+		t.Setenv("HEALTH_CASE", "timeout")
+		ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+		defer cancel()
+		err := HealthCommand(ctx, &engine, "c", []string{"/check"})
+		if err == nil {
+			t.Fatal("expected timeout error")
+		}
+		msg := err.Error()
+		if !strings.Contains(msg, "timed out") || strings.Contains(msg, "30s") || !strings.Contains(msg, "connecting to imap.example.com:993") {
+			t.Fatalf("got %q, want timeout reason without 30s and partial output", msg)
+		}
+	})
+
+	t.Run("built-in timeout names duration and preserves partial stderr", func(t *testing.T) {
+		saved := healthCommandTimeout
+		healthCommandTimeout = 200 * time.Millisecond
+		t.Cleanup(func() { healthCommandTimeout = saved })
+		t.Setenv("HEALTH_CASE", "timeout")
+		err := HealthCommand(t.Context(), &engine, "c", []string{"/check"})
+		if err == nil {
+			t.Fatal("expected timeout error")
+		}
+		msg := err.Error()
+		if !strings.Contains(msg, "timed out after 200ms") || !strings.Contains(msg, "connecting to imap.example.com:993") {
+			t.Fatalf("got %q, want built-in timeout duration and partial output", msg)
+		}
+	})
+
+	t.Run("canceled context reports cancellation", func(t *testing.T) {
+		t.Setenv("HEALTH_CASE", "timeout")
+		ctx, cancel := context.WithCancel(t.Context())
+		time.AfterFunc(150*time.Millisecond, cancel)
+		err := HealthCommand(ctx, &engine, "c", []string{"/check"})
+		if err == nil {
+			t.Fatal("expected cancellation error")
+		}
+		msg := err.Error()
+		if !strings.Contains(msg, "was canceled") || !strings.Contains(msg, "connecting to imap.example.com:993") {
+			t.Fatalf("got %q, want cancellation reason and partial output", msg)
+		}
+	})
+
+	t.Run("snippet stays valid UTF-8 and bounded on multibyte and control input", func(t *testing.T) {
+		got := healthCommandSnippet("a\x00\x1bb\r\n" + strings.Repeat("漢", 300))
+		if !utf8.ValidString(got) || len(got) > healthCommandOutputMax || strings.ContainsAny(got, "\x00\x1b\r\n") {
+			t.Fatalf("invalid snippet (%d bytes): %q", len(got), got)
+		}
+	})
 }
