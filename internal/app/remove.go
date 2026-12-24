@@ -399,6 +399,9 @@ func forgetApp(ctx context.Context, store *state.Store, sec *secrets.Store, stat
 	if err := forgetMigration(store.Path(), app); err != nil {
 		return err
 	}
+	if err := forgetBackupPause(store.Path(), app); err != nil {
+		return err
+	}
 	if tombstone != nil {
 		return store.RemoveAppLeavingTombstone(ctx, app, tombstone.Bucket, tombstone.Account, tombstone.RemovedAt)
 	}

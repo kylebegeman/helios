@@ -46,6 +46,8 @@ type Container struct {
 	// ExitAfter makes a started container exit on its own after this many
 	// inspections; zero leaves it running until it is stopped.
 	ExitAfter int
+	// StartError, when set, is why Docker refuses to start it.
+	StartError string
 	// Logs is what the container has written.
 	Logs string
 	// User is who it runs as, as Docker keeps it.
@@ -401,6 +403,10 @@ func (s *Server) container(w http.ResponseWriter, r *http.Request, rest string) 
 		delete(s.containers, c.Name)
 		w.WriteHeader(http.StatusNoContent)
 	case action == "start":
+		if c.StartError != "" {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"message": c.StartError})
+			return
+		}
 		c.Running = true
 		w.WriteHeader(http.StatusNoContent)
 	case action == "stop":

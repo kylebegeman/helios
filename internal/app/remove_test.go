@@ -289,3 +289,76 @@ func TestRemovingDataRefusesUnreadableHistoricalManifests(t *testing.T) {
 		t.Fatal("removal cannot identify historical data safely from a malformed manifest")
 	}
 }
+
+// The record of a backup's pause names containers, and a removal takes those
+// away. The record goes with them, or the next daemon start looks for them.
+func TestARemovalTakesTheAppsBackupPauseWithIt(t *testing.T) {
+	ctx := context.Background()
+	pause := func(t *testing.T, store *state.Store, app string) string {
+		t.Helper()
+		file := quiesceFile(store.Path(), app)
+		if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := savePausedWriters(file, []pausedWriter{{ID: app + "-id", Name: "bedrock-" + app + "-web-r1"}}); err != nil {
+			t.Fatal(err)
+		}
+		return file
+	}
+	for _, in := range []string{`{"app":"site"}`, `{"app":"site","data":true}`} {
+		t.Run(in, func(t *testing.T) {
+			fake := dockertest.New(t)
+			store := releaseTestStore(t)
+			seedApp(t, store, "site")
+			seedApp(t, store, "blog")
+			fake.Add(dockertest.Container{ID: "site-id", Name: "bedrock-site-web-r1", Labels: imageLabels("site", "web", "r1")})
+			site, blog := pause(t, store, "site"), pause(t, store, "blog")
+			r := Remove{Store: store, Secrets: newSecrets(t), StateDir: t.TempDir()}
+			plan, err := r.Plan(ctx, json.RawMessage(in))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, step := range plan.Steps {
+				if err := step.Apply(ctx, io.Discard); err != nil {
+					t.Fatalf("%s: %v", step.Name, err)
+				}
+				// Until its containers are gone, the record is what says that a
+				// backup stopped them.
+				if _, err := os.Stat(site); step.Name == "unroute" && err != nil {
+					t.Fatalf("the record went before the container it names: %v", err)
+				}
+			}
+			if _, err := os.Stat(site); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("the removal left the pause of a container it took away: %v", err)
+			}
+			if _, err := os.Stat(blog); err != nil {
+				t.Fatalf("another app's pause went: %v", err)
+			}
+		})
+	}
+	// An older helios left the record behind when it removed the app.
+	t.Run("left behind", func(t *testing.T) {
+		dockertest.New(t)
+		store := releaseTestStore(t)
+		file := pause(t, store, "site")
+		r := Remove{Store: store, Secrets: newSecrets(t), StateDir: t.TempDir()}
+		if _, err := r.Plan(ctx, json.RawMessage(`{"app":"site"}`)); err == nil || !strings.Contains(err.Error(), "files the machine kept for it") {
+			t.Fatalf("without --data: %v", err)
+		}
+		plan, err := r.Plan(ctx, json.RawMessage(`{"app":"site","data":true}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if text := planText(plan); !strings.Contains(text, file) {
+			t.Fatalf("the plan doesn't name %s:\n%s", file, text)
+		}
+		for _, step := range plan.Steps {
+			if err := step.Apply(ctx, io.Discard); err != nil {
+				t.Fatalf("%s: %v", step.Name, err)
+			}
+		}
+		if _, err := os.Stat(file); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("the record is still there: %v", err)
+		}
+	})
+}

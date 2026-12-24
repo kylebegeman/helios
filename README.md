@@ -1054,9 +1054,13 @@ from its machine backup.
 > [!IMPORTANT]
 > The pause journal survives daemon restarts: the daemon restores paused
 > containers before accepting work, and a failed restart retains the journal and
-> reports the error. Cron, `helios run --stdin`, `helios exec` and
-> `helios psql` share the backup lock. Direct Docker or SQL writes and external
-> database writers are outside this contract: do not run them during a backup.
+> reports the error. Only that app is held up: its jobs, commands and backups
+> stay refused until its containers start, which the next `helios backup <app>`
+> tries first. Every other app runs as usual. A paused container that no longer
+> exists is skipped, and removing an app removes its pause journal. Cron,
+> `helios run --stdin`, `helios exec` and `helios psql` share the backup lock.
+> Direct Docker or SQL writes and external database writers are outside this
+> contract: do not run them during a backup.
 > All app writers must be Helios-managed. Pick `backup.schedule` for an
 > acceptable maintenance window, and note that an app must not use its own
 > paused object store as its backup destination. Offsite storage remains the

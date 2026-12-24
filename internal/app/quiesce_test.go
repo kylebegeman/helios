@@ -3,14 +3,21 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/containerd/errdefs"
+
 	"github.com/kylebegeman/helios/internal/docker"
+	"github.com/kylebegeman/helios/internal/docker/dockertest"
 	"github.com/kylebegeman/helios/internal/manifest"
 )
 
@@ -28,7 +35,7 @@ func (e *pauseFixture) Inspect(_ context.Context, id string) (*docker.Info, erro
 			return &e.containers[i], nil
 		}
 	}
-	return nil, errors.New("missing")
+	return nil, errdefs.ErrNotFound
 }
 func (e *pauseFixture) Stop(ctx context.Context, id string, _ time.Duration) error {
 	e.events = append(e.events, "stop:"+id)
@@ -163,5 +170,106 @@ func TestDataCommandsRefuseUnrecoveredPause(t *testing.T) {
 	if unlock, err := AcquireDataAccess(context.Background(), stateFile, "test"); err == nil {
 		unlock()
 		t.Fatal("command entered an unfinished pause")
+	}
+}
+
+// A deploy replaces a paused container and a removal takes it away. Then there
+// is nothing to start again, and the pause ends once the others run.
+func TestAPausedContainerThatIsGoneIsNothingToRestart(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "test.quiesce.json")
+	if err := savePausedWriters(file, []pausedWriter{{ID: "replaced", Name: "replaced"}, {ID: "removed-meanwhile", Name: "removed-meanwhile"}, {ID: "api", Name: "api"}}); err != nil {
+		t.Fatal(err)
+	}
+	e := vanishing{pauseFixture: &pauseFixture{containers: []docker.Info{{ID: "removed-meanwhile"}, {ID: "api"}}}, gone: "removed-meanwhile"}
+	if err := resumeWriters(context.Background(), e, file); err != nil {
+		t.Fatalf("a container that is gone held up the rest: %v", err)
+	}
+	if len(e.containers) != 1 || !e.containers[0].Running {
+		t.Fatalf("the writer that is there was not started: %+v", e.containers)
+	}
+	if _, err := os.Stat(file); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the pause is still on record: %v", err)
+	}
+}
+
+// vanishing loses a container between looking at it and starting it.
+type vanishing struct {
+	*pauseFixture
+	gone string
+}
+
+func (e vanishing) Start(ctx context.Context, id string) error {
+	if id != e.gone {
+		return e.pauseFixture.Start(ctx, id)
+	}
+	e.containers = slices.DeleteFunc(e.containers, func(c docker.Info) bool { return c.ID == id })
+	return errdefs.ErrNotFound
+}
+
+// One app whose container won't start is that app's trouble. Where helios
+// cannot tell who may write, it still doesn't start.
+func TestStartupGoesOnOnlyPastAWriterThatWillNotStart(t *testing.T) {
+	web := pausedWriter{ID: "blog-web", Name: "bedrock-blog-web-r1"}
+	api := pausedWriter{ID: "blog-api", Name: "bedrock-blog-api-r1"}
+	for name, test := range map[string]struct {
+		paused []pausedWriter
+		// Docker answers requests for path with an error of its own.
+		path    string
+		status  int
+		message string
+		// damage makes one of the app's records unreadable.
+		damage func(stateFile string) string
+		starts bool
+		says   string
+	}{
+		"its port is taken":                   {paused: []pausedWriter{web}, starts: true, says: "port is already allocated"},
+		"its network is gone":                 {paused: []pausedWriter{web}, path: "/containers/blog-web/start", status: 404, message: "network bedrock-blog not found", starts: true, says: "network bedrock-blog not found"},
+		"Docker hides another of its writers": {paused: []pausedWriter{web, api}, path: "/containers/blog-api/json", status: 503, message: "docker is busy", says: "docker is busy"},
+		"Docker hides whether it is there":    {paused: []pausedWriter{web}, path: "/containers/blog-web/json", status: 503, message: "docker is busy", says: "docker is busy"},
+		"its pause can't be read":             {paused: []pausedWriter{web}, damage: func(f string) string { return quiesceFile(f, "blog") }, says: "read backup recovery record"},
+		"its move fence can't be read":        {paused: []pausedWriter{web}, damage: func(f string) string { return migrationFile(f, "blog") }, says: "read blog migration fence"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			fake := dockertest.New(t)
+			fake.Add(dockertest.Container{ID: web.ID, Name: web.Name, StartError: "port is already allocated"})
+			if test.path != "" {
+				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if !strings.HasSuffix(r.URL.Path, test.path) {
+						fake.ServeHTTP(w, r)
+						return
+					}
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(test.status)
+					fmt.Fprintf(w, `{"message":%q}`, test.message)
+				}))
+				defer server.Close()
+				t.Setenv("DOCKER_HOST", "tcp"+strings.TrimPrefix(server.URL, "http"))
+			}
+			store := releaseTestStore(t)
+			file := quiesceFile(store.Path(), "blog")
+			if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := savePausedWriters(file, test.paused); err != nil {
+				t.Fatal(err)
+			}
+			if test.damage != nil {
+				if err := os.WriteFile(test.damage(store.Path()), []byte("half a rec"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var said strings.Builder
+			err := RecoverBackupPauses(ctx, store.Path(), func(format string, args ...any) { fmt.Fprintf(&said, format, args...) })
+			if err != nil {
+				said.WriteString(err.Error())
+			}
+			if (err == nil) != test.starts || !strings.Contains(said.String(), test.says) {
+				t.Fatalf("starts %t, says %q", err == nil, said.String())
+			}
+			if _, err := os.Stat(file); err != nil {
+				t.Fatalf("the pause lost its record: %v", err)
+			}
+		})
 	}
 }

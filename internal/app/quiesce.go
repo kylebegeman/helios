@@ -129,7 +129,11 @@ func AcquireDataAccess(ctx context.Context, stateFile, app string) (func(), erro
 
 // RecoverBackupPauses restores availability before the daemon admits any jobs
 // or recovers operations, even when an old operation's lease has not expired.
-func RecoverBackupPauses(ctx context.Context, stateFile string) error {
+// A container that is there and won't start holds up its own app alone: log
+// says so, and the app's record stays, which keeps its jobs, commands and
+// backups refused. After any other failure nobody can say who may write, so
+// it is returned and the daemon doesn't start.
+func RecoverBackupPauses(ctx context.Context, stateFile string, log func(string, ...any)) error {
 	files, err := filepath.Glob(filepath.Join(filepath.Dir(stateFile), "locks", "*.quiesce.json"))
 	if err != nil || len(files) == 0 {
 		return err
@@ -160,9 +164,22 @@ func RecoverBackupPauses(ctx context.Context, stateFile string) error {
 		}
 		err = resumeWriters(ctx, e, file)
 		unlock()
+		if errors.As(err, new(writersDown)) {
+			log("%s stays paused for a backup, its jobs, commands and backups refused until helios backup %s can start it again: %v", app, app, err)
+			continue
+		}
 		if err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+// forgetBackupPause drops the record of a pause once the containers it names
+// are gone.
+func forgetBackupPause(stateFile, app string) error {
+	if err := os.Remove(quiesceFile(stateFile, app)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
 	}
 	return nil
 }
@@ -214,6 +231,12 @@ func savePausedWriters(file string, writers []pausedWriter) error {
 	return dir.Sync()
 }
 
+// writersDown is what resumeWriters returns when all that went wrong is that
+// Docker won't start containers it has.
+type writersDown struct{ error }
+
+func (w writersDown) Unwrap() error { return w.error }
+
 func resumeWriters(ctx context.Context, e quiesceEngine, file string) error {
 	data, err := os.ReadFile(file)
 	if errors.Is(err, os.ErrNotExist) {
@@ -229,19 +252,50 @@ func resumeWriters(ctx context.Context, e quiesceEngine, file string) error {
 	// The object store must be available before its clients restart.
 	sort.SliceStable(writers, func(i, j int) bool { return writers[i].Objects && !writers[j].Objects })
 	var failures []error
+	unknown := false
 	for _, w := range writers {
-		info, err := e.Inspect(ctx, w.ID)
-		if err == nil && !info.Running {
-			err = e.Start(ctx, w.ID)
-		}
-		if err != nil {
+		if down, err := resumeWriter(ctx, e, w.ID); err != nil {
 			failures = append(failures, fmt.Errorf("restart %s after backup: %w", w.Name, err))
+			unknown = unknown || !down
 		}
 	}
 	if err := errors.Join(failures...); err != nil {
-		return err
+		if unknown {
+			return err
+		}
+		return writersDown{err}
 	}
 	return os.Remove(file)
+}
+
+// resumeWriter starts a container the pause stopped. One that no longer
+// exists, because a deploy replaced it or a removal took it away, is nothing
+// to restart. down says that the container is there and Docker won't start it.
+func resumeWriter(ctx context.Context, e quiesceEngine, id string) (down bool, err error) {
+	info, err := e.Inspect(ctx, id)
+	if docker.IsNotFound(err) {
+		return false, nil
+	}
+	if err != nil || info.Running {
+		return false, err
+	}
+	refused := e.Start(ctx, id)
+	if refused == nil {
+		return false, nil
+	}
+	// Docker answers "not found" for a network the container needs too, so
+	// only asking for the container itself says whether it is gone.
+	info, err = e.Inspect(ctx, id)
+	if docker.IsNotFound(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, errors.Join(refused, err)
+	}
+	if info.Running {
+		return false, nil
+	}
+	return true, refused
 }
 
 // withQuiescedWriters is one recoverable capture step. It never backs up live

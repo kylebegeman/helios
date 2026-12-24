@@ -34,8 +34,9 @@ type leftovers struct {
 	networks      []string
 	// dirs are what the machine keeps for it under the state directory.
 	dirs []string
-	// migrationFence is retained until the remaining app writers are removed.
-	migrationFence string
+	// records are the fence of a move and the pause of a backup. Both name
+	// containers, so they stay until the app's remaining ones are removed.
+	records []string
 	// credentials says whether the webhook secret or deploy key helios
 	// made for it are still among the integration credentials.
 	credentials bool
@@ -45,7 +46,7 @@ type leftovers struct {
 
 func (l *leftovers) empty() bool {
 	return len(l.secretNames) == 0 && l.secretVersion == 0 && len(l.containers) == 0 && len(l.images) == 0 &&
-		len(l.volumes) == 0 && len(l.networks) == 0 && len(l.dirs) == 0 && l.migrationFence == "" && !l.credentials
+		len(l.volumes) == 0 && len(l.networks) == 0 && len(l.dirs) == 0 && len(l.records) == 0 && !l.credentials
 }
 
 // summary names what was found, for a refusal.
@@ -66,7 +67,7 @@ func (l *leftovers) summary() string {
 	if len(l.networks) > 0 {
 		parts = append(parts, plural(len(l.networks), "network"))
 	}
-	if len(l.dirs) > 0 || l.migrationFence != "" || l.credentials {
+	if len(l.dirs) > 0 || len(l.records) > 0 || l.credentials {
 		parts = append(parts, "files the machine kept for it")
 	}
 	return strings.Join(parts, ", ")
@@ -199,11 +200,12 @@ func (r Remove) findLeftovers(ctx context.Context, app, stateDir string) (*lefto
 			return nil, err
 		}
 	}
-	fence := migrationFile(r.Store.Path(), app)
-	if _, err := os.Stat(fence); err == nil {
-		l.migrationFence = fence
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return nil, err
+	for _, record := range []string{migrationFile(r.Store.Path(), app), quiesceFile(r.Store.Path(), app)} {
+		if _, err := os.Stat(record); err == nil {
+			l.records = append(l.records, record)
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return nil, err
+		}
 	}
 	return l, nil
 }
@@ -372,9 +374,7 @@ func (l *leftovers) forgetStep(r Remove, stateDir string) kernel.Step {
 	if len(l.dirs) > 0 {
 		kept = append(kept, strings.Join(l.dirs, ", "))
 	}
-	if l.migrationFence != "" {
-		kept = append(kept, l.migrationFence)
-	}
+	kept = append(kept, l.records...)
 	if l.credentials {
 		kept = append(kept, "the webhook secret and deploy key made for it")
 	}

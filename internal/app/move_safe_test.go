@@ -88,7 +88,7 @@ func TestMoveFinalFenceIsDurableAcrossStartupAndNeverAutomaticallyResumes(t *tes
 	if err := EnforceMigrationFences(ctx, store.Path()); err != nil {
 		t.Fatal(err)
 	}
-	if err := RecoverBackupPauses(ctx, store.Path()); err != nil {
+	if err := RecoverBackupPauses(ctx, store.Path(), t.Logf); err != nil {
 		t.Fatal(err)
 	}
 	if c, _ := fake.Container("bedrock-site-web-r1"); c.Running || c.HostConfig.RestartPolicy.Name != "no" {

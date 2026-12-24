@@ -211,7 +211,7 @@ func Run(ctx context.Context, cfg Config, logw io.Writer) error {
 	if err := app.EnforceReleaseRestores(ctx, store); err != nil {
 		return fmt.Errorf("enforce release restore fences: %w", err)
 	}
-	if err := app.RecoverBackupPauses(ctx, store.Path()); err != nil {
+	if err := app.RecoverBackupPauses(ctx, store.Path(), logf); err != nil {
 		return fmt.Errorf("recover backup pauses: %w", err)
 	}
 	// Job runs the last daemon left open are taken up again or closed;
