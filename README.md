@@ -353,12 +353,13 @@ shouldn't.
 A route with `dns: direct` or `dns: proxied` gets its Cloudflare record from
 the deploy, which refuses a record that points at another machine; `helios
 dns point <host>` moves one on purpose. Retiring a route, or the app, removes
-its record, and the plan names it. A route that stays and only loses its `dns`
-keeps the record, which is yours to look after from then on. `helios dns`
-explains every host; `helios dns audit` finds records that point here with
-nothing routed, and `helios dns drop <host>` deletes one: only the A and AAAA
-records at exactly that name, only when each points at this machine, and only
-when no app here routes the host. A wildcard goes only when it is named itself.
+its record, and the plan names it. The record stays while a name that is still
+routed here is a CNAME to it. A route that stays and only loses its `dns` keeps
+the record, which is yours to look after from then on. `helios dns` explains
+every host; `helios dns audit` finds records that point here with nothing
+routed, and `helios dns drop <host>` deletes one: only the A and AAAA records at
+exactly that name, only when each points at this machine, and only when no app
+here routes the host. A wildcard goes only when it is named itself.
 
 An app is told who its visitor is in `X-Forwarded-For` and `X-Real-IP`: one
 address each, whatever the request claimed. Behind Cloudflare's proxy that
@@ -451,8 +452,9 @@ secrets, volumes, database and networks), names each one in the plan and
 removes them. A volume that another app here names stays, and so does an image
 that another app uses. The DNS records helios made for the app go with it if
 they still point at this machine, those of a deploy that failed among them,
-unless another app here routes the host. Then the record stays, and the plan
-names the app it stays for. The output gives the reason for each one it leaves.
+unless another app here routes the host or a name that is a CNAME to it. Then
+the record stays. The plan names an app that shares the host, and the output
+gives the reason for each record it leaves.
 
 Removing an app starts a 30-day waiting period for its backup bucket. After
 `--data`, those backups are the only way to restore the removed data, and the

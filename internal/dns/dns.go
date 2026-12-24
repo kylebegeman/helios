@@ -169,10 +169,12 @@ func (m *Manager) Ensure(ctx context.Context, app, host string, mode manifest.DN
 
 // Remove deletes the records helios made for an app on this machine: the
 // ones carrying its comment that still name this machine. A record that
-// has since been pointed elsewhere, by helios or by hand, stays. For each
-// address record it leaves at one of the hosts, stays says why.
-func (m *Manager) Remove(ctx context.Context, app string, hosts []string) (removed, stays []string, err error) {
+// has since been pointed elsewhere, by helios or by hand, stays. So does one
+// that a host in routes, which goes on being routed here, reaches through a
+// CNAME. For each address record it leaves at one of the hosts, stays says why.
+func (m *Manager) Remove(ctx context.Context, app string, hosts []string, routes []Route) (removed, stays []string, err error) {
 	mine := m.mine()
+	inZone := map[string][]cloudflare.Record{}
 	for _, host := range hosts {
 		z, err := m.zone(ctx, host)
 		if errors.Is(err, cloudflare.ErrNoZone) {
@@ -193,6 +195,15 @@ func (m *Manager) Remove(ctx context.Context, app string, hosts []string) (remov
 				}
 				continue
 			}
+			if _, read := inZone[z.ID]; !read {
+				if inZone[z.ID], err = m.CF.Records(ctx, z.ID, ""); err != nil {
+					return removed, stays, err
+				}
+			}
+			if cname, route, ok := leadsTo(host, inZone[z.ID], routes); ok {
+				stays = append(stays, fmt.Sprintf("%s's %s record stays: the CNAME %s leads to it, and %s routes %s", host, r.Type, cname, route.App, route.Host))
+				continue
+			}
 			if err := m.CF.Delete(ctx, z.ID, r.ID); err != nil {
 				return removed, stays, err
 			}
@@ -200,6 +211,54 @@ func (m *Manager) Remove(ctx context.Context, app string, hosts []string) (remov
 		}
 	}
 	return removed, stays, nil
+}
+
+// leadsTo finds the first of routes whose host reaches a name through a zone's
+// CNAME records, directly or by way of others, and the CNAME it starts from:
+// the host's own, or a wildcard that covers it.
+func leadsTo(name string, records []cloudflare.Record, routes []Route) (cname string, route Route, ok bool) {
+	plain := func(s string) string { return strings.ToLower(strings.TrimSuffix(s, ".")) }
+	// Where the record at each name leads: nowhere further, for an address.
+	leads := map[string]string{}
+	for _, r := range records {
+		switch _, seen := leads[plain(r.Name)]; {
+		case r.Type == "CNAME":
+			leads[plain(r.Name)] = plain(r.Content)
+		case (r.Type == "A" || r.Type == "AAAA") && !seen:
+			leads[plain(r.Name)] = ""
+		}
+	}
+	// A host with a record of its own doesn't come under a wildcard, and the
+	// closest wildcard answers for one without.
+	next := func(host string) (at, to string) {
+		for _, at := range namesFor(host) {
+			if to, exists := leads[at]; exists {
+				return at, to
+			}
+		}
+		return "", ""
+	}
+	for _, r := range routes {
+		cname, to := next(r.Host)
+		// CNAMEs can lead round in a circle.
+		for passed := map[string]bool{}; to != "" && !passed[to]; _, to = next(to) {
+			if to == name {
+				return cname, r, true
+			}
+			passed[to] = true
+		}
+	}
+	return "", Route{}, false
+}
+
+// namesFor lists the names whose record can answer for a host: its own, and
+// then every wildcard over it, the closest first.
+func namesFor(host string) []string {
+	names := []string{host}
+	for _, parent, more := strings.Cut(host, "."); more; _, parent, more = strings.Cut(parent, ".") {
+		names = append(names, "*."+parent)
+	}
+	return names
 }
 
 // notOurs says why a record is not Remove's to delete. A record that says

@@ -43,7 +43,7 @@ func TestRecordsAreMadeKeptUpdatedAndRemoved(t *testing.T) {
 	}
 	// Someone's hand-made record for another host stays untouched.
 	fake.Seed(cloudflaretest.Record{Type: "A", Name: "www.begam.in", Content: "203.0.113.9"})
-	removed, _, err := m.Remove(ctx, "begamin", []string{"api.lane.begam.in", "www.begam.in"})
+	removed, _, err := m.Remove(ctx, "begamin", []string{"api.lane.begam.in", "www.begam.in"}, nil)
 	if err != nil || strings.Join(removed, ",") != "api.lane.begam.in" {
 		t.Fatalf("removed %v %v", removed, err)
 	}
@@ -61,7 +61,7 @@ func TestARecordElsewhereIsNeverTakenSilently(t *testing.T) {
 		t.Fatalf("%v", err)
 	}
 	// The other machine's record must not be removed by this machine.
-	if removed, _, _ := m.Remove(ctx, "dragon-writer", []string{"dragonwriter.begam.in"}); len(removed) != 0 {
+	if removed, _, _ := m.Remove(ctx, "dragon-writer", []string{"dragonwriter.begam.in"}, nil); len(removed) != 0 {
 		t.Fatal("removed another machine's record")
 	}
 	out, err := m.Ensure(ctx, "dragon-writer", "dragonwriter.begam.in", manifest.DNSDirect, true)
@@ -158,7 +158,7 @@ func TestARecordPointedElsewhereByHandStaysWhenTheAppLeaves(t *testing.T) {
 	m, fake := setup(t)
 	// helios's own comment is still on it, but someone moved it since.
 	fake.Seed(cloudflaretest.Record{Type: "A", Name: "site.begam.in", Content: "203.0.113.9", Comment: "bedrock: site on bedrock-lane"})
-	removed, _, err := m.Remove(ctx, "site", []string{"site.begam.in"})
+	removed, _, err := m.Remove(ctx, "site", []string{"site.begam.in"}, nil)
 	if err != nil || len(removed) != 0 {
 		t.Fatalf("removed %v %v", removed, err)
 	}
@@ -287,7 +287,7 @@ func TestRemoveSaysWhyItLeavesARecord(t *testing.T) {
 				test.record.Name = host
 				fake.Seed(test.record)
 			}
-			removed, stays, err := m.Remove(context.Background(), "site", []string{host})
+			removed, stays, err := m.Remove(context.Background(), "site", []string{host}, nil)
 			if err != nil || strings.Join(stays, "\n") != test.says {
 				t.Errorf("stays %q, %v; want %q", stays, err, test.says)
 			}

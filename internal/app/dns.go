@@ -156,6 +156,12 @@ func pruneRecords(ctx context.Context, store *state.Store, sec *secrets.Store, a
 	if err != nil {
 		return err
 	}
+	// The app is still here, and a name it keeps can lead to one it drops.
+	for _, host := range active.Hosts() {
+		if _, shared := keepers[host]; !shared {
+			keepers[host] = hostKeeper{app: app}
+		}
+	}
 	removed, err := removeUnroutedRecords(ctx, mgr, app, dropped, keepers, out)
 	for _, host := range removed {
 		fmt.Fprintf(out, "%s's record removed; %s no longer routes it\n", host, app)
@@ -190,7 +196,7 @@ func retireNote(ctx context.Context, store *state.Store, sec *secrets.Store, m *
 	if _, err := integration.LoadCloudflare(sec); err != nil {
 		change += fmt.Sprintf("and any DNS record helios made there stays: %v", err)
 	} else {
-		change += "so any DNS record helios made there goes if it still points at this machine"
+		change += "so any DNS record helios made there goes, if it still points at this machine and no name routed here leads to it"
 	}
 	return notes(change, staying), nil
 }
@@ -260,7 +266,8 @@ func hostKeepers(ctx context.Context, store *state.Store, app string, going map[
 // A hostname can serve several apps at different paths. Transfer a shared
 // managed record to a remaining app instead of deleting its route out from
 // under it; the final app can then remove the record by its ownership marker.
-// Every record that stays gets a line that says why.
+// A record that a keeper's own name leads to stays as well, since that name
+// would no longer resolve. Every record that stays gets a line that says why.
 func removeUnroutedRecords(ctx context.Context, mgr *dns.Manager, app string, hosts []string, keepers map[string]hostKeeper, out io.Writer) ([]string, error) {
 	var dropped []string
 	for _, host := range hosts {
@@ -280,7 +287,13 @@ func removeUnroutedRecords(ctx context.Context, mgr *dns.Manager, app string, ho
 			fmt.Fprintf(out, "%s's record stays: %s still routes it\n", host, remaining.app)
 		}
 	}
-	removed, stays, err := mgr.Remove(ctx, app, dropped)
+	var routes []dns.Route
+	for _, host := range sortedKeys(keepers) {
+		if keeper := keepers[host]; !keeper.going {
+			routes = append(routes, dns.Route{App: keeper.app, Host: host, Mode: keeper.mode})
+		}
+	}
+	removed, stays, err := mgr.Remove(ctx, app, dropped, routes)
 	for _, line := range stays {
 		fmt.Fprintln(out, line)
 	}

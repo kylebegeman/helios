@@ -169,7 +169,7 @@ func TestARemovalPlanSaysWhichRecordsStay(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		const change = "remove the DNS records helios keeps for the app: own.example.com, shared.example.com; one stays if another app here routes its host, or if it no longer points at this machine"
+		const change = "remove the DNS records helios keeps for the app: own.example.com, shared.example.com; one stays if another app here routes its host or a name that leads to it, or if it no longer points at this machine"
 		if got := p.Steps[1]; got.Name != "dns" || got.Change != change || got.Note != note {
 			t.Fatalf("the plan says %s: %q (%q)\nwant %q (%q)", got.Name, got.Change, got.Note, change, note)
 		}
@@ -346,7 +346,7 @@ func TestADeployKeepsTheRecordOfAHostItStillRoutes(t *testing.T) {
 		t.Fatal(err)
 	}
 	retire := plan.Steps[len(plan.Steps)-1]
-	const note = "site no longer routes old.example.com, tried.example.com, so any DNS record helios made there goes if it still points at this machine; shared.example.com stays, api still routes it"
+	const note = "site no longer routes old.example.com, tried.example.com, so any DNS record helios made there goes, if it still points at this machine and no name routed here leads to it; shared.example.com stays, api still routes it"
 	if retire.Name != "retire" || retire.Change != "stop the revision this one replaces" || retire.Note != note {
 		t.Errorf("the plan says %s: %q (%q)\nwant the note %q", retire.Name, retire.Change, retire.Note, note)
 	}
@@ -487,4 +487,124 @@ func TestARemovalPlanSaysThatRecordsStayWithoutTheIntegration(t *testing.T) {
 	if plan.Steps[1].Note != "every record stays: "+why || out.String() != "records for [blog.example.com] stay: "+why+"\n" {
 		t.Errorf("the plan notes %q, the step says %q", plan.Steps[1].Note, out.String())
 	}
+}
+
+// A route without dns: has its record kept by hand, and that can be a CNAME to
+// a host whose record helios keeps for another app. A deploy only asks what a
+// name resolves to and takes it, so whoever leaves has to look.
+func TestARecordStaysWhileARoutedNameLeadsToIt(t *testing.T) {
+	ctx := context.Background()
+	docs := serving(t, "docs", manifest.Route{Host: "docs.example.com"})
+	preview := serving(t, "api-pr-nav", manifest.Route{Host: "nav.api.pr.example.com"})
+	const www = "www.example.com"
+	stays := func(cname, app, host string) string {
+		return www + "'s A record stays: the CNAME " + cname + " leads to it, and " + app + " routes " + host
+	}
+	for name, test := range map[string]struct {
+		cnames map[string]string
+		more   []cloudflaretest.Record
+		others []*manifest.Manifest
+		says   string
+	}{
+		"straight": {
+			cnames: map[string]string{"docs.example.com": www}, others: []*manifest.Manifest{docs},
+			says: stays("docs.example.com", "docs", "docs.example.com"),
+		},
+		"through other names": {
+			cnames: map[string]string{"docs.example.com": "pages.example.com", "pages.example.com": "cdn.example.com", "cdn.example.com": www}, others: []*manifest.Manifest{docs},
+			says: stays("docs.example.com", "docs", "docs.example.com"),
+		},
+		"by a wildcard over it": {
+			cnames: map[string]string{"*.pr.example.com": www}, others: []*manifest.Manifest{preview},
+			says: stays("*.pr.example.com", "api-pr-nav", "nav.api.pr.example.com"),
+		},
+		"through a name that a wildcard covers": {
+			cnames: map[string]string{"docs.example.com": "docs.pr.example.com", "*.pr.example.com": www}, others: []*manifest.Manifest{docs},
+			says: stays("docs.example.com", "docs", "docs.example.com"),
+		},
+		"by the wildcard, past a mail record": {
+			cnames: map[string]string{"*.pr.example.com": www}, others: []*manifest.Manifest{preview},
+			more: []cloudflaretest.Record{{Type: "TXT", Name: "nav.api.pr.example.com", Content: "v=spf1 -all"}},
+			says: stays("*.pr.example.com", "api-pr-nav", "nav.api.pr.example.com"),
+		},
+		"the name has a record of its own": {
+			cnames: map[string]string{"*.pr.example.com": www}, others: []*manifest.Manifest{preview},
+			more: []cloudflaretest.Record{madeFor("api-pr-nav", "nav.api.pr.example.com")},
+		},
+		"a closer wildcard has the name": {
+			cnames: map[string]string{"*.pr.example.com": www}, others: []*manifest.Manifest{preview},
+			more: []cloudflaretest.Record{{Type: "A", Name: "*.api.pr.example.com", Content: thisMachine}},
+		},
+		"nobody routes the name": {
+			cnames: map[string]string{"old.example.com": www, "*.old.example.com": www}, others: []*manifest.Manifest{docs, preview},
+		},
+		"it leads elsewhere": {
+			cnames: map[string]string{"docs.example.com": "docs.example.net", "*.pr.example.com": "pages.example.com", "pages.example.com": "docs.example.com"}, others: []*manifest.Manifest{docs, preview},
+		},
+		"it leads nowhere": {
+			cnames: map[string]string{"docs.example.com": "pages.example.com", "pages.example.com": "docs.example.com"}, others: []*manifest.Manifest{docs},
+		},
+	} {
+		for _, deploy := range []bool{false, true} {
+			t.Run(name+map[bool]string{false: ", the app is removed", true: ", a deploy drops the host"}[deploy], func(t *testing.T) {
+				store, sec := releaseTestStore(t), newSecrets(t)
+				fake := cloudflareStandIn(t, sec)
+				fake.Seed(madeFor("site", www))
+				for name, to := range test.cnames {
+					fake.Seed(cloudflaretest.Record{Type: "CNAME", Name: name, Content: to})
+				}
+				for _, r := range test.more {
+					fake.Seed(r)
+				}
+				for _, m := range test.others {
+					saveActive(t, store, m)
+				}
+				site := serving(t, "site", manifest.Route{Host: www, DNS: manifest.DNSDirect})
+				var out strings.Builder
+				said := www + "'s record removed"
+				if deploy {
+					said += "; site no longer routes it"
+					releaseTestRevision(t, store, site, "20260920-110000", state.RevisionPrevious, time.Now().Add(-time.Hour))
+					saveActive(t, store, serving(t, "site", manifest.Route{Host: "site.example.com"}))
+					if err := pruneRecords(ctx, store, sec, "site", []string{thisMachine}, &out); err != nil {
+						t.Fatal(err)
+					}
+				} else {
+					saveActive(t, store, site)
+					plan, err := Remove{Store: store, Secrets: sec, StateDir: t.TempDir(), Addresses: machineAddresses}.Plan(ctx, json.RawMessage(`{"app":"site"}`))
+					if err != nil {
+						t.Fatal(err)
+					}
+					if err := plan.Steps[1].Apply(ctx, &out); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if test.says != "" {
+					said = test.says
+				}
+				if out.String() != said+"\n" {
+					t.Errorf("the step says %q, want %q", out.String(), said)
+				}
+				if kept := strings.Contains(recordNames(fake), www); kept != (test.says != "") {
+					t.Errorf("%s's record is there: %t; the zone holds %s", www, kept, recordNames(fake))
+				}
+			})
+		}
+	}
+	// An app can drop the host that another of its own names leads to.
+	t.Run("the app's own name leads to a host it drops", func(t *testing.T) {
+		store, sec := releaseTestStore(t), newSecrets(t)
+		fake := cloudflareStandIn(t, sec)
+		fake.Seed(madeFor("site", www))
+		fake.Seed(cloudflaretest.Record{Type: "CNAME", Name: "example.com", Content: www})
+		releaseTestRevision(t, store, serving(t, "site", manifest.Route{Host: www, DNS: manifest.DNSDirect}, manifest.Route{Host: "example.com"}), "20260920-110000", state.RevisionPrevious, time.Now().Add(-time.Hour))
+		saveActive(t, store, serving(t, "site", manifest.Route{Host: "example.com"}))
+		var out strings.Builder
+		if err := pruneRecords(ctx, store, sec, "site", []string{thisMachine}, &out); err != nil {
+			t.Fatal(err)
+		}
+		if want := stays("example.com", "site", "example.com") + "\n"; out.String() != want || recordNames(fake) != "example.com "+www {
+			t.Errorf("the step says %q, want %q; the zone holds %s", out.String(), want, recordNames(fake))
+		}
+	})
 }

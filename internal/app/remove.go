@@ -484,7 +484,7 @@ func recordsOf(hosts []string) string {
 	if len(hosts) == 0 {
 		return " (none)"
 	}
-	return ": " + strings.Join(hosts, ", ") + "; one stays if another app here routes its host, or if it no longer points at this machine"
+	return ": " + strings.Join(hosts, ", ") + "; one stays if another app here routes its host or a name that leads to it, or if it no longer points at this machine"
 }
 
 // recordsNote says which of those records stay, because another app here

@@ -481,8 +481,9 @@ whatever it left behind: its sealed secrets, volumes, database and networks.
 
 The DNS records helios made for the app go with it if they still point at
 this machine, those of a deploy that failed among them, unless another app
-here routes the host. Then the record stays, and the plan names the app it
-stays for. The output gives the reason for each one it leaves.
+here routes the host or a name that is a CNAME to it. Then the record stays.
+The plan names an app that shares the host, and the output gives the reason
+for each record it leaves.
 
 Removing an app starts a 30-day waiting period for its backup bucket. After
 --data, the backups in it are the only way to restore the removed data, and
