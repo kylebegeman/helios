@@ -450,8 +450,9 @@ app that is no longer on the machine finds what it left behind (its sealed
 secrets, volumes, database and networks), names each one in the plan and
 removes them. A volume that another app here names stays, and so does an image
 that another app uses. The DNS records helios made for the app go with it if
-they still point at this machine, unless another app here routes the host.
-Then the record stays, and the plan names the app it stays for.
+they still point at this machine, those of a deploy that failed among them,
+unless another app here routes the host. Then the record stays, and the plan
+names the app it stays for.
 
 Removing an app starts a 30-day waiting period for its backup bucket. After
 `--data`, those backups are the only way to restore the removed data, and the

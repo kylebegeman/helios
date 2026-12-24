@@ -57,8 +57,15 @@ type removal struct {
 	r        Remove
 	in       RemoveInput
 	revs     []state.Revision
-	m        manifest.Manifest
 	stateDir string
+	// hosts are the ones whose records helios keeps for the app, in any of
+	// its revisions on record.
+	hosts []string
+	// unread names the revisions whose hosts can't be told, because their
+	// manifests don't parse.
+	unread []string
+	// preview says whether every revision was a preview's.
+	preview bool
 	// keepers says which other app still routes a host of this one.
 	keepers map[string]hostKeeper
 	// secrets says whether the app's sealed secrets go too.
@@ -89,20 +96,41 @@ func (r Remove) Plan(ctx context.Context, raw json.RawMessage) (*kernel.Plan, er
 		// Removed before, without its data: what it left can still go.
 		return r.planLeftovers(ctx, in, stateDir)
 	}
-	// The active revision's manifest says what the app keeps; failing
-	// that, the newest one's. One that doesn't parse would leave records
-	// and volumes behind unseen, so it stops the remove instead.
-	described := revs[0]
+	x := &removal{r: r, in: in, revs: revs, stateDir: stateDir}
+	// Every revision on record is part of the app. A later manifest can drop a
+	// host or a volume, and a candidate that failed can have added one. Which
+	// of them is active says nothing here: the first step changes that, and
+	// the plan has to come out the same when the rest is resumed.
+	hosts, volumes := map[string]bool{}, map[string]bool{}
+	previews := 0
 	for _, rev := range revs {
-		if rev.Status == state.RevisionActive {
-			described = rev
+		var m manifest.Manifest
+		if err := json.Unmarshal(rev.Manifest, &m); err != nil {
+			// Its data must not be left behind unseen, nor what runs now be
+			// guessed at. A damaged manifest from the app's past is no reason
+			// to keep the app: the plan says what can't be told from it.
+			if in.Data || rev.Status == state.RevisionActive {
+				return nil, fmt.Errorf("revision %s of %s: its manifest doesn't parse: %w", rev.ID, in.App, err)
+			}
+			x.unread = append(x.unread, rev.ID)
+			continue
+		}
+		if in.Data && m.App != in.App {
+			return nil, fmt.Errorf("revision %s of %s has a manifest for %s; refusing data removal", rev.ID, in.App, m.App)
+		}
+		for host := range m.ManagedHosts() {
+			hosts[host] = true
+		}
+		for _, volume := range dockerVolumes(in.App, &m) {
+			volumes[volume] = true
+		}
+		if m.Preview != nil {
+			previews++
 		}
 	}
-	x := &removal{r: r, in: in, revs: revs, stateDir: stateDir}
-	if err := json.Unmarshal(described.Manifest, &x.m); err != nil {
-		return nil, fmt.Errorf("revision %s of %s: its manifest doesn't parse: %w", described.ID, in.App, err)
-	}
-	if len(x.m.ManagedHosts()) > 0 {
+	x.hosts = sortedKeys(hosts)
+	x.preview = previews > 0 && previews+len(x.unread) == len(revs)
+	if len(x.hosts) > 0 {
 		if x.keepers, err = hostKeepers(ctx, r.Store, in.App); err != nil {
 			return nil, err
 		}
@@ -116,34 +144,19 @@ func (r Remove) Plan(ctx context.Context, raw json.RawMessage) (*kernel.Plan, er
 	plan := &kernel.Plan{Target: in.App, Recovery: kernel.Resume}
 	plan.Steps = append(plan.Steps, x.unrouteStep(), x.dnsStep(), x.containersStep())
 	if in.Data {
-		// A later manifest can drop a volume, and a failed candidate can add
-		// one. Every recorded revision remains part of this app's data.
-		names := map[string]bool{}
-		for _, rev := range revs {
-			var stored manifest.Manifest
-			if err := json.Unmarshal(rev.Manifest, &stored); err != nil {
-				return nil, fmt.Errorf("revision %s of %s: its manifest doesn't parse: %w", rev.ID, in.App, err)
-			}
-			if stored.App != in.App {
-				return nil, fmt.Errorf("revision %s of %s has a manifest for %s; refusing data removal", rev.ID, in.App, stored.App)
-			}
-			for _, volume := range dockerVolumes(in.App, &stored) {
-				names[volume] = true
-			}
-		}
 		theirs, err := volumesOfOthers(ctx, r.Store, in.App)
 		if err != nil {
 			return nil, err
 		}
-		if clashes := sharedVolumes(in.App, sortedKeys(names), theirs); len(clashes) > 0 {
+		if clashes := sharedVolumes(in.App, sortedKeys(volumes), theirs); len(clashes) > 0 {
 			return nil, fmt.Errorf("removing %[1]s's data would take another app's: %[2]s; run helios remove %[1]s first, then helios remove %[1]s --data, which clears what %[1]s left and leaves such a volume to the other app", in.App, strings.Join(clashes, "; "))
 		}
 		// A database can be left from before the revisions on record. Its
 		// volume goes too, unless it is one that another app names.
 		if database := docker.VolumeName(in.App, postgresWorkload); theirs[database] == "" {
-			names[database] = true
+			volumes[database] = true
 		}
-		x.volumes = sortedKeys(names)
+		x.volumes = sortedKeys(volumes)
 		plan.Steps = append(plan.Steps, x.dataStep())
 	}
 	plan.Steps = append(plan.Steps, x.forgetStep())
@@ -210,11 +223,10 @@ func (x *removal) unrouteStep() kernel.Step {
 
 func (x *removal) dnsStep() kernel.Step {
 	return kernel.Step{
-		Name: "dns", Change: "remove the DNS records helios keeps for the app" + recordsOf(x.m),
-		Note: recordsNote(x.m, x.keepers),
+		Name: "dns", Change: "remove the DNS records helios keeps for the app" + recordsOf(x.hosts),
+		Note: x.recordsNote(),
 		Apply: func(ctx context.Context, out io.Writer) error {
-			managed := x.m.ManagedHosts()
-			if len(managed) == 0 {
+			if len(x.hosts) == 0 {
 				fmt.Fprintln(out, "the app keeps no records")
 				return nil
 			}
@@ -224,10 +236,10 @@ func (x *removal) dnsStep() kernel.Step {
 			}
 			mgr, err := DNSManager(x.r.Secrets, addrs)
 			if err != nil {
-				fmt.Fprintf(out, "records for %v stay: %v\n", sortedKeys(managed), err)
+				fmt.Fprintf(out, "records for %v stay: %v\n", x.hosts, err)
 				return nil
 			}
-			removed, err := removeUnroutedRecords(ctx, x.r.Store, mgr, x.in.App, sortedKeys(managed), out)
+			removed, err := removeUnroutedRecords(ctx, x.r.Store, mgr, x.in.App, x.hosts, out)
 			if err != nil {
 				return err
 			}
@@ -314,7 +326,7 @@ func imagesOf(ctx context.Context, e *docker.Engine, store *state.Store, app str
 
 // removeContainer stops and removes one of the app's containers, giving
 // its data services a minute to write everything out and a workload the
-// grace its manifest asks for.
+// grace its own revision's manifest asks for.
 func (x *removal) removeContainer(ctx context.Context, e *docker.Engine, c docker.Info, out io.Writer) error {
 	workload := c.Labels[docker.LabelWorkload]
 	if workload == postgresWorkload || workload == objectsWorkload {
@@ -329,8 +341,8 @@ func (x *removal) removeContainer(ctx context.Context, e *docker.Engine, c docke
 		return nil
 	}
 	grace := 10 * time.Second
-	if w, ok := x.m.Workloads[workload]; ok {
-		grace = w.GraceOr(grace)
+	if i := slices.IndexFunc(x.revs, func(rev state.Revision) bool { return rev.ID == c.Labels[docker.LabelRevision] }); i >= 0 {
+		grace = graceOf(&x.revs[i], workload)
 	}
 	if err := e.Remove(ctx, c.Name, grace); err != nil {
 		return err
@@ -373,7 +385,7 @@ const withoutSecrets = "no backup of the app can be restored without them, and o
 func (x *removal) forgetStep() kernel.Step {
 	change := "remove the app's network and forget it"
 	switch {
-	case x.secrets && x.m.Preview != nil:
+	case x.secrets && x.preview:
 		change += ", and the secrets it was given as a preview"
 	case x.secrets:
 		change += ", and its sealed secrets (" + withoutSecrets + ")"
@@ -463,18 +475,21 @@ func forgetApp(ctx context.Context, store *state.Store, sec *secrets.Store, stat
 
 // recordsOf names the hosts whose records helios keeps for the app, and when
 // one of them is left alone.
-func recordsOf(m manifest.Manifest) string {
-	managed := m.ManagedHosts()
-	if len(managed) == 0 {
+func recordsOf(hosts []string) string {
+	if len(hosts) == 0 {
 		return " (none)"
 	}
-	return ": " + strings.Join(sortedKeys(managed), ", ") + "; one stays if another app here routes its host, or if it no longer points at this machine"
+	return ": " + strings.Join(hosts, ", ") + "; one stays if another app here routes its host, or if it no longer points at this machine"
 }
 
 // recordsNote says which of those records stay, because another app here
 // routes the host now. It is a note and not the change: a neighbour can come
 // or go while a removal waits to be resumed, and the step looks again.
-func recordsNote(m manifest.Manifest, keepers map[string]hostKeeper) string {
-	_, staying := recordsStaying(sortedKeys(m.ManagedHosts()), keepers)
-	return staying
+func (x *removal) recordsNote() string {
+	_, staying := recordsStaying(x.hosts, x.keepers)
+	unread := ""
+	if len(x.unread) > 0 {
+		unread = fmt.Sprintf("the manifest of revision %s doesn't parse, so a record that no other revision asked for stays", strings.Join(x.unread, ", "))
+	}
+	return notes(staying, unread)
 }

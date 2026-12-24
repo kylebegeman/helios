@@ -123,7 +123,7 @@ func TestDNSCleanupPreservesSharedHostsUntilTheLastAppLeaves(t *testing.T) {
 				t.Fatal(err)
 			}
 			removeRecords := func(app string) error {
-				return (&removal{r: Remove{Store: store, Secrets: sec, Addresses: func(context.Context) []string { return []string{here} }}, in: RemoveInput{App: app}, m: *owner}).dnsStep().Apply(ctx, io.Discard)
+				return (&removal{r: Remove{Store: store, Secrets: sec, Addresses: func(context.Context) []string { return []string{here} }}, in: RemoveInput{App: app}, hosts: owner.Hosts()}).dnsStep().Apply(ctx, io.Discard)
 			}
 			var err error
 			if retire {
