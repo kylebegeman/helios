@@ -356,11 +356,12 @@ the deploy, which refuses a record that points at another machine; `helios
 dns point <host>` moves one on purpose. Retiring a route, or the app, removes
 its record, and the plan names it. The record stays while a name that is still
 routed here is a CNAME to it. A route that stays and only loses its `dns` keeps
-the record, which is yours to look after from then on. `helios dns` explains
-every host; `helios dns audit` finds records that point here with nothing
-routed, and `helios dns drop <host>` deletes one: only the A and AAAA records at
-exactly that name, only when each points at this machine, and only when no app
-here routes the host. A wildcard goes only when it is named itself.
+the record, which is yours to look after from then on: it doesn't go with the
+route or the app any more. `helios dns` explains every host; `helios dns audit`
+finds records that point here with nothing routed, and `helios dns drop <host>`
+deletes one: only the A and AAAA records at exactly that name, only when each
+points at this machine, and only when no app here routes the host. A wildcard
+goes only when it is named itself.
 
 An app is told who its visitor is in `X-Forwarded-For` and `X-Real-IP`: one
 address each, whatever the request claimed. Behind Cloudflare's proxy that

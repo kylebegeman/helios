@@ -14,6 +14,7 @@ import (
 
 	"github.com/kylebegeman/helios/internal/cloudflare/cloudflaretest"
 	"github.com/kylebegeman/helios/internal/dns"
+	"github.com/kylebegeman/helios/internal/docker/dockertest"
 	"github.com/kylebegeman/helios/internal/integration"
 	"github.com/kylebegeman/helios/internal/kernel"
 	"github.com/kylebegeman/helios/internal/manifest"
@@ -375,6 +376,118 @@ func TestADeployKeepsTheRecordOfAHostItStillRoutes(t *testing.T) {
 	}
 	if strings.Contains(out.String(), "live.example.com") {
 		t.Errorf("the deploy says something became of the live record:\n%s", out.String())
+	}
+}
+
+// wentLive records revisions of an app the way deploys leave them that went live
+// one after the other.
+func wentLive(t *testing.T, store *state.Store, revisions ...*manifest.Manifest) {
+	t.Helper()
+	first := time.Now().Add(-time.Hour)
+	for i, m := range revisions {
+		id, at := fmt.Sprintf("r%d", i+1), first.Add(time.Duration(i)*time.Minute)
+		releaseTestRevision(t, store, m, id, state.RevisionFailed, at)
+		if err := store.Activate(context.Background(), m.App, id, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// The README promises that a record whose route lost its dns: is the person's
+// from then on. The revision that had helios keep it stays on record for a
+// while, and neither the app's removal nor a later deploy may go by that one.
+func TestARecordHandedToAPersonIsTheirs(t *testing.T) {
+	ctx := context.Background()
+	const host = "live.example.com"
+	keeps := serving(t, "site", manifest.Route{Host: host, DNS: manifest.DNSDirect})
+	byHand := serving(t, "site", manifest.Route{Host: host})
+	moved := serving(t, "site", manifest.Route{Host: "new.example.com"})
+	const yours = host + "'s record stays: site routes it without dns:, so it is yours to look after"
+	for name, test := range map[string]struct {
+		lived      []*manifest.Manifest
+		rolledBack bool
+		failed     *manifest.Manifest
+		// theirs says that the record is a person's, and says what a removal
+		// tells about it.
+		theirs bool
+		says   string
+	}{
+		"its route lost its dns:":                 {lived: []*manifest.Manifest{keeps, byHand}, theirs: true, says: yours},
+		"the route went after that":               {lived: []*manifest.Manifest{keeps, byHand, moved}, theirs: true},
+		"a failed deploy asked for it":            {lived: []*manifest.Manifest{byHand}, failed: keeps, theirs: true, says: yours},
+		"a rollback brought the dns: back":        {lived: []*manifest.Manifest{keeps, byHand}, rolledBack: true},
+		"a deploy brought the dns: back":          {lived: []*manifest.Manifest{keeps, byHand, keeps}},
+		"a failed deploy would have handed it on": {lived: []*manifest.Manifest{keeps}, failed: byHand},
+	} {
+		arrange := func(t *testing.T) (Remove, *cloudflaretest.Server) {
+			t.Helper()
+			dockertest.New(t)
+			store, sec := releaseTestStore(t), newSecrets(t)
+			fake := cloudflareStandIn(t, sec)
+			fake.Seed(madeFor("site", host))
+			wentLive(t, store, test.lived...)
+			if test.rolledBack {
+				if err := store.Activate(ctx, "site", "r1", time.Now()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if test.failed != nil {
+				releaseTestRevision(t, store, test.failed, "r-failed", state.RevisionFailed, time.Now())
+			}
+			return Remove{Store: store, Secrets: sec, StateDir: t.TempDir(), Addresses: machineAddresses}, fake
+		}
+		left := func(t *testing.T, fake *cloudflaretest.Server, by string) {
+			t.Helper()
+			if there := recordNames(fake) == host; there != test.theirs {
+				t.Errorf("after %s the record is there: %t, want %t", by, there, test.theirs)
+			}
+		}
+		t.Run(name+", the app is removed", func(t *testing.T) {
+			r, fake := arrange(t)
+			plan, err := planRemoval(r, "site")
+			if err != nil {
+				t.Fatal(err)
+			}
+			step := plan.Steps[1]
+			if named := strings.Contains(step.Change, host); named == test.theirs || step.Note != test.says {
+				t.Errorf("the plan says %q (%q), want the note %q", step.Change, step.Note, test.says)
+			}
+			var out strings.Builder
+			if err := step.Apply(ctx, &out); err != nil {
+				t.Fatal(err)
+			}
+			if test.says != "" && out.String() != test.says+"\n" {
+				t.Errorf("the step says %q, want %q", out.String(), test.says)
+			}
+			left(t, fake, "the removal")
+		})
+		// The first step takes the live revision off, and the plan has to be the
+		// same without it.
+		t.Run(name+", its removal is interrupted", func(t *testing.T) {
+			r, fake := arrange(t)
+			if op := interruptRemoval(t, r, RemoveInput{App: "site"}, 1, func() {}); op.Status != state.Succeeded {
+				t.Fatalf("the interrupted removal ended %s: %s", op.Status, op.Error)
+			}
+			left(t, fake, "the removal")
+		})
+		t.Run(name+", a deploy drops the route", func(t *testing.T) {
+			r, fake := arrange(t)
+			note, err := retireNote(ctx, r.Store, r.Secrets, moved)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if named := strings.Contains(note, host); named == test.theirs {
+				t.Errorf("the plan of the deploy says %q", note)
+			}
+			releaseTestRevision(t, r.Store, moved, "r-next", state.RevisionFailed, time.Now())
+			if err := r.Store.Activate(ctx, "site", "r-next", time.Now()); err != nil {
+				t.Fatal(err)
+			}
+			if err := pruneRecords(ctx, r.Store, r.Secrets, "site", []string{thisMachine}, io.Discard); err != nil {
+				t.Fatal(err)
+			}
+			left(t, fake, "the deploy")
+		})
 	}
 }
 

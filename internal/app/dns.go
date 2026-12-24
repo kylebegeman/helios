@@ -43,15 +43,6 @@ func errNoCloudflare(app string, err error) error {
 	return fmt.Errorf("%s's routes ask helios to keep their DNS records (dns: direct or proxied), but %w", app, err)
 }
 
-// managedHostsOf reads a revision's managed hosts.
-func managedHostsOf(rev state.Revision) map[string]manifest.DNSMode {
-	var m manifest.Manifest
-	if err := json.Unmarshal(rev.Manifest, &m); err != nil {
-		return nil
-	}
-	return m.ManagedHosts()
-}
-
 // keepRecords makes the records a manifest asks for and waits until every
 // host points here. A record that points at another machine stops the
 // deploy: moving a name is `helios dns point`, never a side effect.
@@ -109,21 +100,55 @@ func waitResolves(ctx context.Context, host string, addrs []string, patient bool
 	}
 }
 
-// droppedHosts are the hosts whose records an app's revisions had helios keep
+// keptHosts sorts out the hosts whose records an app's revisions had helios keep.
+// Whose a record is now goes by the last revision that served its host: one that
+// routes it without dns: handed the record to a person, who still reaches the
+// app or whatever came after it by that name. A revision that never went live
+// hands nothing over, and what it alone asked for is helios's to clean up. revs
+// come in the order they were live, the last one first.
+func keptHosts(revs []state.Revision) (kept, handedOver []string) {
+	asked, byHand := map[string]bool{}, map[string]bool{}
+	for _, rev := range revs {
+		var m manifest.Manifest
+		if err := json.Unmarshal(rev.Manifest, &m); err != nil {
+			continue
+		}
+		managed := m.ManagedHosts()
+		served := rev.Status != state.RevisionFailed && rev.Status != revisionStaged
+		for _, host := range m.Hosts() {
+			if managed[host].Managed() {
+				asked[host] = true
+			}
+			if _, decided := byHand[host]; served && !decided {
+				byHand[host] = !managed[host].Managed()
+			}
+		}
+	}
+	for _, host := range sortedKeys(asked) {
+		if byHand[host] {
+			handedOver = append(handedOver, host)
+		} else {
+			kept = append(kept, host)
+		}
+	}
+	return kept, handedOver
+}
+
+// droppedHosts are the hosts whose records helios keeps for an app's revisions
 // and that m doesn't route. A host m routes is not one of them when its route no
 // longer asks for the record: the record is a person's to keep then, and the app
 // is still reached by it.
 func droppedHosts(revs []state.Revision, m *manifest.Manifest) []string {
-	routed := m.Hosts()
-	dropped := map[string]bool{}
-	for _, r := range revs {
-		for host := range managedHostsOf(r) {
-			if !slices.Contains(routed, host) {
-				dropped[host] = true
-			}
-		}
+	// A rollback brings an older revision back, so age alone doesn't tell which
+	// one was live last.
+	last := func(rev state.Revision) int {
+		return slices.Index([]state.RevisionStatus{state.RevisionPrevious, state.RevisionActive}, rev.Status)
 	}
-	return sortedKeys(dropped)
+	revs = slices.Clone(revs)
+	slices.SortStableFunc(revs, func(a, b state.Revision) int { return last(b) - last(a) })
+	kept, _ := keptHosts(revs)
+	routed := m.Hosts()
+	return slices.DeleteFunc(kept, func(host string) bool { return slices.Contains(routed, host) })
 }
 
 // pruneRecords removes the records helios keeps for an app's hosts that

@@ -68,6 +68,9 @@ type removal struct {
 	// hosts are the ones whose records helios keeps for the app, in any of
 	// its revisions on record.
 	hosts []string
+	// handedOver are the live hosts whose records it kept until their routes
+	// lost their dns:.
+	handedOver []string
 	// unread names the revisions whose hosts can't be told, because their
 	// manifests don't parse.
 	unread []string
@@ -111,7 +114,7 @@ func (r Remove) Plan(ctx context.Context, raw json.RawMessage) (*kernel.Plan, er
 	// host or a volume, and a candidate that failed can have added one. Which
 	// of them is active says nothing here: the first step changes that, and
 	// the plan has to come out the same when the rest is resumed.
-	hosts, volumes := map[string]bool{}, map[string]bool{}
+	volumes := map[string]bool{}
 	previews := 0
 	var active *manifest.Manifest
 	for _, rev := range revs {
@@ -131,9 +134,6 @@ func (r Remove) Plan(ctx context.Context, raw json.RawMessage) (*kernel.Plan, er
 		}
 		if rev.Status == state.RevisionActive {
 			active = &m
-		}
-		for host := range m.ManagedHosts() {
-			hosts[host] = true
 		}
 		for _, volume := range dockerVolumes(in.App, &m) {
 			volumes[volume] = true
@@ -160,7 +160,11 @@ func (r Remove) Plan(ctx context.Context, raw json.RawMessage) (*kernel.Plan, er
 			x.missed = notes(x.missed, r.usesNote(in.App, active, others))
 		}
 	}
-	x.hosts = sortedKeys(hosts)
+	live, err := liveRevision(ctx, r.Store, in.App, revs)
+	if err != nil {
+		return nil, err
+	}
+	x.sortHosts(live)
 	x.preview = previews > 0 && previews+len(x.unread) == len(revs)
 	if len(x.hosts) > 0 {
 		if x.keepers, err = hostKeepers(ctx, r.Store, in.App, r.with); err != nil {
@@ -213,6 +217,42 @@ func (r Remove) Plan(ctx context.Context, raw json.RawMessage) (*kernel.Plan, er
 		}
 	}
 	return plan, nil
+}
+
+// liveRevision is the one an app runs, or ran until the first step of its
+// removal took it off: the app's row goes on naming it until the app is
+// forgotten. One that the row names and that failed was switched back.
+func liveRevision(ctx context.Context, store *state.Store, app string, revs []state.Revision) (*state.Revision, error) {
+	if i := slices.IndexFunc(revs, func(rev state.Revision) bool { return rev.Status == state.RevisionActive }); i >= 0 {
+		return &revs[i], nil
+	}
+	apps, err := store.Apps(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, a := range apps {
+		for i := range revs {
+			if a.Name == app && revs[i].ID == a.ActiveRevision && revs[i].Status != state.RevisionFailed {
+				return &revs[i], nil
+			}
+		}
+	}
+	return nil, nil
+}
+
+// sortHosts tells the hosts whose records go with the app from the ones it
+// handed over. Of the revisions before the live one only their age says when
+// they were live, because the first step makes their statuses the same.
+func (x *removal) sortHosts(live *state.Revision) {
+	if live == nil {
+		x.hosts, _ = keptHosts(x.revs)
+		return
+	}
+	order := append([]state.Revision{*live}, slices.DeleteFunc(slices.Clone(x.revs), func(rev state.Revision) bool { return rev.ID == live.ID })...)
+	x.hosts, x.handedOver = keptHosts(order)
+	var m manifest.Manifest
+	_ = json.Unmarshal(live.Manifest, &m)
+	x.handedOver = slices.DeleteFunc(x.handedOver, func(host string) bool { return !slices.Contains(m.Hosts(), host) })
 }
 
 // Statuses change during removal, so bind immutable revision identity while
@@ -279,8 +319,13 @@ func (x *removal) dnsStep() kernel.Step {
 		Name: "dns", Change: "remove the DNS records helios keeps for the app" + recordsOf(x.hosts),
 		Note: x.recordsNote(),
 		Apply: func(ctx context.Context, out io.Writer) error {
+			if theirs := x.handedOverNote(); theirs != "" {
+				fmt.Fprintln(out, theirs)
+			}
 			if len(x.hosts) == 0 {
-				fmt.Fprintln(out, "the app keeps no records")
+				if len(x.handedOver) == 0 {
+					fmt.Fprintln(out, "the app keeps no records")
+				}
 				return nil
 			}
 			var addrs []string
@@ -545,15 +590,24 @@ func recordsOf(hosts []string) string {
 // It is a note and not the change: that can be another way round by the time an
 // interrupted removal is resumed, and the step looks again.
 func (x *removal) recordsNote() string {
-	unread := ""
+	rest := x.handedOverNote()
 	if len(x.unread) > 0 {
-		unread = fmt.Sprintf("the manifest of revision %s doesn't parse, so a record that no other revision asked for stays", strings.Join(x.unread, ", "))
+		rest = notes(rest, fmt.Sprintf("the manifest of revision %s doesn't parse, so a record that no other revision asked for stays", strings.Join(x.unread, ", ")))
 	}
 	if len(x.hosts) > 0 && x.r.Secrets != nil {
 		if _, err := integration.LoadCloudflare(x.r.Secrets); err != nil {
-			return notes(fmt.Sprintf("every record stays: %v", err), unread)
+			return notes(fmt.Sprintf("every record stays: %v", err), rest)
 		}
 	}
 	_, staying := recordsStaying(x.hosts, x.keepers)
-	return notes(staying, unread)
+	return notes(staying, rest)
+}
+
+// handedOverNote says of the records that were handed over whose they are.
+func (x *removal) handedOverNote() string {
+	note := ""
+	for _, host := range x.handedOver {
+		note = notes(note, fmt.Sprintf("%s's record stays: %s routes it without dns:, so it is yours to look after", host, x.in.App))
+	}
+	return note
 }
