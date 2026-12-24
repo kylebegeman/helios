@@ -214,3 +214,31 @@ func TestRemovingDataIsRefusedAVolumeAnotherAppNames(t *testing.T) {
 		t.Fatalf("loom's data stayed: %v", got)
 	}
 }
+
+// Removing an app's data also takes the volume that its database would have,
+// which can be left from before the revisions on record. Another app can call a
+// volume of its own that, and nothing refuses the removal over it, because the
+// app that leaves declares no database.
+func TestRemovingDataLeavesAVolumeThatOnlyLooksLikeTheAppsDatabase(t *testing.T) {
+	const theirs = "bedrock-loom-runner-postgres"
+	for _, named := range []bool{true, false} {
+		t.Run(map[bool]string{true: "loom names it", false: "nobody names it"}[named], func(t *testing.T) {
+			fake := dockertest.New(t)
+			store := releaseTestStore(t)
+			owned := map[string]string{docker.LabelOwner: docker.OwnerValue}
+			for _, name := range []string{theirs, "bedrock-loom-runner-cache"} {
+				fake.AddVolume(name, owned)
+			}
+			left := ""
+			if named {
+				saveAs(t, store, keeping(t, "loom", `{"volumes":{"runner-postgres":{}}}`), state.RevisionActive)
+				left = theirs
+			}
+			saveAs(t, store, keeping(t, "loom-runner", `{"volumes":{"cache":{}}}`), state.RevisionActive)
+			remove(t, Remove{Store: store, Secrets: newSecrets(t), StateDir: t.TempDir()}, RemoveInput{App: "loom-runner", Data: true})
+			if got := strings.Join(fake.VolumeNames(), " "); got != left {
+				t.Errorf("volumes left: %q, want %q", got, left)
+			}
+		})
+	}
+}
