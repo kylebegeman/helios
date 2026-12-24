@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/netip"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -57,34 +59,37 @@ func routeReach(m *manifest.Manifest, host, path string) int {
 	return len(route.NormalizedPath())
 }
 
-// leadsAway reports whether a host is known to lead to another machine, as the
-// name of an app that was moved does while its old copy still runs here.
-// Cloudflare says what a record names, behind its proxy or not, and otherwise
-// there is what the world finds. An address of the proxy says nothing, and
-// whatever can't be told counts as leading here.
-func (r Remove) leadsAway(ctx context.Context, host string) bool {
+// leads asks where a host leads: to this machine, or to another one, as the name
+// of an app that was moved does while its old copy still runs here. Cloudflare
+// says what a record names, behind its proxy or not, and otherwise there is what
+// the world finds. An address of the proxy says nothing. known is false when
+// nobody can tell.
+func (r Remove) leads(ctx context.Context, host string) (here, known bool) {
 	if r.Addresses == nil {
-		return false
+		return false, false
 	}
 	addrs := r.Addresses(ctx)
 	if len(addrs) == 0 {
-		return false
+		return false, false
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	if r.Secrets != nil {
 		if mgr, err := DNSManager(r.Secrets, addrs); err == nil {
-			if here, known := mgr.Leads(ctx, host); known {
-				return !here
+			if here, known = mgr.Leads(ctx, host); known {
+				return here, true
 			}
 		}
 	}
 	here, pointsAt, err := resolves(ctx, host, addrs)
-	proxies := cloudflareProxies()
-	if err != nil || here || len(pointsAt) == 0 || len(proxies) == 0 {
-		return false
+	if err != nil {
+		return false, false
 	}
-	return !slices.ContainsFunc(pointsAt, func(address string) bool {
+	if here {
+		return true, true
+	}
+	proxies := cloudflareProxies()
+	return false, len(pointsAt) > 0 && len(proxies) > 0 && !slices.ContainsFunc(pointsAt, func(address string) bool {
 		ip, err := netip.ParseAddr(address)
 		return err != nil || slices.ContainsFunc(proxies, func(proxy string) bool {
 			prefix, err := netip.ParsePrefix(proxy)
@@ -125,7 +130,10 @@ func (r Remove) signIn(ctx context.Context, app string, active *manifest.Manifes
 			guarded = append(guarded, other.app)
 		}
 	}
-	if reach == 0 || len(guarded) == 0 || r.leadsAway(ctx, host) {
+	if reach == 0 || len(guarded) == 0 {
+		return "", nil
+	}
+	if here, known := r.leads(ctx, host); known && !here {
 		return "", nil
 	}
 	names := strings.Join(guarded, ", ")
@@ -147,41 +155,62 @@ type HostUse struct {
 	Stops, Until string
 }
 
-// HostPath is a host, and the path there for what is reached through the edge. A
-// mail server has none.
-type HostPath struct{ Host, Path string }
-
-func (at HostPath) servedBy(m *manifest.Manifest) bool {
-	if at.Path == "" {
-		return slices.Contains(m.Hosts(), at.Host)
-	}
-	return routeReach(m, at.Host, at.Path) > 0
+// HostPath is a host and what is reached there: a path through the edge, or a
+// port of its own, which an app publishes past the edge.
+type HostPath struct {
+	Host, Path string
+	// Port is zero for what the edge serves.
+	Port int
 }
 
-// usesNote says what helios itself loses with an app: whatever it uses that
-// only the app's routes answer for, at a host that leads here. That is said and
-// not refused, because a person can mean to replace what the app was for.
+func (at HostPath) String() string {
+	if at.Port == 0 {
+		return at.Host
+	}
+	return net.JoinHostPort(at.Host, strconv.Itoa(at.Port))
+}
+
+// servedBy reports whether an app is what answers there, as far as its manifest
+// can say. A port says nothing of the names that lead to it.
+func (at HostPath) servedBy(m *manifest.Manifest) bool {
+	if at.Port == 0 {
+		return routeReach(m, at.Host, at.Path) > 0
+	}
+	return slices.ContainsFunc(m.PublishedPorts(), func(p manifest.Published) bool {
+		ip, err := netip.ParseAddr(p.Address)
+		return p.OnHost() == at.Port && p.Proto() == "tcp" && (err != nil || !ip.IsLoopback())
+	})
+}
+
+// onThisMachine reports whether a host is reached here, as far as anyone can
+// tell. An app that routes it says so, unless its name is known to lead away.
+func (r Remove) onThisMachine(ctx context.Context, host string, active *manifest.Manifest, others []neighbour) bool {
+	if here, known := r.leads(ctx, host); known {
+		return here
+	}
+	return slices.Contains(active.Hosts(), host) || slices.ContainsFunc(others, func(other neighbour) bool { return slices.Contains(other.m.Hosts(), host) })
+}
+
+// usesNote says what helios itself loses with an app: whatever it uses that only
+// the app answers for, at a host that leads here. That is said and not refused,
+// because a person can mean to replace what the app was for.
 func (r Remove) usesNote(ctx context.Context, app string, active *manifest.Manifest, others []neighbour) string {
-	if r.Uses == nil || len(active.Hosts()) == 0 {
+	if r.Uses == nil || len(active.Hosts()) == 0 && len(active.PublishedPorts()) == 0 {
 		return ""
 	}
 	uses, err := r.Uses()
 	note := ""
 	for _, use := range uses {
-		var hosts []string
-		lost := 0
+		var lost []string
 		for _, at := range use.At {
 			elsewhere := func(other neighbour) bool { return at.servedBy(&other.m) }
-			if !at.servedBy(active) || slices.ContainsFunc(others, elsewhere) || r.leadsAway(ctx, at.Host) {
-				continue
-			}
-			lost++
-			if !slices.Contains(hosts, at.Host) {
-				hosts = append(hosts, at.Host)
+			if at.servedBy(active) && !slices.ContainsFunc(others, elsewhere) && r.onThisMachine(ctx, at.Host, active, others) {
+				lost = append(lost, at.String())
 			}
 		}
-		if lost > 0 && lost == len(use.At) {
-			note = notes(note, fmt.Sprintf("without %s nothing answers at %s, so %s until %s", app, strings.Join(hosts, ", "), use.Stops, use.Until))
+		if len(lost) > 0 && len(lost) == len(use.At) {
+			slices.Sort(lost)
+			note = notes(note, fmt.Sprintf("only %s answers what helios asks at %s, so without it %s until %s", app, strings.Join(slices.Compact(lost), ", "), use.Stops, use.Until))
 		}
 	}
 	if err != nil {

@@ -253,7 +253,7 @@ func TestNeighboursThatComeOrGoLeaveAnInterruptedRemovalToFinish(t *testing.T) {
 			records.Seed(madeFor("site", host))
 			signInAt(t, sec, "https://"+host+"/api/cloud/auth/verify")
 			saveActive(t, store, serving(t, "site", manifest.Route{Host: host, DNS: manifest.DNSProxied, OriginPull: manifest.OriginPullRequired}))
-			uses := []HostUse{{At: []HostPath{{host, "/"}}, Stops: "it stops", Until: "you run something"}}
+			uses := []HostUse{{At: []HostPath{{Host: host, Path: "/"}}, Stops: "it stops", Until: "you run something"}}
 			r := Remove{Store: store, Secrets: sec, StateDir: t.TempDir(), Addresses: machineAddresses, Uses: func() ([]HostUse, error) { return uses, nil }}
 			left := ""
 			if arrives {

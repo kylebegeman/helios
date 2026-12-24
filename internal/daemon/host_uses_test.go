@@ -61,20 +61,27 @@ func TestARemovalSaysWhatHeliosItselfLoses(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	for name, host := range map[string]string{"store": "store.example.com", "push": "push.example.com", "post": "mail.example.com", "relay": "relay.example.com", "status": "status.example.com", "blog": "blog.example.com"} {
-		m := json.RawMessage(`{"app":"` + name + `","workloads":{"web":{"kind":"web","image":"x","port":80,"routes":[{"host":"` + host + `"}]}}}`)
+	routing := func(host string) string {
+		return `"web":{"kind":"web","image":"x","port":80,"routes":[{"host":"` + host + `"}]}`
+	}
+	// A mail server has a port of its own, past the edge. Whoever serves its name
+	// on the web is somebody else.
+	for name, workload := range map[string]string{"store": routing("store.example.com"), "push": routing("push.example.com"), "webmail": routing("mail.example.com"),
+		"post": `"smtp":{"kind":"worker","image":"x","singleton":true,"ports":[{"port":587}]}`, "relay": routing("relay.example.com"), "status": routing("status.example.com"), "blog": routing("blog.example.com")} {
+		m := json.RawMessage(`{"app":"` + name + `","workloads":{` + workload + `}}`)
 		if err := store.SaveRevision(ctx, state.Revision{App: name, ID: "r1", Status: state.RevisionActive, Manifest: m, CreatedAt: time.Now()}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	engine := kernel.New(store, Registry(store, sec, "", stateDir), "test")
 	for name, want := range map[string]string{
-		"store":  "without store nothing answers at store.example.com, so nothing is backed up until helios integration set storage names another store",
-		"push":   "without push nothing answers at push.example.com, so no alert reaches a phone through ntfy until helios integration set ntfy names another topic",
-		"post":   "without post nothing answers at mail.example.com, so no alert goes out through that mail server until helios integration set email names another one",
-		"relay":  "without relay nothing answers at relay.example.com, so no critical incident opens a Loom thread until helios integration set loom_webhook names another task",
-		"status": "without status nothing answers at status.example.com, so this machine fails its own check and can hold back the alert for a dead peer until helios peer init, given --name and --listen as they are, names another --public URL",
-		"blog":   "",
+		"store":   "only store answers what helios asks at store.example.com, so without it nothing is backed up until helios integration set storage names another store",
+		"push":    "only push answers what helios asks at push.example.com, so without it no alert reaches a phone through ntfy until helios integration set ntfy names another topic",
+		"post":    "only post answers what helios asks at mail.example.com:587, so without it no alert goes out through that mail server until helios integration set email names another one",
+		"relay":   "only relay answers what helios asks at relay.example.com, so without it no critical incident opens a Loom thread until helios integration set loom_webhook names another task",
+		"status":  "only status answers what helios asks at status.example.com, so without it this machine fails its own check and can hold back the alert for a dead peer until helios peer init, given --name and --listen as they are, names another --public URL",
+		"webmail": "",
+		"blog":    "",
 	} {
 		view, err := engine.PlanOnly(ctx, app.RemoveKind, json.RawMessage(`{"app":"`+name+`"}`))
 		if err != nil {

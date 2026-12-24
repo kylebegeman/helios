@@ -3,6 +3,7 @@ package daemon
 import (
 	"errors"
 	"net/url"
+	"strconv"
 	"strings"
 
 	"github.com/kylebegeman/helios/internal/app"
@@ -36,7 +37,8 @@ func hostUses(sec *secrets.Store) ([]app.HostUse, error) {
 	}
 	if relays, err := integration.LoadEmailRelays(sec); read(err) {
 		for _, relay := range relays {
-			uses = append(uses, app.HostUse{At: []app.HostPath{{Host: strings.ToLower(relay.Host)}},
+			// Past the edge, whatever the port: that one speaks only HTTP.
+			uses = append(uses, app.HostUse{At: []app.HostPath{{Host: strings.ToLower(relay.Host), Port: relay.Port}},
 				Stops: "no alert goes out through that mail server", Until: "helios integration set " + relay.Name + " names another one"})
 		}
 	}
@@ -57,19 +59,19 @@ func hostUses(sec *secrets.Store) ([]app.HostUse, error) {
 	return uses, errors.Join(unread...)
 }
 
-// hostPath is where a stored URL leads. Its path matters only to the edge, so
-// one with a port of its own has none.
+// hostPath is where a stored URL leads. The edge serves the web's own ports, and
+// one with another has an app that publishes it.
 func hostPath(raw string) app.HostPath {
 	u, err := url.Parse(raw)
 	if err != nil {
 		return app.HostPath{}
 	}
 	at := app.HostPath{Host: strings.ToLower(u.Hostname()), Path: u.Path}
-	switch port := u.Port(); {
-	case port != "" && port != "80" && port != "443":
-		at.Path = ""
-	case at.Path == "":
+	if at.Path == "" {
 		at.Path = "/"
+	}
+	if port, err := strconv.Atoi(u.Port()); err == nil && port != 80 && port != 443 {
+		at.Port = port
 	}
 	return at
 }

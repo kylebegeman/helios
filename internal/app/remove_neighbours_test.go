@@ -172,7 +172,7 @@ func TestTheOldCopyOfAMovedAppIsNobodysCore(t *testing.T) {
 			saveActive(t, store, serving(t, "core", manifest.Route{Host: host}))
 			saveActive(t, store, serving(t, "notes", manifest.Route{Host: "notes.example.com", Auth: manifest.AuthLoom}))
 			r := Remove{Store: store, Secrets: sec, StateDir: t.TempDir(), Addresses: machineAddresses, Uses: func() ([]HostUse, error) {
-				return []HostUse{{At: []HostPath{{host, "/health"}}, Stops: "it stops", Until: "you run something"}}, nil
+				return []HostUse{{At: []HostPath{{Host: host, Path: "/health"}}, Stops: "it stops", Until: "you run something"}}, nil
 			}}
 			if test.nameless {
 				r.Addresses = func(context.Context) []string { return nil }
@@ -231,29 +231,50 @@ func TestAMoveOfTheCoreCanBeGivenUp(t *testing.T) {
 
 // What helios itself uses is only worth a word when the app is all that answers
 // for it: not when another app serves the same address, and not when another of
-// several addresses is still there.
+// several addresses is still there. What has a port of its own is answered by the
+// app that publishes it, whoever serves the name on the web.
 func TestARemovalNamesWhatHeliosUsesOnlyWhenNothingElseAnswers(t *testing.T) {
 	root := func(app string) *manifest.Manifest { return serving(t, app, manifest.Route{Host: "a.example.com"}) }
-	const said = "without site nothing answers at a.example.com, so it stops until you run something"
+	web := func(host, path string) HostPath { return HostPath{Host: host, Path: path} }
+	mail := []HostPath{{Host: "a.example.com", Port: 587}}
+	publishing := func(app string, port manifest.PublishedPort) *manifest.Manifest {
+		m := &manifest.Manifest{App: app, Workloads: map[string]manifest.Workload{"work": {Kind: manifest.Worker, Image: "example/app:1", Singleton: true, Ports: []manifest.PublishedPort{port}}}}
+		if err := m.Validate(); err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+	smtp := publishing("site", manifest.PublishedPort{Port: 25, HostPort: 587})
+	const said = "only site answers what helios asks at a.example.com, so without it it stops until you run something"
+	const saidOfMail = "only site answers what helios asks at a.example.com:587, so without it it stops until you run something"
 	for name, test := range map[string]struct {
 		leaving, other *manifest.Manifest
 		at             []HostPath
-		moved          bool
-		err            error
-		note           string
+		// world is what public DNS answers about any host. Without any, this
+		// machine doesn't ask.
+		world []string
+		moved bool
+		err   error
+		note  string
 	}{
-		"nothing else serves it":         {leaving: root("site"), at: []HostPath{{"a.example.com", "/"}}, note: said},
-		"it isn't the app's":             {leaving: root("site"), at: []HostPath{{"b.example.com", "/"}}},
-		"another app has the rest of it": {leaving: root("site"), other: serving(t, "api", manifest.Route{Host: "a.example.com", Path: "/api"}), at: []HostPath{{"a.example.com", "/"}}, note: said},
-		"another app has the path":       {leaving: root("site"), other: serving(t, "api", manifest.Route{Host: "a.example.com", Path: "/api"}), at: []HostPath{{"a.example.com", "/api/health"}}},
-		"another app takes it over":      {leaving: serving(t, "site", manifest.Route{Host: "a.example.com", Path: "/health"}), other: root("api"), at: []HostPath{{"a.example.com", "/health"}}},
-		"a server that isn't on the web": {leaving: serving(t, "site", manifest.Route{Host: "a.example.com", Path: "/webmail"}), at: []HostPath{{Host: "a.example.com"}}, note: said},
-		"an address beside it is left":   {leaving: root("site"), at: []HostPath{{"a.example.com", "/"}, {"elsewhere.example.net", "/"}}},
-		"both addresses are the app's":   {leaving: serving(t, "site", manifest.Route{Host: "a.example.com"}, manifest.Route{Host: "b.example.com"}), at: []HostPath{{"a.example.com", "/"}, {"b.example.com", "/"}}, note: "without site nothing answers at a.example.com, b.example.com, so it stops until you run something"},
-		"two pages of one host":          {leaving: root("site"), at: []HostPath{{"a.example.com", "/up"}, {"a.example.com", "/health"}}, note: said},
-		"the app was moved away":         {leaving: root("site"), at: []HostPath{{"a.example.com", "/"}}, moved: true},
-		"it has no routes":               {leaving: &manifest.Manifest{App: "site", Workloads: map[string]manifest.Workload{"work": {Kind: manifest.Worker, Image: "example/app:1"}}}, at: []HostPath{{"a.example.com", "/"}}, err: errors.New("ntfy is damaged")},
-		"some of it can't be read":       {leaving: root("site"), at: []HostPath{{"a.example.com", "/"}}, err: errors.Join(errors.New("ntfy is damaged"), errors.New("so is email")), note: said + "; what else helios itself needs site for can't be told: ntfy is damaged, so is email"},
+		"nothing else serves it":                 {leaving: root("site"), at: []HostPath{web("a.example.com", "/")}, note: said},
+		"it isn't the app's":                     {leaving: root("site"), at: []HostPath{web("b.example.com", "/")}},
+		"another app has the rest of it":         {leaving: root("site"), other: serving(t, "api", manifest.Route{Host: "a.example.com", Path: "/api"}), at: []HostPath{web("a.example.com", "/")}, note: said},
+		"another app has the path":               {leaving: root("site"), other: serving(t, "api", manifest.Route{Host: "a.example.com", Path: "/api"}), at: []HostPath{web("a.example.com", "/api/health")}},
+		"another app takes it over":              {leaving: serving(t, "site", manifest.Route{Host: "a.example.com", Path: "/health"}), other: root("api"), at: []HostPath{web("a.example.com", "/health")}},
+		"an address beside it is left":           {leaving: root("site"), at: []HostPath{web("a.example.com", "/"), web("elsewhere.example.net", "/")}},
+		"both addresses are the app's":           {leaving: serving(t, "site", manifest.Route{Host: "a.example.com"}, manifest.Route{Host: "b.example.com"}), at: []HostPath{web("a.example.com", "/"), web("b.example.com", "/")}, note: "only site answers what helios asks at a.example.com, b.example.com, so without it it stops until you run something"},
+		"two pages of one host":                  {leaving: root("site"), at: []HostPath{web("a.example.com", "/up"), web("a.example.com", "/health")}, note: said},
+		"the app was moved away":                 {leaving: root("site"), at: []HostPath{web("a.example.com", "/")}, moved: true},
+		"it has neither routes nor ports":        {leaving: &manifest.Manifest{App: "site", Workloads: map[string]manifest.Workload{"work": {Kind: manifest.Worker, Image: "example/app:1"}}}, at: []HostPath{web("a.example.com", "/")}, err: errors.New("ntfy is damaged")},
+		"some of it can't be read":               {leaving: root("site"), at: []HostPath{web("a.example.com", "/")}, err: errors.Join(errors.New("ntfy is damaged"), errors.New("so is email")), note: said + "; what else helios itself needs site for can't be told: ntfy is damaged, so is email"},
+		"a mail server it publishes":             {leaving: smtp, at: mail, world: []string{thisMachine}, note: saidOfMail},
+		"the web beside a mail server":           {leaving: root("site"), other: publishing("post", manifest.PublishedPort{Port: 587}), at: mail, world: []string{thisMachine}},
+		"a mail server whose name is another's":  {leaving: smtp, other: root("webmail"), at: mail, note: saidOfMail},
+		"a mail server on another machine":       {leaving: smtp, at: mail, world: []string{"198.51.100.7"}},
+		"a mail server nobody can place":         {leaving: smtp, at: mail},
+		"the same number for something else":     {leaving: publishing("site", manifest.PublishedPort{Port: 587, Protocol: "udp"}), at: mail, world: []string{thisMachine}},
+		"a port that only this machine can dial": {leaving: publishing("site", manifest.PublishedPort{Port: 587, Address: "127.0.0.1"}), at: mail, world: []string{thisMachine}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			store := releaseTestStore(t)
@@ -268,9 +289,14 @@ func TestARemovalNamesWhatHeliosUsesOnlyWhenNothingElseAnswers(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			plan, err := planRemoval(Remove{Store: store, Secrets: newSecrets(t), StateDir: t.TempDir(), Uses: func() ([]HostUse, error) {
+			r := Remove{Store: store, Secrets: newSecrets(t), StateDir: t.TempDir(), Uses: func() ([]HostUse, error) {
 				return []HostUse{{At: test.at, Stops: "it stops", Until: "you run something"}}, test.err
-			}}, "site")
+			}}
+			if test.world != nil {
+				lookingUp(t, test.world...)
+				r.Addresses = machineAddresses
+			}
+			plan, err := planRemoval(r, "site")
 			if err != nil {
 				t.Fatal(err)
 			}

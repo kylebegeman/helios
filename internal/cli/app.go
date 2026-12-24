@@ -491,8 +491,8 @@ The DNS records helios made for the app go with it if they still point at
 this machine, those of a deploy that failed among them, unless another app
 here routes the host or a name that is a CNAME to it. Then the record stays.
 The plan names an app that shares the host, and the output gives the reason
-for each record it leaves. If helios itself reaches something at one of the
-app's hosts and nothing else answers there, such as the storage endpoint, the
+for each record it leaves. If the app alone answers something that helios
+itself uses, such as the storage endpoint or the mail server for alerts, the
 plan says what stops and which command changes it.
 
 Removing an app starts a 30-day waiting period for its backup bucket. After
