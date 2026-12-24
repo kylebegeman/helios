@@ -370,10 +370,12 @@ func TestSnapshotsMadeCountsOnlySuccessfulRunsOfTheKindsAsked(t *testing.T) {
 }
 
 // Whether an app was ever backed up doesn't depend on who made the snapshot, or
-// on what became of the run that wrote it.
-func TestASnapshotIsOnRecordWhoeverMadeIt(t *testing.T) {
+// on what became of the run that wrote it. The date is the snapshot's own, and
+// not that of a restore or a drill that read it later.
+func TestTheLastSnapshotIsOnRecordWhoeverMadeIt(t *testing.T) {
 	ctx := context.Background()
 	s := open(t)
+	taken := storageDay.Add(-48 * time.Hour)
 	run := func(app, kind string, r BackupRun) int64 {
 		t.Helper()
 		id, err := s.StartBackupRun(ctx, app, kind, storageDay)
@@ -386,9 +388,10 @@ func TestASnapshotIsOnRecordWhoeverMadeIt(t *testing.T) {
 		}
 		return id
 	}
-	run("made", BackupRunBackup, BackupRun{OK: true, Snapshot: "aaaa"})
-	run("restored", BackupRunRestore, BackupRun{OK: true, Snapshot: "bbbb"})
-	run("recovered", BackupRunBackup, BackupRun{OK: true, Snapshot: "cccc"})
+	run("made", BackupRunBackup, BackupRun{OK: true, Snapshot: "aaaa", SnapshotAt: taken})
+	run("made", BackupRunBackup, BackupRun{OK: true, Snapshot: "eeee", SnapshotAt: taken.Add(-time.Hour)})
+	run("restored", BackupRunRestore, BackupRun{OK: true, Snapshot: "bbbb", SnapshotAt: taken})
+	run("recovered", BackupRunBackup, BackupRun{OK: true, Snapshot: "cccc", SnapshotAt: taken})
 	if _, err := s.db.ExecContext(ctx, `UPDATE backup_runs SET imported = 1 WHERE app = 'recovered'`); err != nil {
 		t.Fatal(err)
 	}
@@ -397,9 +400,9 @@ func TestASnapshotIsOnRecordWhoeverMadeIt(t *testing.T) {
 	}
 	run("failed", BackupRunBackup, BackupRun{Error: "no storage"})
 	run("skipped", BackupRunDrillSkip, BackupRun{OK: true})
-	for app, want := range map[string]bool{"made": true, "restored": true, "recovered": true, "wrote-then-failed": true, "failed": false, "skipped": false, "never": false} {
-		if got, err := s.SnapshotOnRecord(ctx, app); err != nil || got != want {
-			t.Errorf("%s: %t, %v; want %t", app, got, err, want)
+	for app, want := range map[string]time.Time{"made": taken, "restored": taken, "recovered": taken, "wrote-then-failed": storageDay, "failed": {}, "skipped": {}, "never": {}} {
+		if got, err := s.LastSnapshotOnRecord(ctx, app); err != nil || !got.Equal(want) {
+			t.Errorf("%s: %s, %v; want %s", app, got, err, want)
 		}
 	}
 }

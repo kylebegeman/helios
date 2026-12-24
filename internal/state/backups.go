@@ -201,13 +201,18 @@ func (s *Store) SnapshotsFailedRunsMade(ctx context.Context, app, kind string) (
 	return out, rows.Err()
 }
 
-// SnapshotOnRecord reports whether a run on this machine names a snapshot of an
-// app: one it made, restored or drilled, or one that came with a machine
-// recovery. Who made the snapshot is another question; see SnapshotsMade.
-func (s *Store) SnapshotOnRecord(ctx context.Context, app string) (bool, error) {
-	var found bool
-	err := s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM backup_runs WHERE app = ? AND (ok = 1 AND snapshot != '' OR snapshot_made != ''))`, app).Scan(&found)
-	return found, err
+// LastSnapshotOnRecord is when the newest snapshot of an app was taken that a run
+// on this machine names: one it made, restored or drilled, or one that came with
+// a machine recovery. It is the zero time when none does. A run that failed after
+// it wrote one says only when it began. Who made the snapshot, and whether it is
+// still there, are other questions; see SnapshotsMade for the first.
+func (s *Store) LastSnapshotOnRecord(ctx context.Context, app string) (time.Time, error) {
+	var at sql.NullInt64
+	err := s.db.QueryRowContext(ctx, `SELECT MAX(CASE WHEN snapshot_at != 0 THEN snapshot_at ELSE started_at END) FROM backup_runs WHERE app = ? AND (ok = 1 AND snapshot != '' OR snapshot_made != '')`, app).Scan(&at)
+	if err != nil || !at.Valid {
+		return time.Time{}, err
+	}
+	return fromUnix(at.Int64), nil
 }
 
 const backupRunColumns = `id, app, kind, started_at, finished_at, ok, snapshot, snapshot_at, files, bytes, detail, error`

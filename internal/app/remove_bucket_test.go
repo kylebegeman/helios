@@ -52,12 +52,17 @@ func remove(t *testing.T, r Remove, in RemoveInput) string {
 // snapshot.
 func backedUp(t *testing.T, store *state.Store, app, kind, snapshot string) {
 	t.Helper()
+	backedUpAt(t, store, app, kind, snapshot, time.Now())
+}
+
+func backedUpAt(t *testing.T, store *state.Store, app, kind, snapshot string, at time.Time) {
+	t.Helper()
 	ctx := context.Background()
-	id, err := store.StartBackupRun(ctx, app, kind, time.Now().UTC())
+	id, err := store.StartBackupRun(ctx, app, kind, at.UTC())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := store.FinishBackupRun(ctx, id, state.BackupRun{OK: true, FinishedAt: time.Now().UTC(), Snapshot: snapshot}); err != nil {
+	if err := store.FinishBackupRun(ctx, id, state.BackupRun{OK: true, FinishedAt: at.UTC(), Snapshot: snapshot, SnapshotAt: at.UTC()}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -111,7 +116,7 @@ func TestRemovingAnAppStartsItsBucketsThirtyDays(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, step := range plan.Steps {
-		if step.Name == "data" && !strings.Contains(step.Change, "no way back except a backup; its backups in the storage bucket stay for at least 30 days") {
+		if step.Name == "data" && !strings.Contains(step.Change, "whatever the storage bucket still holds stays for at least 30 days") {
 			t.Fatalf("the data step: %s", step.Change)
 		}
 	}
@@ -174,7 +179,7 @@ func TestRemovingAnAppWithNothingBackedUpRecordsNoTombstone(t *testing.T) {
 		fake.AddVolume("bedrock-old-uploads", map[string]string{"bedrock.owner": "bedrock", "bedrock.app": "old"})
 		backedUp(t, r.Store, "old", state.BackupRunBackup, strings.Repeat("a", 64))
 		change := remove(t, r, RemoveInput{App: "old", Data: true})
-		if !strings.Contains(change, "its backups in the storage bucket stay, and are the only way to bring its data back") {
+		if !strings.Contains(change, "its last backup on record here is from "+time.Now().UTC().Format("2006-01-02")+", and whatever the storage bucket still holds is the only way to bring its data back") {
 			t.Fatalf("plan: %s", change)
 		}
 		if got, _ := r.Store.StorageTombstones(ctx); len(got) != 0 {
@@ -184,24 +189,46 @@ func TestRemovingAnAppWithNothingBackedUpRecordsNoTombstone(t *testing.T) {
 }
 
 // Whoever approves a removal with --data gives up the only copy if there is no
-// backup, and this machine knows whether it has seen one.
+// backup, and this machine knows whether it has seen one, and when. What the
+// bucket holds today it has not looked at.
 func TestADataRemovalPromisesOnlyBackupsOnRecord(t *testing.T) {
 	ctx := context.Background()
 	const none = "no backup of it is on record here"
-	const stay = "its backups in the storage bucket stay"
-	snapshot := strings.Repeat("a", 64)
+	const last = "its last backup on record here is from 2026-11-20"
+	taken := time.Date(2026, 11, 20, 3, 0, 0, 0, time.UTC)
+	one, two := strings.Repeat("a", 64), strings.Repeat("b", 64)
 	for name, test := range map[string]struct {
 		storage bool
 		record  func(t *testing.T, store *state.Store)
 		says    string
+		// for is how long the bucket is left alone, when a removal starts a clock.
+		clock string
 	}{
-		"storage was never set":               {says: none},
-		"storage is set, nothing backed up":   {storage: true, says: none},
-		"every backup failed":                 {storage: true, says: none, record: func(t *testing.T, store *state.Store) { backedUp(t, store, "blog", state.BackupRunBackup, "") }},
-		"another app was backed up":           {storage: true, says: none, record: func(t *testing.T, store *state.Store) { backedUp(t, store, "shop", state.BackupRunBackup, snapshot) }},
-		"backed up here":                      {storage: true, says: stay + " for at least 30 days", record: func(t *testing.T, store *state.Store) { backedUp(t, store, "blog", state.BackupRunBackup, snapshot) }},
-		"backed up, and storage is unset now": {says: stay, record: func(t *testing.T, store *state.Store) { backedUp(t, store, "blog", state.BackupRunBackup, snapshot) }},
-		"only restored here":                  {storage: true, says: stay, record: func(t *testing.T, store *state.Store) { backedUp(t, store, "blog", state.BackupRunRestore, snapshot) }},
+		"storage was never set":             {says: none},
+		"storage is set, nothing backed up": {storage: true, says: none},
+		"every backup failed":               {storage: true, says: none, record: func(t *testing.T, store *state.Store) { backedUp(t, store, "blog", state.BackupRunBackup, "") }},
+		"another app was backed up":         {storage: true, says: none, record: func(t *testing.T, store *state.Store) { backedUp(t, store, "shop", state.BackupRunBackup, one) }},
+		"backed up, and storage is unset now": {says: last, record: func(t *testing.T, store *state.Store) {
+			backedUpAt(t, store, "blog", state.BackupRunBackup, one, taken)
+		}},
+		"only restored here": {storage: true, says: last, record: func(t *testing.T, store *state.Store) {
+			backedUpAt(t, store, "blog", state.BackupRunRestore, one, taken)
+		}},
+		"backed up here twice": {storage: true, says: last, clock: " for at least 30 days", record: func(t *testing.T, store *state.Store) {
+			backedUpAt(t, store, "blog", state.BackupRunBackup, one, taken.AddDate(0, 0, -7))
+			backedUpAt(t, store, "blog", state.BackupRunBackup, two, taken)
+		}},
+		// The app was removed once before, and the sweep, a purge or somebody at
+		// the provider deleted its bucket. The runs stay on record.
+		"its bucket is gone since": {storage: true, says: last, clock: " for at least 30 days", record: func(t *testing.T, store *state.Store) {
+			backedUpAt(t, store, "blog", state.BackupRunBackup, one, taken)
+			if err := store.RemoveAppLeavingTombstone(ctx, "blog", "helios-blog", "key:one", taken); err != nil {
+				t.Fatal(err)
+			}
+			if err := store.DeleteStorageTombstone(ctx, "blog"); err != nil {
+				t.Fatal(err)
+			}
+		}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r, _ := removeFixture(t)
@@ -214,8 +241,8 @@ func TestADataRemovalPromisesOnlyBackupsOnRecord(t *testing.T) {
 			promises := func(p *kernel.Plan) {
 				t.Helper()
 				text := planText(p)
-				if !strings.Contains(text, test.says) || test.says == none && strings.Contains(text, "its backups") || test.says != none && strings.Contains(text, none) {
-					t.Fatalf("want %q:\n%s", test.says, text)
+				if !strings.Contains(text, test.says) || strings.Contains(text, "its backups") || test.says != none && strings.Contains(text, none) {
+					t.Fatalf("want %q, and no backups as if they were there:\n%s", test.says, text)
 				}
 			}
 			seedManifest(t, r.Store, "blog", dataManifest)
@@ -224,8 +251,12 @@ func TestADataRemovalPromisesOnlyBackupsOnRecord(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if p.Steps[3].Name != "data" || !strings.Contains(p.Steps[3].Change, "(no way back except a backup; "+test.says+")") {
-				t.Fatalf("the data step: %s", p.Steps[3].Change)
+			said := test.says
+			if test.says != none {
+				said += ", and whatever the storage bucket still holds stays" + test.clock
+			}
+			if p.Steps[3].Name != "data" || !strings.Contains(p.Steps[3].Change, "(no way back except a backup; "+said+")") {
+				t.Fatalf("the data step: %s\nwant %s", p.Steps[3].Change, said)
 			}
 			promises(p)
 			// The same goes for what an app removed without its data left.
@@ -234,7 +265,6 @@ func TestADataRemovalPromisesOnlyBackupsOnRecord(t *testing.T) {
 			}
 			fake := dockertest.New(t)
 			fake.AddVolume("bedrock-blog-uploads", map[string]string{"bedrock.owner": "bedrock"})
-			test.says = strings.TrimSuffix(test.says, " for at least 30 days") // no removal started a clock
 			if p, err = r.Plan(ctx, raw); err != nil {
 				t.Fatal(err)
 			}

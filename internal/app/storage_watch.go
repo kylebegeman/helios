@@ -926,14 +926,20 @@ type bucketFate struct {
 	// moved means a move is on record for the app, so the bucket may be in
 	// use by the machine at the other end and never expires here.
 	moved bool
-	// backedUp says that a snapshot of the app is on record here. Without
-	// one, no plan speaks of its backups as if there were any.
-	backedUp bool
+	// backedUp is when the newest snapshot of the app on record here was taken,
+	// or zero. Without one, no plan speaks of its backups as if there were any.
+	backedUp time.Time
 }
 
-// noBackup is what a plan says of the backups of an app that has none on
-// record here. Another machine may still have made some.
-const noBackup = "no backup of it is on record here"
+// lastBackup is what a plan says of an app's backups by the runs on record here.
+// Nobody looks at the bucket for it: another machine can have made backups that
+// this one has no record of, and one on record can be gone with its bucket.
+func lastBackup(at time.Time) string {
+	if at.IsZero() {
+		return "no backup of it is on record here"
+	}
+	return "its last backup on record here is from " + at.UTC().Format("2006-01-02")
+}
 
 // bucketFate decides, when a removal is planned, whether the app's bucket
 // starts to expire. It needs no network, and it errs towards keeping: only
@@ -942,7 +948,7 @@ const noBackup = "no backup of it is on record here"
 // an app of the same name on another machine may be what fills the bucket,
 // and this machine never wrote to it.
 func (r Remove) bucketFate(ctx context.Context, app string) (bucketFate, error) {
-	backedUp, err := r.Store.SnapshotOnRecord(ctx, app)
+	backedUp, err := r.Store.LastSnapshotOnRecord(ctx, app)
 	if err != nil {
 		return bucketFate{}, err
 	}
@@ -990,7 +996,7 @@ func (f bucketFate) change(app string) string {
 	switch {
 	case f.bucket == "":
 		return ""
-	case f.moved && !f.backedUp:
+	case f.moved && f.backedUp.IsZero():
 		return fmt.Sprintf("; bucket %s stays, because a move is on record for it and the machine at the other end may use it", f.bucket)
 	case f.moved:
 		return fmt.Sprintf("; its backups in bucket %s stay, because a move is on record for it and the machine at the other end may use the bucket", f.bucket)
@@ -1000,13 +1006,15 @@ func (f bucketFate) change(app string) string {
 
 // afterData is what the data step says about the backups.
 func (f bucketFate) afterData() string {
-	switch {
-	case !f.backedUp:
-		return noBackup
-	case f.bucket != "" && !f.moved:
-		return fmt.Sprintf("its backups in the storage bucket stay for at least %d days", int(BucketExpiry/(24*time.Hour)))
+	said := lastBackup(f.backedUp)
+	if f.backedUp.IsZero() {
+		return said
 	}
-	return "its backups in the storage bucket stay"
+	said += ", and whatever the storage bucket still holds stays"
+	if f.bucket != "" && !f.moved {
+		said += fmt.Sprintf(" for at least %d days", int(BucketExpiry/(24*time.Hour)))
+	}
+	return said
 }
 
 // record makes the fate durable as the app is forgotten. It returns the

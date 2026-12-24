@@ -466,10 +466,12 @@ command changes it. That can be the storage endpoint, the ntfy or mail server
 for alerts, or the page this machine checks itself by.
 
 Removing an app starts a 30-day waiting period for its backup bucket. After
-`--data`, those backups are the only way to restore the removed data, and the
-plan says so if none is on record here. If the app has sealed secrets, no
-backup of it can be restored without them, and `--data` removes those too. To
-put a deployed app's data back on the same machine, carry them over the removal:
+`--data`, those backups are the only way to restore the removed data. The plan
+gives the date of the last one on record here, or says that there is none. It
+doesn't look into the bucket: `helios drill <app>` proves a backup before you
+rely on it. If the app has sealed secrets, no backup of it can be restored
+without them, and `--data` removes those too. To put a deployed app's data back
+on the same machine, carry them over the removal:
 
 ```sh
 helios backup helios                      # a safety copy

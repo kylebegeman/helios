@@ -2085,17 +2085,19 @@ itself uses, such as the storage endpoint or the mail server for alerts, the
 plan says what stops and which command changes it.
 
 Removing an app starts a 30-day waiting period for its backup bucket. After
---data, the backups in it are the only way to restore the removed data, and
-the plan says so if none is on record here. At expiry the bucket is deleted
-only if it is empty, or holds nothing but snapshots this machine recorded
-making. An intact restic repository holds more: helios can't tell who wrote
-its packs, keys and indexes, so it stays, can still be restored from, and
-costs storage until you review it at the storage provider. The plan names
-the bucket, and helios storage shows the date and why a bucket is held.
-helios storage keep <app> cancels the expiry, and deploying the app again
-clears it. A bucket this machine never backed the app up to is left alone,
-and so is the bucket of an app that left through a move, unless the app is
-deployed here and removed again.
+--data, the backups in it are the only way to restore the removed data. The
+plan gives the date of the last one on record here, or says that there is
+none, and doesn't look into the bucket: helios drill <app> proves a backup
+before you rely on it. At expiry the bucket is deleted only if it is empty,
+or holds nothing but snapshots this machine recorded making. An intact restic
+repository holds more: helios can't tell who wrote its packs, keys and
+indexes, so it stays, can still be restored from, and costs storage until you
+review it at the storage provider. The plan names the bucket, and helios
+storage shows the date and why a bucket is held. helios storage keep <app>
+cancels the expiry, and deploying the app again clears it. A bucket this
+machine never backed the app up to is left alone, and so is the bucket of an
+app that left through a move, unless the app is deployed here and removed
+again.
 Usage:
   helios remove <app> [flags]
 
