@@ -103,6 +103,9 @@ func (s MoveStage) Plan(ctx context.Context, raw json.RawMessage) (*kernel.Plan,
 	if err := CheckRouteConflicts(ctx, s.Deploy.Store, m); err != nil {
 		return nil, err
 	}
+	if err := checkVolumeConflicts(ctx, s.Deploy.Store, m); err != nil {
+		return nil, err
+	}
 	if err := CheckDeploySecrets(m, s.Deploy.Secrets); err != nil {
 		return nil, err
 	}

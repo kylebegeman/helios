@@ -1,0 +1,157 @@
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"gopkg.in/yaml.v3"
+
+	"github.com/kylebegeman/helios/internal/docker"
+	"github.com/kylebegeman/helios/internal/docker/dockertest"
+	"github.com/kylebegeman/helios/internal/manifest"
+	"github.com/kylebegeman/helios/internal/state"
+)
+
+// keeping is an app of one worker with the data given as JSON.
+func keeping(t *testing.T, app, data string) *manifest.Manifest {
+	t.Helper()
+	m := &manifest.Manifest{}
+	if err := json.Unmarshal([]byte(`{"app":"`+app+`","workloads":{"work":{"kind":"worker","image":"example/app:1"}},"data":`+data+`}`), m); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+func saveAs(t *testing.T, store *state.Store, m *manifest.Manifest, status state.RevisionStatus) {
+	t.Helper()
+	raw, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SaveRevision(context.Background(), state.Revision{App: m.App, ID: "20260920-" + string(status), Status: status, Manifest: raw, CreatedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Docker knows a volume by its app's name and its own, joined by a hyphen that
+// either may hold. Two apps that come by one name read, write and in the end
+// remove each other's files, so the second of them is not deployed.
+func TestADeployIsRefusedAVolumeAnotherAppNames(t *testing.T) {
+	ctx := context.Background()
+	store := releaseTestStore(t)
+	loom := keeping(t, "loom", `{"volumes":{"files":{}}}`)
+	saveAs(t, store, loom, state.RevisionActive)
+	// Only loom's history names these. A rollback would mount them again.
+	history := keeping(t, "loom", `{"volumes":{"runner-state":{},"runner-postgres":{},"runner-objects":{}}}`)
+	saveAs(t, store, history, state.RevisionPrevious)
+	saveAs(t, store, keeping(t, "site-blog", `{"postgres":{},"volumes":{"uploads":{}}}`), state.RevisionFailed)
+	d := Deploy{Store: store, StateDir: t.TempDir()}
+	for name, test := range map[string]struct{ app, data, clash string }{
+		"a volume":                  {"loom-runner", `{"volumes":{"state":{}}}`, "its state and loom's runner-state are both the Docker volume bedrock-loom-runner-state"},
+		"its database":              {"loom-runner", `{"postgres":{}}`, "its postgres and loom's runner-postgres are both the Docker volume bedrock-loom-runner-postgres"},
+		"its object store":          {"loom-runner", `{"objects":{}}`, "its objects and loom's runner-objects are both the Docker volume bedrock-loom-runner-objects"},
+		"the shorter name":          {"site", `{"volumes":{"blog-uploads":{}}}`, "its blog-uploads and site-blog's uploads are both the Docker volume bedrock-site-blog-uploads"},
+		"another app's database":    {"site", `{"volumes":{"blog-postgres":{}}}`, "its blog-postgres and site-blog's postgres are both the Docker volume bedrock-site-blog-postgres"},
+		"a name nobody else has":    {"loom-runner", `{"volumes":{"cache":{}}}`, ""},
+		"its own volumes once more": {"loom", `{"volumes":{"files":{},"runner-state":{}}}`, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := keeping(t, test.app, test.data)
+			_, err := d.rollout(ctx, m, "20260921-120000", &buildFrom{source: t.TempDir()})
+			if test.clash == "" {
+				if err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+			if err == nil || !strings.HasPrefix(err.Error(), test.app+" ") || !strings.Contains(err.Error(), test.clash) {
+				t.Fatalf("got %v\nwant %s", err, test.clash)
+			}
+		})
+	}
+
+	// A machine can hold two such apps from before this was refused. A rollback
+	// changes nothing about that, and is how a bad deploy is undone.
+	saveAs(t, store, keeping(t, "loom-runner", `{"volumes":{"state":{}}}`), state.RevisionActive)
+	if _, err := d.rollout(ctx, history, "20260920-previous", nil); err != nil {
+		t.Fatalf("a rollback was refused: %v", err)
+	}
+}
+
+// A staged move is how an app is deployed on the machine it moves to.
+func TestAMoveIsNotStagedOntoAnotherAppsVolume(t *testing.T) {
+	ctx := context.Background()
+	store := releaseTestStore(t)
+	saveAs(t, store, keeping(t, "loom", `{"volumes":{"runner-state":{}}}`), state.RevisionActive)
+	m := keeping(t, "loom-runner", `{"volumes":{"state":{}}}`)
+	dir := t.TempDir()
+	data, err := yaml.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, manifest.FileName), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sec := newSecrets(t)
+	setStorage(t, sec, "helios", "key-one")
+	h := Handoff{App: m.App, From: "source", To: "target", Migration: "move-0123456789abcdef", Phase: "final", Revision: "source-r1", ManifestDigest: manifestDigest(m),
+		HasData: true, Bucket: "helios-loom-runner", Snapshot: strings.Repeat("a", 64), TakenAt: time.Now()}
+	raw, err := json.Marshal(MoveStageInput{Handoff: h, Source: dir, Revision: "target-r1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = MoveStage{Deploy: Deploy{Store: store, Secrets: sec, StateDir: t.TempDir()}, Hostname: func() string { return "target" }}.Plan(ctx, raw)
+	if err == nil || !strings.Contains(err.Error(), "bedrock-loom-runner-state") {
+		t.Fatalf("the move was staged onto loom's volume: %v", err)
+	}
+}
+
+// Two apps that share a volume can be on a machine from before a deploy was
+// refused it. Neither takes the other's data along, and the refusal leads to
+// what does work.
+func TestRemovingDataIsRefusedAVolumeAnotherAppNames(t *testing.T) {
+	ctx := context.Background()
+	fake := dockertest.New(t)
+	store := releaseTestStore(t)
+	owned := map[string]string{docker.LabelOwner: docker.OwnerValue}
+	for _, name := range []string{"bedrock-loom-files", "bedrock-loom-runner-state", "bedrock-loom-runner-postgres"} {
+		fake.AddVolume(name, owned)
+	}
+	saveAs(t, store, keeping(t, "loom", `{"volumes":{"files":{},"runner-state":{},"runner-postgres":{}}}`), state.RevisionActive)
+	saveAs(t, store, keeping(t, "loom-runner", `{"volumes":{"state":{}}}`), state.RevisionActive)
+	r := Remove{Store: store, Secrets: newSecrets(t), StateDir: t.TempDir()}
+	for app, clash := range map[string]string{
+		"loom":        "its runner-state and loom-runner's state are both the Docker volume bedrock-loom-runner-state",
+		"loom-runner": "its state and loom's runner-state are both the Docker volume bedrock-loom-runner-state",
+	} {
+		_, err := r.Plan(ctx, json.RawMessage(`{"app":"`+app+`","data":true}`))
+		if err == nil || !strings.Contains(err.Error(), clash) || !strings.Contains(err.Error(), "run helios remove "+app+" first, then helios remove "+app+" --data") {
+			t.Fatalf("%s: %v", app, err)
+		}
+		// loom-runner declares no database, so the one that fits its name is
+		// loom's and no clash.
+		if strings.Contains(err.Error(), "postgres") {
+			t.Fatalf("%s: a database it doesn't have: %v", app, err)
+		}
+	}
+	remove(t, r, RemoveInput{App: "loom-runner"})
+	if len(fake.VolumeNames()) != 3 {
+		t.Fatalf("removed without its data: %v", fake.VolumeNames())
+	}
+	if _, err := r.Plan(ctx, json.RawMessage(`{"app":"loom-runner","data":true}`)); err == nil || !strings.Contains(err.Error(), "nothing of it is left") {
+		t.Fatalf("both volumes are loom's now: %v", err)
+	}
+	// With loom-runner off this machine, loom's data is its own again.
+	remove(t, r, RemoveInput{App: "loom", Data: true})
+	if got := fake.VolumeNames(); len(got) != 0 {
+		t.Fatalf("loom's data stayed: %v", got)
+	}
+}

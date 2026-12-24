@@ -118,7 +118,7 @@ func (r Remove) Plan(ctx context.Context, raw json.RawMessage) (*kernel.Plan, er
 	if in.Data {
 		// A later manifest can drop a volume, and a failed candidate can add
 		// one. Every recorded revision remains part of this app's data.
-		names := map[string]bool{docker.VolumeName(in.App, postgresWorkload): true}
+		names := map[string]bool{}
 		for _, rev := range revs {
 			var stored manifest.Manifest
 			if err := json.Unmarshal(rev.Manifest, &stored); err != nil {
@@ -127,9 +127,21 @@ func (r Remove) Plan(ctx context.Context, raw json.RawMessage) (*kernel.Plan, er
 			if stored.App != in.App {
 				return nil, fmt.Errorf("revision %s of %s has a manifest for %s; refusing data removal", rev.ID, in.App, stored.App)
 			}
-			for _, volume := range stored.DataVolumes() {
-				names[docker.VolumeName(in.App, volume)] = true
+			for _, volume := range dockerVolumes(in.App, &stored) {
+				names[volume] = true
 			}
+		}
+		theirs, err := volumesOfOthers(ctx, r.Store, in.App)
+		if err != nil {
+			return nil, err
+		}
+		if clashes := sharedVolumes(in.App, sortedKeys(names), theirs); len(clashes) > 0 {
+			return nil, fmt.Errorf("removing %[1]s's data would take another app's: %[2]s; run helios remove %[1]s first, then helios remove %[1]s --data, which clears what %[1]s left and leaves such a volume to the other app", in.App, strings.Join(clashes, "; "))
+		}
+		// A database can be left from before the revisions on record. Its
+		// volume goes too, unless it is one that another app names.
+		if database := docker.VolumeName(in.App, postgresWorkload); theirs[database] == "" {
+			names[database] = true
 		}
 		x.volumes = sortedKeys(names)
 		plan.Steps = append(plan.Steps, x.dataStep())

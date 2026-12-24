@@ -329,6 +329,11 @@ serve traffic also share a network with the edge, and with nothing else. No app
 can reach another app's containers or database, or the edge's admin API, which
 is a socket only the machine reaches.
 
+A volume is `bedrock-<app>-<volume>` to Docker, and either name can hold a
+hyphen, so the volume `runner-state` of an app `loom` and the volume `state` of
+an app `loom-runner` would be one. The second deploy is refused while it is
+still a plan.
+
 | Default | What a workload gets |
 |---|---|
 | **User** | the image's user, or `nobody` when the image would run as root |
@@ -442,9 +447,10 @@ removes those too, and `--secrets` forgets only the secrets. An app removed
 without its data can be cleared later: `helios remove <app> --data` for an
 app that is no longer on the machine finds what it left behind (its sealed
 secrets, volumes, database and networks), names each one in the plan and
-removes them. The DNS records helios made for the app go with it if they still
-point at this machine, unless another app here routes the host. Then the
-record stays, and the plan names the app it stays for.
+removes them. A volume that another app here names stays with that app. The
+DNS records helios made for the app go with it if they still point at this
+machine, unless another app here routes the host. Then the record stays, and
+the plan names the app it stays for.
 
 Removing an app starts a 30-day waiting period for its backup bucket. After
 `--data`, those backups are the only way to restore the removed data.

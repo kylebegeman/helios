@@ -4,11 +4,43 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"github.com/kylebegeman/helios/internal/docker"
 	"github.com/kylebegeman/helios/internal/manifest"
 	"github.com/kylebegeman/helios/internal/state"
 )
+
+// checkVolumeConflicts refuses to put an app on the machine whose data would be
+// in a Docker volume that another app names, now or in a revision kept on
+// record: the two would write into each other's files, and removing one with
+// its data would take the other's.
+func checkVolumeConflicts(ctx context.Context, store *state.Store, m *manifest.Manifest) error {
+	mine := dockerVolumes(m.App, m)
+	if store == nil || len(mine) == 0 {
+		return nil
+	}
+	theirs, err := volumesOfOthers(ctx, store, m.App)
+	if err != nil {
+		return err
+	}
+	if clashes := sharedVolumes(m.App, mine, theirs); len(clashes) > 0 {
+		return fmt.Errorf("%s can't keep data in a volume that another app on this machine names: %s; call the volume or the app something else (a new name starts empty)", m.App, strings.Join(clashes, "; "))
+	}
+	return nil
+}
+
+// sharedVolumes says which of an app's Docker volumes another app names as
+// well, by what each of the two calls it.
+func sharedVolumes(app string, mine []string, theirs map[string]string) []string {
+	var clashes []string
+	for _, volume := range mine {
+		if other, shared := theirs[volume]; shared {
+			clashes = append(clashes, fmt.Sprintf("its %s and %s's %s are both the Docker volume %s", docker.AppVolume(app, volume), other, docker.AppVolume(other, volume), volume))
+		}
+	}
+	return clashes
+}
 
 // dockerVolumes are the Docker volumes an app's manifest names: its declared
 // ones, its object store's and its database's.

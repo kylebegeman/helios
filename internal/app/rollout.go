@@ -71,6 +71,13 @@ func (d Deploy) rollout(ctx context.Context, m *manifest.Manifest, revision stri
 	if err := CheckRouteConflicts(ctx, r.store, m); err != nil {
 		return nil, err
 	}
+	// A rollback brings back what is on record, which has kept every later
+	// deploy of another app away from its volumes.
+	if from != nil {
+		if err := checkVolumeConflicts(ctx, r.store, m); err != nil {
+			return nil, err
+		}
+	}
 	// A host that requires origin pull with no CA to check against would
 	// be refused every connection, which the certificate step would find
 	// only after the switch.
