@@ -72,6 +72,14 @@ Old and new processes cannot coordinate simultaneous writes across that
 boundary. A daemon restart alone does not drain active CLI writers. Encrypted
 secret versions and recovery formats are unchanged.
 
+A daemon takes up an interrupted operation only if it would plan the same words
+for it, and the plan of `helios remove` is worded differently after 0.7.30.
+`helios upgrade` waits for a running operation, so nothing is cut off there.
+When you switch binaries any other way, in either direction, let app removals
+finish before the daemon restarts. A removal that the restart cuts off ends as
+failed because its plan changed: the app's routes are gone, and its containers
+go on running. Run `helios remove <app>` again to finish it.
+
 Automatic binary rollback requires both binaries to read the resulting state.
 A candidate that migrates beyond the running binary's reader is refused with
 instructions for a coordinated migration. A state checkpoint is evidence and
