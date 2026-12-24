@@ -270,7 +270,9 @@ func namesFor(host string) []string {
 // nothing about where a host is, such as one for its mail, needs no reason.
 func notOurs(r cloudflare.Record, mine map[string]bool) string {
 	switch r.Type {
-	case "A", "AAAA", "CNAME":
+	case "A", "AAAA":
+	case "CNAME":
+		return fmt.Sprintf("it leads to %s, and helios makes only A records", r.Content)
 	default:
 		return ""
 	}

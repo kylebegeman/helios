@@ -268,7 +268,7 @@ func TestRemoveSaysWhyItLeavesARecord(t *testing.T) {
 	}{
 		"it goes":                       {record: cloudflaretest.Record{Type: "A", Content: here, Comment: ours}},
 		"it was pointed elsewhere":      {record: cloudflaretest.Record{Type: "A", Content: "203.0.113.9", Comment: ours}, says: "www.example.com's A record stays: it points at 203.0.113.9, not at this machine"},
-		"it is another name now":        {record: cloudflaretest.Record{Type: "CNAME", Content: "pages.example.net", Comment: ours}, says: "www.example.com's CNAME record stays: it points at pages.example.net, not at this machine"},
+		"it is another name now":        {record: cloudflaretest.Record{Type: "CNAME", Content: "pages.example.net", Comment: ours}, says: "www.example.com's CNAME record stays: it leads to pages.example.net, and helios makes only A records"},
 		"another app has it":            {record: cloudflaretest.Record{Type: "AAAA", Content: "2001:db8::1", Comment: "bedrock: api on bedrock-lane"}, says: "www.example.com's AAAA record stays: helios made it for api on bedrock-lane"},
 		"someone made it":               {record: cloudflaretest.Record{Type: "A", Content: here, Comment: "for the newsletter"}, says: "www.example.com's A record stays: helios didn't make it"},
 		"it is no address":              {record: cloudflaretest.Record{Type: "TXT", Content: "v=spf1 -all"}},

@@ -552,7 +552,13 @@ func TestARemovalSaysWhyItLeavesARecord(t *testing.T) {
 		"a name that leads elsewhere now": {
 			status: state.RevisionActive,
 			record: cloudflaretest.Record{Type: "CNAME", Name: "blog.example.com", Content: "pages.example.net"},
-			says:   "blog.example.com's CNAME record stays: it points at pages.example.net, not at this machine",
+			says:   "blog.example.com's CNAME record stays: it leads to pages.example.net, and helios makes only A records",
+		},
+		// It can lead right back to this machine. Nobody has to look for that.
+		"a name that leads here by another one": {
+			status: state.RevisionActive,
+			record: cloudflaretest.Record{Type: "CNAME", Name: "blog.example.com", Content: "www.example.com"},
+			says:   "blog.example.com's CNAME record stays: it leads to www.example.com, and helios makes only A records",
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
