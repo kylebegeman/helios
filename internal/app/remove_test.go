@@ -437,3 +437,71 @@ func TestARemovalTakesTheAppsBackupPauseWithIt(t *testing.T) {
 		}
 	})
 }
+
+// A manifest can name an image helios built for another app. A cron workload
+// has no container of it between runs, nor has a revision kept for rollback,
+// so Docker lets the image go and only the record says who needs it.
+func TestARemovalLeavesTheImagesAnotherAppRecords(t *testing.T) {
+	ctx := context.Background()
+	const stays = "image test/shared:latest stays: blog uses it"
+	for name, recorded := range map[string]struct {
+		ref    string
+		status state.RevisionStatus
+	}{
+		"by digest": {"test/shared@sha256:shared", state.RevisionActive},
+		"by tag":    {"test/shared:latest", state.RevisionPrevious},
+		"by ID":     {"sha256:shared", state.RevisionRetired},
+	} {
+		for _, gone := range []bool{false, true} {
+			t.Run(name+map[bool]string{true: ", core already gone"}[gone], func(t *testing.T) {
+				fake := dockertest.New(t)
+				exists := gcImageFixture(t, fake, map[string]map[string]string{
+					"sha256:shared": imageLabels("core", "api", "r1"),
+					"sha256:own":    imageLabels("core", "web", "r1"),
+				})
+				store := releaseTestStore(t)
+				blog := state.Revision{App: "blog", ID: "r1", Status: recorded.status, Manifest: json.RawMessage(`{"app":"blog"}`), Images: map[string]string{"tick": recorded.ref}, CreatedAt: time.Now()}
+				core := state.Revision{App: "core", ID: "r1", Status: state.RevisionActive, Manifest: json.RawMessage(`{"app":"core"}`), Images: map[string]string{"api": "test/shared@sha256:shared", "web": "test/own@sha256:own"}, CreatedAt: time.Now()}
+				if err := store.SaveRevision(ctx, blog); err != nil {
+					t.Fatal(err)
+				}
+				if !gone {
+					if err := store.SaveRevision(ctx, core); err != nil {
+						t.Fatal(err)
+					}
+				}
+				r := Remove{Store: store, Secrets: newSecrets(t), StateDir: t.TempDir()}
+				raw := json.RawMessage(`{"app":"core","data":true}`)
+				plan, err := r.Plan(ctx, raw)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var out strings.Builder
+				for _, step := range plan.Steps {
+					if err := step.Apply(ctx, &out); err != nil {
+						t.Fatalf("%s: %v", step.Name, err)
+					}
+				}
+				if !exists("sha256:shared") || exists("sha256:own") {
+					t.Fatalf("blog's image is there: %t, core's own: %t", exists("sha256:shared"), exists("sha256:own"))
+				}
+				if !strings.Contains(out.String(), stays+"\n") {
+					t.Fatalf("the removal doesn't say what stays: %q", out.String())
+				}
+				if !gone {
+					return
+				}
+				// The planner looks at the images here, so the plan says it too,
+				// where a neighbour that comes or goes doesn't change the plan.
+				step := plan.Steps[0]
+				if step.Name != "containers" || step.Note != stays || strings.Contains(step.Change, "blog") || !strings.Contains(step.Change, "2 images") {
+					t.Fatalf("the plan says %q (%q)", step.Change, step.Note)
+				}
+				// What stays for blog is nothing core left.
+				if _, err := r.Plan(ctx, raw); err == nil || !strings.Contains(err.Error(), "nothing of it is left") {
+					t.Fatalf("a second time: %v", err)
+				}
+			})
+		}
+	}
+}

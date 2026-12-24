@@ -59,11 +59,33 @@ func dockerVolumes(app string, m *manifest.Manifest) []string {
 // app names to that app. A volume is called after its app and itself, joined
 // by a hyphen that either may hold, so its name alone doesn't say whose it is.
 func volumesOfOthers(ctx context.Context, store *state.Store, app string) (map[string]string, error) {
-	apps, err := store.AppNames(ctx)
+	revs, err := revisionsOfOthers(ctx, store, app)
 	if err != nil {
 		return nil, err
 	}
 	owners := map[string]string{}
+	for _, rev := range revs {
+		var m manifest.Manifest
+		if err := json.Unmarshal(rev.Manifest, &m); err != nil {
+			return nil, fmt.Errorf("revision %s of %s: its manifest doesn't parse, so which volumes are its own is unknown: %w", rev.ID, rev.App, err)
+		}
+		for _, volume := range dockerVolumes(rev.App, &m) {
+			if _, named := owners[volume]; !named {
+				owners[volume] = rev.App
+			}
+		}
+	}
+	return owners, nil
+}
+
+// revisionsOfOthers are the recorded revisions of every app here but one, by
+// app.
+func revisionsOfOthers(ctx context.Context, store *state.Store, app string) ([]state.Revision, error) {
+	apps, err := store.AppNames(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var out []state.Revision
 	for _, other := range apps {
 		if other == app {
 			continue
@@ -72,17 +94,7 @@ func volumesOfOthers(ctx context.Context, store *state.Store, app string) (map[s
 		if err != nil {
 			return nil, err
 		}
-		for _, rev := range revs {
-			var m manifest.Manifest
-			if err := json.Unmarshal(rev.Manifest, &m); err != nil {
-				return nil, fmt.Errorf("revision %s of %s: its manifest doesn't parse, so which volumes are its own is unknown: %w", rev.ID, other, err)
-			}
-			for _, volume := range dockerVolumes(other, &m) {
-				if _, named := owners[volume]; !named {
-					owners[volume] = other
-				}
-			}
-		}
+		out = append(out, revs...)
 	}
-	return owners, nil
+	return out, nil
 }

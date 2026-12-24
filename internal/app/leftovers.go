@@ -30,8 +30,11 @@ type leftovers struct {
 	secretVersion int
 	containers    []string
 	images        []string
-	volumes       []string
-	networks      []string
+	// stays says which of its images don't go, because another app here
+	// uses them.
+	stays    []string
+	volumes  []string
+	networks []string
 	// dirs are what the machine keeps for it under the state directory.
 	dirs []string
 	// records are the fence of a move and the pause of a backup. Both name
@@ -98,7 +101,7 @@ func (r Remove) planLeftovers(ctx context.Context, in RemoveInput, stateDir stri
 		return nil, fmt.Errorf("%s isn't on this machine, but it left %s behind; helios remove %s --data removes what is left (only a backup brings it back)", in.App, l.summary(), in.App)
 	}
 	plan := &kernel.Plan{Target: in.App, Recovery: kernel.Resume}
-	if len(l.containers) > 0 || len(l.images) > 0 {
+	if len(l.containers) > 0 || len(l.images) > 0 || len(l.stays) > 0 {
 		plan.Steps = append(plan.Steps, l.containersStep())
 	}
 	if len(l.volumes) > 0 {
@@ -168,15 +171,14 @@ func (r Remove) findLeftovers(ctx context.Context, app, stateDir string) (*lefto
 			l.containers = append(l.containers, c.Name)
 		}
 	}
-	images, err := e.OwnedImages(ctx)
+	own, stays, err := imagesOf(ctx, e, r.Store, app)
 	if err != nil {
 		return nil, err
 	}
-	for _, img := range images {
-		if img.Labels[docker.LabelApp] == app {
-			l.images = append(l.images, img.ID)
-		}
+	for _, img := range own {
+		l.images = append(l.images, img.ID)
 	}
+	l.stays = stays
 	slices.Sort(l.containers)
 	slices.Sort(l.images)
 	volumes, err := e.Volumes(ctx, "bedrock-"+app)
@@ -271,12 +273,14 @@ func (l *leftovers) containersStep() kernel.Step {
 	if len(l.containers) > 0 {
 		what = append(what, strings.Join(l.containers, ", "))
 	}
-	if len(l.images) > 0 {
-		what = append(what, plural(len(l.images), "image"))
+	// Every image counts here, whoever uses it: an app that comes or goes
+	// while this waits to be resumed changes the note and not the plan.
+	if n := len(l.images) + len(l.stays); n > 0 {
+		what = append(what, plural(n, "image")+", except any that another app here uses")
 	}
 	change += ": " + strings.Join(what, "; ")
 	return kernel.Step{
-		Name: "containers", Change: change,
+		Name: "containers", Change: change, Note: strings.Join(l.stays, "; "),
 		Apply: func(ctx context.Context, out io.Writer) error {
 			e, err := docker.Connect(ctx)
 			if err != nil {
@@ -293,6 +297,9 @@ func (l *leftovers) containersStep() kernel.Step {
 				if err := e.RemoveImage(ctx, id); err != nil {
 					fmt.Fprintf(out, "image %s stays: %v\n", id, err)
 				}
+			}
+			for _, line := range l.stays {
+				fmt.Fprintln(out, line)
 			}
 			return nil
 		},

@@ -241,7 +241,7 @@ func (x *removal) dnsStep() kernel.Step {
 
 func (x *removal) containersStep() kernel.Step {
 	return kernel.Step{
-		Name: "containers", Change: "stop and remove the app's containers and images",
+		Name: "containers", Change: "stop and remove the app's containers, and its images except any that another app here uses",
 		Apply: func(ctx context.Context, out io.Writer) error {
 			e, err := docker.Connect(ctx)
 			if err != nil {
@@ -259,20 +259,57 @@ func (x *removal) containersStep() kernel.Step {
 					}
 				}
 			}
-			images, err := e.OwnedImages(ctx)
+			own, stays, err := imagesOf(ctx, e, x.r.Store, x.in.App)
 			if err != nil {
 				return err
 			}
-			for _, img := range images {
-				if img.Labels[docker.LabelApp] == x.in.App {
-					if err := e.RemoveImage(ctx, img.ID); err != nil {
-						fmt.Fprintf(out, "image %s stays: %v\n", img.Describe(), err)
-					}
+			for _, img := range own {
+				if err := e.RemoveImage(ctx, img.ID); err != nil {
+					fmt.Fprintf(out, "image %s stays: %v\n", img.Describe(), err)
 				}
+			}
+			for _, line := range stays {
+				fmt.Fprintln(out, line)
 			}
 			return nil
 		},
 	}
+}
+
+// imagesOf lists the images helios built for an app, and says which of them
+// another app here uses: a revision on record has it by ID, tag or digest.
+// Docker refuses to remove an image only while a container uses it, and a
+// cron workload between runs or a revision kept for rollback has none.
+func imagesOf(ctx context.Context, e *docker.Engine, store *state.Store, app string) (own []docker.Image, stays []string, err error) {
+	images, err := e.OwnedImages(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	revs, err := revisionsOfOthers(ctx, store, app)
+	if err != nil {
+		return nil, nil, err
+	}
+	users := map[string]string{}
+	for _, rev := range revs {
+		for _, ref := range rev.Images {
+			if users[ref] == "" {
+				users[ref] = rev.App
+			}
+		}
+	}
+	for _, img := range images {
+		if img.Labels[docker.LabelApp] != app {
+			continue
+		}
+		names := imageNames(img)
+		if i := slices.IndexFunc(names, func(name string) bool { return users[name] != "" }); i >= 0 {
+			stays = append(stays, fmt.Sprintf("image %s stays: %s uses it", img.Describe(), users[names[i]]))
+		} else {
+			own = append(own, img)
+		}
+	}
+	slices.Sort(stays)
+	return own, stays, nil
 }
 
 // removeContainer stops and removes one of the app's containers, giving

@@ -322,12 +322,17 @@ func (k *gcRetention) protects(img docker.Image) bool {
 	if rev := img.Labels[docker.LabelRevision]; rev != "" && k.revisions[img.Labels[docker.LabelApp]+"/"+rev] {
 		return true
 	}
-	for _, ref := range slices.Concat([]string{img.ID}, img.Tags, img.Digests) {
-		if k.images[ref] {
+	for _, name := range imageNames(img) {
+		if k.images[name] {
 			return true
 		}
 	}
 	return false
+}
+
+// imageNames are what a revision can have recorded an image by.
+func imageNames(img docker.Image) []string {
+	return slices.Concat([]string{img.ID}, img.Tags, img.Digests)
 }
 
 // gcResourcesToKeep protects live rollback choices, unfinished target
