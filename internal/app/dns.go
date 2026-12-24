@@ -439,7 +439,8 @@ func routedHosts(ctx context.Context, store *state.Store) (map[string]string, er
 	return out, nil
 }
 
-// Routes lists every host the active revisions route, with its mode.
+// Routes lists every host the active revisions route, with its mode, in order
+// of host and then app.
 func Routes(ctx context.Context, store *state.Store) ([]dns.Route, error) {
 	active, err := store.ActiveRevisions(ctx)
 	if err != nil {
@@ -456,7 +457,9 @@ func Routes(ctx context.Context, store *state.Store) ([]dns.Route, error) {
 			out = append(out, dns.Route{App: rev.App, Host: h, Mode: managed[h]})
 		}
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Host < out[j].Host })
+	sort.Slice(out, func(i, j int) bool {
+		return out[i].Host < out[j].Host || out[i].Host == out[j].Host && out[i].App < out[j].App
+	})
 	return out, nil
 }
 

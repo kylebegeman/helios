@@ -79,13 +79,15 @@ run of that workload until they finish or are safely stopped.
 
 ### Git webhook deliveries
 
-Helios verifies the signature over the exact request bytes and checks the
-registered repository and branch. Before acknowledging a push or starting a
-worker, it commits a claim for that registration and the SHA-256 of the signed
-body to SQLite. A retry receives HTTP 202 with `already accepted`, including
-after a failure or a daemon restart. The delivery ID header has no effect.
-Each claim contains only the registration fingerprint and body hash. Claims
-last until that registration is replaced or removed.
+Apps that share a host share its webhook address too, and a delivery is for the
+one whose secret signed it. Helios verifies the signature over the exact
+request bytes and checks the registered repository and branch. Before
+acknowledging a push or starting a worker, it commits a claim for that
+registration and the SHA-256 of the signed body to SQLite. A retry receives
+HTTP 202 with `already accepted`, including after a failure or a daemon
+restart. The delivery ID header has no effect. Each claim contains only the
+registration fingerprint and body hash. Claims last until that registration is
+replaced or removed.
 
 Distinct signed pushes can still coalesce. A busy app holds up to 128 pending
 deliveries and deploys the fetched branch tip only when a pending push named

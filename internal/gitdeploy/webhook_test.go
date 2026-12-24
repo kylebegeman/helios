@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -141,6 +142,64 @@ func TestAWebhookFetchesTheBranchAndDeploysIt(t *testing.T) {
 	}
 	if w := post("push", push, sign(hook.Secret, push)); w.Code != http.StatusNotFound {
 		t.Fatalf("after disable: %d", w.Code)
+	}
+}
+
+// Apps can serve one host at different paths, and GitHub sends every delivery
+// for them to one address. The signature says whose it is. Which app comes
+// first on the host says nothing, and changes as other apps come and go.
+func TestADeliveryReachesTheAppWhoseSecretSignedIt(t *testing.T) {
+	ctx := t.Context()
+	r, hello := webhookSafetyFixture(t)
+	var logged []string
+	r.Log = func(format string, args ...any) { logged = append(logged, fmt.Sprintf(format, args...)) }
+	for app, host := range map[string]string{"api": "hello.example.com", "shop": "hello.example.com", "docs": "docs.example.com"} {
+		m := json.RawMessage(`{"app":"` + app + `","workloads":{"web":{"kind":"web","image":"x","port":80,"routes":[{"host":"` + host + `","path":"/` + app + `"}]}}}`)
+		if err := r.Store.SaveRevision(ctx, state.Revision{App: app, ID: "r1", Status: state.RevisionActive, Manifest: m, CreatedAt: time.Now()}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	shop, err := Configure(ctx, r.Store, r.Secrets, "shop", "https://example.com/shop.git", "release", "hello.example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ping := func(host, secret string) (int, string) {
+		body := []byte(`{"zen":"hi"}`)
+		req := httptest.NewRequest(http.MethodPost, "https://"+host+"/_bedrock/hook", strings.NewReader(string(body)))
+		req.Header.Set("X-GitHub-Event", "ping")
+		req.Header.Set("X-Hub-Signature-256", sign(secret, body))
+		req.Header.Set("X-Forwarded-For", "203.0.113.9")
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		return w.Code, w.Body.String()
+	}
+	// api is the first app on the host and has no webhook at all.
+	for secret, want := range map[string]string{hello: "helios hears hello's pushes to main", shop.Secret: "helios hears shop's pushes to release"} {
+		if code, body := ping("hello.example.com", secret); code != http.StatusOK || !strings.Contains(body, want) {
+			t.Errorf("want %q, got %d %s", want, code, body)
+		}
+	}
+	if len(logged) != 0 {
+		t.Errorf("a delivery that verified was logged: %q", logged)
+	}
+	if code, _ := ping("hello.example.com", "neither's"); code != http.StatusUnauthorized {
+		t.Errorf("a signature of neither: %d", code)
+	}
+	if want := "webhook for hello, shop: bad signature from 203.0.113.9"; len(logged) != 1 || logged[0] != want {
+		t.Errorf("logged %q, want %q", logged, want)
+	}
+	// docs routes its host and has no webhook, and a secret is good only for
+	// the hosts of its own app.
+	if code, _ := ping("docs.example.com", hello); code != http.StatusNotFound {
+		t.Errorf("a host without a webhook: %d", code)
+	}
+	for _, app := range []string{"hello", "shop"} {
+		if err := Disable(ctx, r.Store, r.Secrets, app); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if code, _ := ping("hello.example.com", hello); code != http.StatusNotFound {
+		t.Errorf("after both webhooks were turned off: %d", code)
 	}
 }
 

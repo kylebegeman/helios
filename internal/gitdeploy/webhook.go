@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime/debug"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -281,13 +282,12 @@ func (r *Receiver) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	if h, _, err := net.SplitHostPort(host); err == nil {
 		host = h
 	}
-	appName, err := r.appFor(ctx, host)
+	hooks, err := r.hooksFor(ctx, host)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	hook, err := r.Store.GitHookFor(ctx, appName)
-	if err != nil || hook == nil || appName == "" {
+	if len(hooks) == 0 {
 		http.NotFound(w, req)
 		return
 	}
@@ -305,16 +305,21 @@ func (r *Receiver) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		http.Error(w, "secrets unavailable", http.StatusInternalServerError)
 		return
 	}
-	secretName := integration.WebhookSecretName(appName)
-	if hook.Registration == "" {
-		secretName = integration.LegacyWebhookSecretName(appName)
+	var hook *state.GitHook
+	var secret string
+	names := make([]string, len(hooks))
+	for i := range hooks {
+		names[i] = hooks[i].App
+		if s := signingSecret(hooks[i], values); hook == nil && VerifySignature(s, body, req.Header.Get("X-Hub-Signature-256")) {
+			hook, secret = &hooks[i], s
+		}
 	}
-	secret := values[secretName]
-	if !VerifySignature(secret, body, req.Header.Get("X-Hub-Signature-256")) {
-		r.log("webhook for %s: bad signature from %s", appName, logSafe(req.Header.Get("X-Forwarded-For")))
+	if hook == nil {
+		r.log("webhook for %s: bad signature from %s", strings.Join(names, ", "), logSafe(req.Header.Get("X-Forwarded-For")))
 		http.Error(w, "bad signature", http.StatusUnauthorized)
 		return
 	}
+	appName := hook.App
 	if hook.Registration == "" {
 		http.Error(w, "webhook requires re-enrollment with helios git webhook", http.StatusConflict)
 		return
@@ -392,18 +397,34 @@ func logSafe(s string) string {
 	return s
 }
 
-// appFor finds the app a host belongs to.
-func (r *Receiver) appFor(ctx context.Context, host string) (string, error) {
+// hooksFor lists the webhooks of the apps that route a host. Several apps can
+// share one at different paths, and every delivery for them comes to the same
+// address, so only its signature says which of them it is for.
+func (r *Receiver) hooksFor(ctx context.Context, host string) ([]state.GitHook, error) {
 	routes, err := app.Routes(ctx, r.Store)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
+	here := map[string]bool{}
 	for _, rt := range routes {
 		if rt.Host == host {
-			return rt.App, nil
+			here[rt.App] = true
 		}
 	}
-	return "", nil
+	hooks, err := r.Store.GitHooks(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(hooks, func(h state.GitHook) bool { return !here[h.App] }), nil
+}
+
+// signingSecret is what GitHub signs an app's deliveries with. An enrollment
+// from before replay protection keeps its secret under the older name.
+func signingSecret(h state.GitHook, values map[string]string) string {
+	if h.Registration == "" {
+		return values[integration.LegacyWebhookSecretName(h.App)]
+	}
+	return values[integration.WebhookSecretName(h.App)]
 }
 
 const maxPendingDeliveries = 128

@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http/httptest"
 	"os"
@@ -263,5 +264,31 @@ func TestDNSCleanupTransfersExistingOwnershipToAManagedSurvivor(t *testing.T) {
 				t.Fatalf("cleanup changed or orphaned DNS: %+v, want comment %q", records, want)
 			}
 		})
+	}
+}
+
+// Several apps can share a host. Their order is theirs by name, however many
+// routes there are: a sort by host alone starts to shuffle them at thirteen.
+func TestRoutesAreInOrderOfHostAndThenApp(t *testing.T) {
+	ctx := context.Background()
+	const n = 13
+	for at := range n - 1 {
+		store := releaseTestStore(t)
+		for i := range n {
+			host := fmt.Sprintf("h%02d.example.com", i*7%n)
+			if i == at || i == at+1 {
+				host = "shared.example.com"
+			}
+			seedManifest(t, store, fmt.Sprintf("app%02d", i), fmt.Sprintf(`{"app":"app%02d","workloads":{"web":{"kind":"web","image":"x","port":80,"routes":[{"host":"%s","path":"/%d"}]}}}`, i, host, i))
+		}
+		routes, err := Routes(ctx, store)
+		if err != nil || len(routes) != n {
+			t.Fatalf("%d routes, %v", len(routes), err)
+		}
+		for i, r := range routes[1:] {
+			if before := routes[i]; before.Host > r.Host || before.Host == r.Host && before.App > r.App {
+				t.Fatalf("%s's %s comes before %s's", before.App, r.Host, r.App)
+			}
+		}
 	}
 }
