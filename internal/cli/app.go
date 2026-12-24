@@ -479,6 +479,10 @@ restored without its secrets, so run helios backup helios first: that backup
 keeps them. For an app that is no longer on this machine, --data removes
 whatever it left behind: its sealed secrets, volumes, database and networks.
 
+An app that answers the sign-in for others here, as the Core that the loom
+integration names, is not removed while one of them has a route marked
+auth: loom: nobody could pass it any more.
+
 The DNS records helios made for the app go with it if they still point at
 this machine, those of a deploy that failed among them, unless another app
 here routes the host or a name that is a CNAME to it. Then the record stays.

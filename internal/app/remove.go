@@ -106,6 +106,7 @@ func (r Remove) Plan(ctx context.Context, raw json.RawMessage) (*kernel.Plan, er
 	// the plan has to come out the same when the rest is resumed.
 	hosts, volumes := map[string]bool{}, map[string]bool{}
 	previews := 0
+	var active *manifest.Manifest
 	for _, rev := range revs {
 		var m manifest.Manifest
 		if err := json.Unmarshal(rev.Manifest, &m); err != nil {
@@ -121,6 +122,9 @@ func (r Remove) Plan(ctx context.Context, raw json.RawMessage) (*kernel.Plan, er
 		if in.Data && m.App != in.App {
 			return nil, fmt.Errorf("revision %s of %s has a manifest for %s; refusing data removal", rev.ID, in.App, m.App)
 		}
+		if rev.Status == state.RevisionActive {
+			active = &m
+		}
 		for host := range m.ManagedHosts() {
 			hosts[host] = true
 		}
@@ -129,6 +133,19 @@ func (r Remove) Plan(ctx context.Context, raw json.RawMessage) (*kernel.Plan, er
 		}
 		if m.Preview != nil {
 			previews++
+		}
+	}
+	// Others can only miss what the edge serves for the app now. That is nothing
+	// once the first step is done, and nothing for the fenced source of a move,
+	// whose containers are stopped and which another machine answers for. A
+	// fence that can't be read says neither, so the app counts as serving.
+	if fenced, _ := MigrationSourceFenced(r.Store.Path(), in.App); active != nil && !fenced {
+		others, err := neighboursOf(ctx, r.Store, in.App, r.with)
+		if err != nil {
+			return nil, err
+		}
+		if err := r.checkSignIn(in.App, active, others); err != nil {
+			return nil, err
 		}
 	}
 	x.hosts = sortedKeys(hosts)
