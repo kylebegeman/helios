@@ -236,7 +236,7 @@ func storageState(row apps.StorageRow) string {
 	case row.Held != "":
 		return removed + ", not deleted (see below)"
 	}
-	return removed + ", deleted after " + storageDate(row.ExpiresAt)
+	return removed + ", checked for deletion from " + storageDate(row.ExpiresAt)
 }
 
 // storageRemarks are the lines under the tables: what is unusual about a

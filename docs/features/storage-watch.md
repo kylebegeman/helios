@@ -23,7 +23,7 @@ machine's own repository, and every removed app whose bucket has not expired.
 | `NEWEST` | when the newest of them was taken |
 | `7D GROWTH` | `SIZE` now against `SIZE` seven days ago. In a bucket's first week of samples it compares with the first sample and says how many days that covers |
 | `DEAD` | `SIZE` less what `restic stats --mode raw-data` counts |
-| `STATE` | for a removed app: its removal date, expiry date and any hold |
+| `STATE` | for a removed app: its removal date, the date from which its bucket is checked for deletion, and any hold |
 
 `DEAD` is the cheapest honest measure restic offers. `restic stats --mode
 raw-data` adds up the stored size of every blob a snapshot still uses, from

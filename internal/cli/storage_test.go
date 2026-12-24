@@ -102,7 +102,7 @@ func TestStorageReportsEveryOwnedBucketAndListsTheRest(t *testing.T) {
 		"BUCKET":             "BUCKET OF SIZE SNAPSHOTS NEWEST 7D GROWTH DEAD STATE",
 		"helios-site":        "helios-site site 16.0 GB 53 " + date(last.Add(-2*time.Hour)) + " +6.0 GB 7.0 GB -",
 		"helios-vps-machine": "helios-vps-machine this machine 200.0 MB 14 " + date(last.Add(-90*time.Minute)) + " 0 B 10.0 MB -",
-		"helios-blog":        "helios-blog blog 3.0 GB ? - 0 B ? removed " + date(removed) + ", deleted after " + date(removed.Add(apps.BucketExpiry)),
+		"helios-blog":        "helios-blog blog 3.0 GB ? - 0 B ? removed " + date(removed) + ", checked for deletion from " + date(removed.Add(apps.BucketExpiry)),
 	} {
 		if got := strings.Join(lines[bucket], " "); got != want {
 			t.Errorf("row of %s:\n got %s\nwant %s\n%s", bucket, got, want, out)
@@ -162,14 +162,14 @@ func TestStorageKeepCancelsAnExpiryAndOnlyTakesARemovedApp(t *testing.T) {
 	if code != 0 || !strings.Contains(out, "cancel the expiry of bucket helios-blog") || !strings.Contains(out, "plan digest ") {
 		t.Fatalf("plan: exit %d, out %q, stderr %q", code, out, errOut)
 	}
-	if out, _, _ := run(t, dir, "storage"); !strings.Contains(out, "deleted after") {
+	if out, _, _ := run(t, dir, "storage"); !strings.Contains(out, "checked for deletion from") {
 		t.Fatalf("--plan kept the bucket:\n%s", out)
 	}
 	if _, errOut, code := run(t, dir, "storage", "keep", "blog", "--yes"); code != 0 {
 		t.Fatalf("keep: exit %d, stderr %q", code, errOut)
 	}
 	out, _, _ = run(t, dir, "storage")
-	if want := "removed " + removed.Local().Format("2006-01-02") + ", kept"; !strings.Contains(out, want) || strings.Contains(out, "deleted after") {
+	if want := "removed " + removed.Local().Format("2006-01-02") + ", kept"; !strings.Contains(out, want) || strings.Contains(out, "checked for deletion from") {
 		t.Fatalf("the report doesn't say %q:\n%s", want, out)
 	}
 	if _, errOut, code := run(t, dir, "storage", "keep", "blog", "--yes"); code == 0 || !strings.Contains(errOut, "is kept already") {
