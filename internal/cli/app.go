@@ -475,8 +475,10 @@ func newRemove(a *app) *cobra.Command {
 stay unless asked, so it can be restored or deployed again with what it had.
 
 --data removes them too, the secrets included. No backup of the app can be
-restored without its secrets, so run helios backup helios first: that backup
-keeps them. For an app that is no longer on this machine, --data removes
+restored without its secrets. To put one back on this machine afterwards,
+carry them over the removal as helios restore --help shows. helios backup
+helios keeps them as well, but a machine is recovered from that only while it
+has no apps. For an app that is no longer on this machine, --data removes
 whatever it left behind: its sealed secrets, volumes, database and networks.
 
 An app that answers the sign-in for others here, as the Core that the loom

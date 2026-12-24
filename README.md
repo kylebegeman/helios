@@ -465,8 +465,21 @@ stops and which command changes it.
 Removing an app starts a 30-day waiting period for its backup bucket. After
 `--data`, those backups are the only way to restore the removed data, and the
 plan says so if none is on record here. They can't be restored without the
-app's sealed secrets, which `--data` removes too. Run `helios backup helios`
-before it: that backup keeps them.
+app's sealed secrets, which `--data` removes too. To put a deployed app's data
+back on the same machine, carry the secrets over the removal:
+
+```sh
+helios backup helios                      # a safety copy
+helios move secrets blog --to $(helios secret recipient) > blog.age
+helios remove blog --data
+helios move secrets blog --accept < blog.age   # within ten minutes
+helios restore blog
+```
+
+The machine backup keeps the secrets for good, but a machine is recovered from
+it only while it has no apps. A snapshot from before Helios 0.7.30, of an app
+that has secrets, can't be restored this way: it is checked against the
+revision it was made of, which the removal forgets.
 
 `helios storage` shows the date and any ownership hold. At expiry the sweep
 can delete an empty bucket or a remainder containing only proven local

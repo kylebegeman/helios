@@ -1,5 +1,5 @@
 target loom, resume
  1 volumes: remove loom's volumes: bedrock-loom-files, bedrock-loom-postgres (its database), bedrock-loom.drill.files (no way back except a backup)
  2 networks: remove loom's networks: bedrock-loom, bedrock.edge.loom
- 3 secrets: forget loom's sealed secrets: 2 names at version 1 (no backup of the app can be restored without them, and only a machine backup made before now, helios backup helios, keeps them)
+ 3 secrets: forget loom's sealed secrets: 2 names at version 1 (no backup of the app can be restored without them: to restore one on this machine, carry them over first as helios restore --help shows; a machine backup, helios backup helios, keeps them for a machine without apps)
  4 forget: forget whatever else the machine keeps about loom: <state>/apps/loom, <state>/builds/loom; no backup of it is on record here

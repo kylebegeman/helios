@@ -44,10 +44,11 @@ func restoreProvenanceFixture(t *testing.T) (*restoring, state.Revision) {
 	return x, rev
 }
 
-// Someone who wants a deployed app's data back meets this refusal, then the
-// removal it speaks of. That removal takes the secrets the backup is checked
-// against, so both have to say it before anything is gone.
-func TestARestoreIsNotMadeImpossibleByItsOwnAdvice(t *testing.T) {
+// Someone who wants a deployed app's data back meets this refusal first, and
+// does what it says. By the time a restore refuses the backup for want of the
+// secrets it is checked against, the data and the secrets are gone, so the way
+// it names has to end in a restore, on a machine that runs other apps too.
+func TestTheAdviceOfARefusedRestoreEndsInOne(t *testing.T) {
 	ctx := context.Background()
 	dockertest.New(t)
 	x, rev := restoreProvenanceFixture(t)
@@ -59,6 +60,7 @@ func TestARestoreIsNotMadeImpossibleByItsOwnAdvice(t *testing.T) {
 	if err := x.r.Store.SaveRevision(ctx, rev); err != nil {
 		t.Fatal(err)
 	}
+	seedApp(t, x.r.Store, "blog")
 	if _, err := x.manifest(ctx); err != nil {
 		t.Fatalf("the backup can't be restored to begin with: %v", err)
 	}
@@ -67,13 +69,69 @@ func TestARestoreIsNotMadeImpossibleByItsOwnAdvice(t *testing.T) {
 	if err == nil {
 		t.Fatal("a deployed app was restored over")
 	}
-	for _, said := range []string{"helios remove " + x.app + " --data", "also removes the app's sealed secrets", "this backup can't be restored without them", "run helios backup helios first, which keeps them", "helios drill " + x.app} {
-		if !strings.Contains(err.Error(), said) {
-			t.Errorf("the refusal doesn't say %q: %v", said, err)
+	refusal := err.Error()
+	r := Remove{Store: x.r.Store, Secrets: x.r.Secrets, StateDir: x.r.StateDir}
+	var sealed string
+	type command struct {
+		line string
+		run  func()
+	}
+	commands := []command{
+		{"helios move secrets " + x.app + " --to $(helios secret recipient)", func() {
+			recipient, _, _, err := x.r.Secrets.EnsureKey()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if sealed, err = x.r.Secrets.ExportBundle(x.app, recipient); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"helios remove " + x.app + " --data", func() { remove(t, r, RemoveInput{App: x.app, Data: true}) }},
+		{"helios move secrets " + x.app + " --accept", func() {
+			if _, err := x.r.Secrets.ImportBundle(x.app, strings.NewReader(sealed)); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	}
+	slices.SortFunc(commands, func(a, b command) int {
+		return strings.Index(refusal, a.line) - strings.Index(refusal, b.line)
+	})
+	for _, c := range commands {
+		if strings.Contains(refusal, c.line) {
+			c.run()
 		}
 	}
+	if _, err := x.manifest(ctx); err != nil {
+		t.Errorf("doing what the refusal says ends in %v\nit says: %s", err, refusal)
+	}
+	// A machine backup keeps the secrets, and this machine can't be recovered
+	// from it while it runs an app.
+	if err := (RecoverMachine{Store: x.r.Store, Secrets: x.r.Secrets}).cleanTarget(ctx); err == nil {
+		t.Error("a machine with an app is a clean one")
+	}
+	for _, said := range []string{"helios backup helios", "recovered only onto a machine without apps", "within ten minutes", "from before helios 0.7.30", "helios drill " + x.app} {
+		if !strings.Contains(refusal, said) {
+			t.Errorf("the refusal doesn't say %q: %s", said, refusal)
+		}
+	}
+}
+
+// The removal takes the secrets that the app's backups are checked against, and
+// says it before they are gone, with what keeps them.
+func TestARemovalOfTheSecretsSaysWhatNeedsThem(t *testing.T) {
+	ctx := context.Background()
+	dockertest.New(t)
+	x, rev := restoreProvenanceFixture(t)
+	setStorage(t, x.r.Secrets, "helios", "key-one")
+	if err := writeAppBackupProvenance(x.staging, rev, time.Now(), x.r.Secrets, "fixture"); err != nil {
+		t.Fatal(err)
+	}
+	rev.Status = state.RevisionActive
+	if err := x.r.Store.SaveRevision(ctx, rev); err != nil {
+		t.Fatal(err)
+	}
 	r := Remove{Store: x.r.Store, Secrets: x.r.Secrets, StateDir: x.r.StateDir}
-	const warning = "sealed secrets (no backup of the app can be restored without them, and only a machine backup made before now, helios backup helios, keeps them)"
+	const warning = "sealed secrets (no backup of the app can be restored without them: to restore one on this machine, carry them over first as helios restore --help shows; a machine backup, helios backup helios, keeps them for a machine without apps)"
 	for _, in := range []RemoveInput{{App: x.app, Secrets: true}, {App: x.app, Data: true}} {
 		raw, err := json.Marshal(in)
 		if err != nil {

@@ -434,8 +434,9 @@ func (x *removal) dataStep() kernel.Step {
 }
 
 // withoutSecrets is what a plan says of the sealed secrets it removes: they
-// are what the app's backups are checked against before a restore.
-const withoutSecrets = "no backup of the app can be restored without them, and only a machine backup made before now, helios backup helios, keeps them"
+// are what the app's backups are checked against before a restore. A machine
+// backup has them too, but only for a machine that is recovered from it.
+const withoutSecrets = "no backup of the app can be restored without them: to restore one on this machine, carry them over first as helios restore --help shows; a machine backup, helios backup helios, keeps them for a machine without apps"
 
 func (x *removal) forgetStep() kernel.Step {
 	change := "remove the app's network and forget it"

@@ -2064,8 +2064,10 @@ Take an app off this machine. Its volumes, database and sealed secrets
 stay unless asked, so it can be restored or deployed again with what it had.
 
 --data removes them too, the secrets included. No backup of the app can be
-restored without its secrets, so run helios backup helios first: that backup
-keeps them. For an app that is no longer on this machine, --data removes
+restored without its secrets. To put one back on this machine afterwards,
+carry them over the removal as helios restore --help shows. helios backup
+helios keeps them as well, but a machine is recovered from that only while it
+has no apps. For an app that is no longer on this machine, --data removes
 whatever it left behind: its sealed secrets, volumes, database and networks.
 
 An app that answers the sign-in for others here, as the Core that the loom
@@ -2110,7 +2112,28 @@ Global Flags:
       --targets-file string   the local named-target configuration (default "~/.bedrock/targets.json")
 == helios restore (hidden false)
 Bring an app's data back from its bucket onto this machine, before deploying it here.
+Bring an app's data back from its bucket onto this machine, before deploying
+it here. Its volumes and database have to be empty, and the secrets of the
+revision that was backed up have to be sealed here, or the restore is refused.
 
+An app that is deployed here has to make way first, and its removal takes the
+secrets along with the data. Carry them over it:
+
+  helios backup helios                      # a safety copy, see below
+  helios move secrets <app> --to $(helios secret recipient) > secrets.age
+  helios remove <app> --data
+  helios move secrets <app> --accept < secrets.age
+  helios restore <app>
+  helios deploy <source>
+
+The sealed file can be read for ten minutes. It holds the secrets as they are
+now: if one changed since the backup, set the old value with helios secret set
+before the restore. The machine backup keeps them for good, but a machine is
+recovered from it only while it has no apps.
+
+A snapshot from before helios 0.7.30, of an app that has secrets, can't be
+restored this way: it is checked against the revision it was made of, which
+the removal forgets. helios drill <app> tests a backup and changes nothing.
 Usage:
   helios restore <app> [flags]
 
