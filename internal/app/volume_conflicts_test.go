@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/kylebegeman/helios/internal/docker"
 	"github.com/kylebegeman/helios/internal/docker/dockertest"
+	"github.com/kylebegeman/helios/internal/kernel"
 	"github.com/kylebegeman/helios/internal/manifest"
 	"github.com/kylebegeman/helios/internal/state"
 )
@@ -83,6 +85,63 @@ func TestADeployIsRefusedAVolumeAnotherAppNames(t *testing.T) {
 	saveAs(t, store, keeping(t, "loom-runner", `{"volumes":{"state":{}}}`), state.RevisionActive)
 	if _, err := d.rollout(ctx, history, "20260920-previous", nil); err != nil {
 		t.Fatalf("a rollback was refused: %v", err)
+	}
+}
+
+// Two apps can share a volume from before a deploy was refused it, and so can an
+// app and a revision its neighbour only keeps on record. The volume is in use as
+// it is. Refusing the next deploy parts nobody and keeps a fix from going live,
+// so only a volume that is new to the app is refused, and the plan says which
+// one another app names too.
+func TestAnAppGoesOnDeployingWithAVolumeAnotherAppNames(t *testing.T) {
+	ctx := context.Background()
+	const shared = "another app here names a volume of this one: "
+	loom, runner := keeping(t, "loom", `{"volumes":{"runner-state":{}}}`), keeping(t, "loom-runner", `{"volumes":{"state":{}}}`)
+	plan := func(t *testing.T, store *state.Store, m *manifest.Manifest) (*kernel.Step, error) {
+		t.Helper()
+		p, err := Deploy{Store: store, StateDir: t.TempDir()}.rollout(ctx, m, "20260921-120000", &buildFrom{source: t.TempDir()})
+		if err != nil {
+			return nil, err
+		}
+		return &p.Steps[slices.IndexFunc(p.Steps, func(st kernel.Step) bool { return st.Name == "data" })], nil
+	}
+	for name, test := range map[string]struct {
+		neighbour *manifest.Manifest
+		status    state.RevisionStatus
+		m         *manifest.Manifest
+		note      string
+	}{
+		"both are live":                      {loom, state.RevisionActive, runner, shared + "its state and loom's runner-state are both the Docker volume bedrock-loom-runner-state"},
+		"the other one asks":                 {runner, state.RevisionActive, loom, shared + "its runner-state and loom-runner's state are both the Docker volume bedrock-loom-runner-state"},
+		"the neighbour only used to name it": {loom, state.RevisionRetired, runner, shared + "its state and loom's runner-state are both the Docker volume bedrock-loom-runner-state"},
+		"nobody else names it":               {keeping(t, "loom", `{"volumes":{"files":{}}}`), state.RevisionActive, runner, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			store := releaseTestStore(t)
+			saveAs(t, store, test.m, state.RevisionActive)
+			alone, err := plan(t, store, test.m)
+			if err != nil {
+				t.Fatal(err)
+			}
+			saveAs(t, store, test.neighbour, test.status)
+			step, err := plan(t, store, test.m)
+			if err != nil {
+				t.Fatalf("the next deploy is refused what the app has: %v", err)
+			}
+			// The neighbour can come or go while a deploy waits to be resumed.
+			if step.Note != test.note || step.Change != alone.Change {
+				t.Errorf("the data step says %q (%q), want %q (%q)", step.Change, step.Note, alone.Change, test.note)
+			}
+		})
+	}
+
+	// What it doesn't have yet is another matter, beside the volume it shares.
+	store := releaseTestStore(t)
+	saveAs(t, store, runner, state.RevisionActive)
+	saveAs(t, store, keeping(t, "loom", `{"volumes":{"runner-state":{},"runner-cache":{}}}`), state.RevisionActive)
+	_, err := plan(t, store, keeping(t, "loom-runner", `{"volumes":{"state":{},"cache":{}}}`))
+	if err == nil || !strings.Contains(err.Error(), "bedrock-loom-runner-cache") || strings.Contains(err.Error(), "bedrock-loom-runner-state") {
+		t.Fatalf("a second volume of loom's: %v", err)
 	}
 }
 

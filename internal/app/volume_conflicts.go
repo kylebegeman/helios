@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/kylebegeman/helios/internal/docker"
@@ -14,20 +15,45 @@ import (
 // checkVolumeConflicts refuses to put an app on the machine whose data would be
 // in a Docker volume that another app names, now or in a revision kept on
 // record: the two would write into each other's files, and removing one with
-// its data would take the other's.
-func checkVolumeConflicts(ctx context.Context, store *state.Store, m *manifest.Manifest) error {
+// its data would take the other's. A volume that the app's live revision has is
+// in use whether this deploy goes ahead or not. Refusing that one would part
+// nobody and hold back every later deploy, so it is what note says instead.
+func checkVolumeConflicts(ctx context.Context, store *state.Store, m *manifest.Manifest) (note string, err error) {
 	mine := dockerVolumes(m.App, m)
 	if store == nil || len(mine) == 0 {
-		return nil
+		return "", nil
 	}
 	theirs, err := volumesOfOthers(ctx, store, m.App)
 	if err != nil {
-		return err
+		return "", err
 	}
-	if clashes := sharedVolumes(m.App, mine, theirs); len(clashes) > 0 {
-		return fmt.Errorf("%s can't keep data in a volume that another app on this machine names: %s; call the volume or the app something else (a new name starts empty)", m.App, strings.Join(clashes, "; "))
+	live, err := store.RevisionWithStatus(ctx, m.App, state.RevisionActive)
+	if err != nil {
+		return "", err
 	}
-	return nil
+	var had []string
+	if live != nil {
+		// One that doesn't parse says nothing of what the app has.
+		var running manifest.Manifest
+		if json.Unmarshal(live.Manifest, &running) == nil {
+			had = dockerVolumes(m.App, &running)
+		}
+	}
+	var fresh, inUse []string
+	for _, volume := range mine {
+		if slices.Contains(had, volume) {
+			inUse = append(inUse, volume)
+		} else {
+			fresh = append(fresh, volume)
+		}
+	}
+	if clashes := sharedVolumes(m.App, fresh, theirs); len(clashes) > 0 {
+		return "", fmt.Errorf("%s can't keep data in a volume that another app on this machine names: %s; call the volume or the app something else (a new name starts empty)", m.App, strings.Join(clashes, "; "))
+	}
+	if shared := sharedVolumes(m.App, inUse, theirs); len(shared) > 0 {
+		note = "another app here names a volume of this one: " + strings.Join(shared, "; ")
+	}
+	return note, nil
 }
 
 // sharedVolumes says which of an app's Docker volumes another app names as

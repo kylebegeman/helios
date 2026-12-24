@@ -332,7 +332,8 @@ is a socket only the machine reaches.
 A volume is `bedrock-<app>-<volume>` to Docker, and either name can hold a
 hyphen, so the volume `runner-state` of an app `loom` and the volume `state` of
 an app `loom-runner` would be one. The second deploy is refused while it is
-still a plan.
+still a plan. Two apps that already share a volume, from before Helios checked,
+go on deploying with it, and the plan says so.
 
 | Default | What a workload gets |
 |---|---|

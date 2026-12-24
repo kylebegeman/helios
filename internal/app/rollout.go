@@ -73,8 +73,9 @@ func (d Deploy) rollout(ctx context.Context, m *manifest.Manifest, revision stri
 	}
 	// A rollback brings back what is on record, which has kept every later
 	// deploy of another app away from its volumes.
+	shared := ""
 	if from != nil {
-		if err := checkVolumeConflicts(ctx, r.store, m); err != nil {
+		if shared, err = checkVolumeConflicts(ctx, r.store, m); err != nil {
 			return nil, err
 		}
 	}
@@ -112,7 +113,9 @@ func (d Deploy) rollout(ctx context.Context, m *manifest.Manifest, revision stri
 		add(r.secretsStep())
 	}
 	if m.Data != nil {
-		add(r.dataStep())
+		data := r.dataStep()
+		data.Note = notes(data.Note, shared)
+		add(data)
 	}
 	if from != nil {
 		for _, group := range buildGroups(m) {
