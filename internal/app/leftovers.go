@@ -43,7 +43,8 @@ type leftovers struct {
 	// credentials says whether the webhook secret or deploy key helios
 	// made for it are still among the integration credentials.
 	credentials bool
-	// backups says what becomes of its backups in the storage bucket.
+	// backups says what becomes of its backups in the storage bucket, or
+	// that none is on record here.
 	backups string
 }
 
@@ -123,14 +124,19 @@ func (r Remove) planLeftovers(ctx context.Context, in RemoveInput, stateDir stri
 // that fits a longer-named app still known here (loom-runner's, looking
 // for loom's), is left to that app.
 func (r Remove) findLeftovers(ctx context.Context, app, stateDir string) (*leftovers, error) {
-	l := &leftovers{app: app, backups: "its backups in the storage bucket stay"}
+	l := &leftovers{app: app, backups: "its backups in the storage bucket stay, and are the only way to bring its data back"}
+	backedUp, err := r.Store.SnapshotOnRecord(ctx, app)
+	if err != nil {
+		return nil, err
+	}
 	// An earlier removal may have started the bucket's 30 days.
 	switch t, err := r.Store.StorageTombstone(ctx, app); {
-	case errors.Is(err, state.ErrNotFound):
-	case err != nil:
+	case err != nil && !errors.Is(err, state.ErrNotFound):
 		return nil, err
-	case !t.Moved && !t.Kept():
-		l.backups = fmt.Sprintf("bucket %s is eligible for a deletion check from %s unless helios storage keep %s cancels expiry. %s", t.Bucket, t.RemovedAt.Add(BucketExpiry).UTC().Format("2006-01-02"), app, bucketDeletionScope)
+	case !backedUp:
+		l.backups = noBackup
+	case err == nil && !t.Moved && !t.Kept():
+		l.backups = fmt.Sprintf("its backups are the only way to bring its data back, and bucket %s is eligible for a deletion check from %s unless helios storage keep %s cancels expiry. %s", t.Bucket, t.RemovedAt.Add(BucketExpiry).UTC().Format("2006-01-02"), app, bucketDeletionScope)
 	}
 	if r.Secrets != nil {
 		names, version, err := r.Secrets.Names(app)
@@ -394,7 +400,7 @@ func (l *leftovers) forgetStep(r Remove, stateDir string) kernel.Step {
 	if len(kept) > 0 {
 		change += ": " + strings.Join(kept, "; ")
 	}
-	change += "; " + l.backups + ", and are the only way to bring its data back"
+	change += "; " + l.backups
 	return kernel.Step{
 		Name: "forget", Change: change,
 		Apply: func(ctx context.Context, out io.Writer) error {

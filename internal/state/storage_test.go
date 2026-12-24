@@ -369,6 +369,41 @@ func TestSnapshotsMadeCountsOnlySuccessfulRunsOfTheKindsAsked(t *testing.T) {
 	}
 }
 
+// Whether an app was ever backed up doesn't depend on who made the snapshot, or
+// on what became of the run that wrote it.
+func TestASnapshotIsOnRecordWhoeverMadeIt(t *testing.T) {
+	ctx := context.Background()
+	s := open(t)
+	run := func(app, kind string, r BackupRun) int64 {
+		t.Helper()
+		id, err := s.StartBackupRun(ctx, app, kind, storageDay)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.FinishedAt = storageDay
+		if err := s.FinishBackupRun(ctx, id, r); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	run("made", BackupRunBackup, BackupRun{OK: true, Snapshot: "aaaa"})
+	run("restored", BackupRunRestore, BackupRun{OK: true, Snapshot: "bbbb"})
+	run("recovered", BackupRunBackup, BackupRun{OK: true, Snapshot: "cccc"})
+	if _, err := s.db.ExecContext(ctx, `UPDATE backup_runs SET imported = 1 WHERE app = 'recovered'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RecordSnapshotMade(ctx, run("wrote-then-failed", BackupRunBackup, BackupRun{Error: "a writer did not start again"}), strings.Repeat("d", 64)); err != nil {
+		t.Fatal(err)
+	}
+	run("failed", BackupRunBackup, BackupRun{Error: "no storage"})
+	run("skipped", BackupRunDrillSkip, BackupRun{OK: true})
+	for app, want := range map[string]bool{"made": true, "restored": true, "recovered": true, "wrote-then-failed": true, "failed": false, "skipped": false, "never": false} {
+		if got, err := s.SnapshotOnRecord(ctx, app); err != nil || got != want {
+			t.Errorf("%s: %t, %v; want %t", app, got, err, want)
+		}
+	}
+}
+
 // A machine recovery copies the source machine's backup runs. They stay
 // that machine's record: a snapshot they name was not made here.
 func TestRunsAMachineRecoveryImportedAreNotThisMachines(t *testing.T) {

@@ -483,14 +483,18 @@ The DNS records helios made for the app go with it if they still point at
 this machine, unless another app here routes the host. Then the record
 stays, and the plan names the app it stays for.
 
-The app's backups stay in its storage bucket for 30 days, and after --data
-they are the only way back. Then the bucket is deleted with every backup in
-it, provided every snapshot in it is one this machine made. The plan names
-the bucket and says so; helios storage shows the date, helios storage keep
-<app> cancels it, and deploying the app again clears it. A bucket this
-machine never backed the app up to is left alone, and so is the bucket of
-an app that left through a move, unless the app is deployed here and
-removed again.`,
+Removing an app starts a 30-day waiting period for its backup bucket. After
+--data, the backups in it are the only way to restore the removed data, and
+the plan says so if none is on record here. At expiry the bucket is deleted
+only if it is empty, or holds nothing but snapshots this machine recorded
+making. An intact restic repository holds more: helios can't tell who wrote
+its packs, keys and indexes, so it stays, can still be restored from, and
+costs storage until you review it at the storage provider. The plan names
+the bucket, and helios storage shows the date and why a bucket is held.
+helios storage keep <app> cancels the expiry, and deploying the app again
+clears it. A bucket this machine never backed the app up to is left alone,
+and so is the bucket of an app that left through a move, unless the app is
+deployed here and removed again.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return a.operate(cmd.Context(), apps.RemoveKind, apps.RemoveInput{App: args[0], Data: data, Secrets: forgetSecrets}, planOnly)

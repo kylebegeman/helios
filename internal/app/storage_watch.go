@@ -926,7 +926,14 @@ type bucketFate struct {
 	// moved means a move is on record for the app, so the bucket may be in
 	// use by the machine at the other end and never expires here.
 	moved bool
+	// backedUp says that a snapshot of the app is on record here. Without
+	// one, no plan speaks of its backups as if there were any.
+	backedUp bool
 }
+
+// noBackup is what a plan says of the backups of an app that has none on
+// record here. Another machine may still have made some.
+const noBackup = "no backup of it is on record here"
 
 // bucketFate decides, when a removal is planned, whether the app's bucket
 // starts to expire. It needs no network, and it errs towards keeping: only
@@ -935,20 +942,25 @@ type bucketFate struct {
 // an app of the same name on another machine may be what fills the bucket,
 // and this machine never wrote to it.
 func (r Remove) bucketFate(ctx context.Context, app string) (bucketFate, error) {
+	backedUp, err := r.Store.SnapshotOnRecord(ctx, app)
+	if err != nil {
+		return bucketFate{}, err
+	}
+	noBucket := bucketFate{backedUp: backedUp}
 	if r.Secrets == nil {
-		return bucketFate{}, nil
+		return noBucket, nil
 	}
 	st, err := integration.LoadStorage(r.Secrets)
 	if errors.Is(err, integration.ErrNotSet) {
-		return bucketFate{}, nil
+		return noBucket, nil
 	}
 	if err != nil {
 		return bucketFate{}, err
 	}
 	if st.BucketPrefix == "" {
-		return bucketFate{}, nil
+		return noBucket, nil
 	}
-	fate := bucketFate{bucket: st.Bucket(app), credentials: storageCredentials(st)}
+	fate := bucketFate{bucket: st.Bucket(app), credentials: storageCredentials(st), backedUp: backedUp}
 	// An interrupted removal of a moved app left its mark before it forgot
 	// the move; a retry finds the mark and not the move.
 	earlier, err := r.Store.StorageTombstone(ctx, app)
@@ -970,7 +982,7 @@ func (r Remove) bucketFate(ctx context.Context, app string) (bucketFate, error) 
 	if len(made) > 0 {
 		return fate, nil
 	}
-	return bucketFate{}, nil
+	return noBucket, nil
 }
 
 // change is what the removal's last step says about the bucket.
@@ -978,6 +990,8 @@ func (f bucketFate) change(app string) string {
 	switch {
 	case f.bucket == "":
 		return ""
+	case f.moved && !f.backedUp:
+		return fmt.Sprintf("; bucket %s stays, because a move is on record for it and the machine at the other end may use it", f.bucket)
 	case f.moved:
 		return fmt.Sprintf("; its backups in bucket %s stay, because a move is on record for it and the machine at the other end may use the bucket", f.bucket)
 	}
@@ -986,7 +1000,10 @@ func (f bucketFate) change(app string) string {
 
 // afterData is what the data step says about the backups.
 func (f bucketFate) afterData() string {
-	if f.bucket != "" && !f.moved {
+	switch {
+	case !f.backedUp:
+		return noBackup
+	case f.bucket != "" && !f.moved:
 		return fmt.Sprintf("its backups in the storage bucket stay for at least %d days", int(BucketExpiry/(24*time.Hour)))
 	}
 	return "its backups in the storage bucket stay"

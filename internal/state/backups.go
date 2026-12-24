@@ -201,6 +201,15 @@ func (s *Store) SnapshotsFailedRunsMade(ctx context.Context, app, kind string) (
 	return out, rows.Err()
 }
 
+// SnapshotOnRecord reports whether a run on this machine names a snapshot of an
+// app: one it made, restored or drilled, or one that came with a machine
+// recovery. Who made the snapshot is another question; see SnapshotsMade.
+func (s *Store) SnapshotOnRecord(ctx context.Context, app string) (bool, error) {
+	var found bool
+	err := s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM backup_runs WHERE app = ? AND (ok = 1 AND snapshot != '' OR snapshot_made != ''))`, app).Scan(&found)
+	return found, err
+}
+
 const backupRunColumns = `id, app, kind, started_at, finished_at, ok, snapshot, snapshot_at, files, bytes, detail, error`
 
 // BackupRun returns the recorded run identified by id.

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/kylebegeman/helios/internal/docker/dockertest"
+	"github.com/kylebegeman/helios/internal/kernel"
 	"github.com/kylebegeman/helios/internal/secrets"
 	"github.com/kylebegeman/helios/internal/state"
 )
@@ -171,6 +172,7 @@ func TestRemovingAnAppWithNothingBackedUpRecordsNoTombstone(t *testing.T) {
 		r, _ := removeFixture(t)
 		fake := dockertest.New(t)
 		fake.AddVolume("bedrock-old-uploads", map[string]string{"bedrock.owner": "bedrock", "bedrock.app": "old"})
+		backedUp(t, r.Store, "old", state.BackupRunBackup, strings.Repeat("a", 64))
 		change := remove(t, r, RemoveInput{App: "old", Data: true})
 		if !strings.Contains(change, "its backups in the storage bucket stay, and are the only way to bring its data back") {
 			t.Fatalf("plan: %s", change)
@@ -179,6 +181,84 @@ func TestRemovingAnAppWithNothingBackedUpRecordsNoTombstone(t *testing.T) {
 			t.Fatalf("removing leftovers recorded %+v", got)
 		}
 	})
+}
+
+// Whoever approves a removal with --data gives up the only copy if there is no
+// backup, and this machine knows whether it has seen one.
+func TestADataRemovalPromisesOnlyBackupsOnRecord(t *testing.T) {
+	ctx := context.Background()
+	const none = "no backup of it is on record here"
+	const stay = "its backups in the storage bucket stay"
+	snapshot := strings.Repeat("a", 64)
+	for name, test := range map[string]struct {
+		storage bool
+		record  func(t *testing.T, store *state.Store)
+		says    string
+	}{
+		"storage was never set":               {says: none},
+		"storage is set, nothing backed up":   {storage: true, says: none},
+		"every backup failed":                 {storage: true, says: none, record: func(t *testing.T, store *state.Store) { backedUp(t, store, "blog", state.BackupRunBackup, "") }},
+		"another app was backed up":           {storage: true, says: none, record: func(t *testing.T, store *state.Store) { backedUp(t, store, "shop", state.BackupRunBackup, snapshot) }},
+		"backed up here":                      {storage: true, says: stay + " for at least 30 days", record: func(t *testing.T, store *state.Store) { backedUp(t, store, "blog", state.BackupRunBackup, snapshot) }},
+		"backed up, and storage is unset now": {says: stay, record: func(t *testing.T, store *state.Store) { backedUp(t, store, "blog", state.BackupRunBackup, snapshot) }},
+		"only restored here":                  {storage: true, says: stay, record: func(t *testing.T, store *state.Store) { backedUp(t, store, "blog", state.BackupRunRestore, snapshot) }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r, _ := removeFixture(t)
+			if !test.storage {
+				r.Secrets = newSecrets(t)
+			}
+			if test.record != nil {
+				test.record(t, r.Store)
+			}
+			promises := func(p *kernel.Plan) {
+				t.Helper()
+				text := planText(p)
+				if !strings.Contains(text, test.says) || test.says == none && strings.Contains(text, "its backups") || test.says != none && strings.Contains(text, none) {
+					t.Fatalf("want %q:\n%s", test.says, text)
+				}
+			}
+			seedManifest(t, r.Store, "blog", dataManifest)
+			raw := json.RawMessage(`{"app":"blog","data":true}`)
+			p, err := r.Plan(ctx, raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if p.Steps[3].Name != "data" || !strings.Contains(p.Steps[3].Change, "(no way back except a backup; "+test.says+")") {
+				t.Fatalf("the data step: %s", p.Steps[3].Change)
+			}
+			promises(p)
+			// The same goes for what an app removed without its data left.
+			if err := r.Store.RemoveApp(ctx, "blog"); err != nil {
+				t.Fatal(err)
+			}
+			fake := dockertest.New(t)
+			fake.AddVolume("bedrock-blog-uploads", map[string]string{"bedrock.owner": "bedrock"})
+			test.says = strings.TrimSuffix(test.says, " for at least 30 days") // no removal started a clock
+			if p, err = r.Plan(ctx, raw); err != nil {
+				t.Fatal(err)
+			}
+			promises(p)
+		})
+	}
+}
+
+// A move is on record for an app that keeps no data as well. There was nothing
+// to back up then, and the bucket is still not this machine's to delete.
+func TestAMovedAppWithoutBackupsIsNotPromisedAny(t *testing.T) {
+	r, _ := removeFixture(t)
+	seedApp(t, r.Store, "blog")
+	if err := saveMigration(r.Store.Path(), moveRecord("source")); err != nil {
+		t.Fatal(err)
+	}
+	p, err := r.Plan(context.Background(), json.RawMessage(`{"app":"blog","data":true}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := planText(p)
+	if strings.Contains(text, "its backups") || !strings.Contains(text, "no backup of it is on record here") || !strings.Contains(text, "bucket helios-blog stays, because a move is on record for it") {
+		t.Fatalf("the plan:\n%s", text)
+	}
 }
 
 // moveRecord is the record a move leaves on either machine for "blog".
@@ -203,10 +283,12 @@ func TestRemovingAnAppThatMovedNeverStartsAnExpiry(t *testing.T) {
 			t.Fatal("a moved app's bucket comes due")
 		}
 	}
-	for _, role := range []string{"source", "target"} {
+	// The source records its final capture, and the target what it restored.
+	for role, run := range map[string]string{"source": state.BackupRunBackup, "target": state.BackupRunRestore} {
 		t.Run(role, func(t *testing.T) {
 			r, _ := removeFixture(t)
 			seedManifest(t, r.Store, "blog", dataManifest)
+			backedUp(t, r.Store, "blog", run, strings.Repeat("a", 64))
 			if err := saveMigration(r.Store.Path(), moveRecord(role)); err != nil {
 				t.Fatal(err)
 			}
@@ -235,6 +317,7 @@ func TestRemovingAnAppThatMovedNeverStartsAnExpiry(t *testing.T) {
 	t.Run("a removal interrupted after it forgot the move", func(t *testing.T) {
 		r, _ := removeFixture(t)
 		seedManifest(t, r.Store, "blog", dataManifest)
+		backedUp(t, r.Store, "blog", state.BackupRunBackup, strings.Repeat("a", 64))
 		// SaveRevision clears tombstones, so the mark goes in after it.
 		if err := r.Store.MarkStorageMoved(ctx, "blog", "helios-blog", time.Now().UTC()); err != nil {
 			t.Fatal(err)
