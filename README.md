@@ -632,7 +632,9 @@ What to know before turning it on:
   may set different `origin_pull`, so they can switch the host one deploy
   at a time, in either order. The host takes the strictest mode any of
   them asks for, so an app that relaxes a host another app still requires
-  leaves it required.
+  leaves it required. When the only app that asked for it is removed, the
+  host stops asking, and the plan of `helios remove` names the apps that are
+  still served there.
 
 To rotate, mint again into a new file, upload that certificate at
 Cloudflare, associate the hostname with it, and delete the old certificate

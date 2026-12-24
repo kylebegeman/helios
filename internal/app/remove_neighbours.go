@@ -141,3 +141,33 @@ func (r Remove) usesNote(app string, active *manifest.Manifest, others []neighbo
 	}
 	return note
 }
+
+// originPullNote says which hosts ask less of a connection once an app is gone.
+// The edge checks a host by the strictest origin-pull mode any of its apps asks
+// for, so the one that leaves can open it for the others.
+func originPullNote(app string, active *manifest.Manifest, others []neighbour) string {
+	note := ""
+	asked := active.OriginPullHosts()
+	for _, host := range sortedKeys(asked) {
+		left := manifest.OriginPullOff
+		var sharing []string
+		for i := range others {
+			if !slices.Contains(others[i].m.Hosts(), host) {
+				continue
+			}
+			sharing = append(sharing, others[i].app)
+			if mode := others[i].m.OriginPullHosts()[host]; mode.Stricter(left) {
+				left = mode
+			}
+		}
+		if len(sharing) == 0 || !asked[host].Stricter(left) {
+			continue
+		}
+		stops, set := "asking for", "origin_pull"
+		if left != manifest.OriginPullOff {
+			stops, set = "requiring", "origin_pull: required"
+		}
+		note = notes(note, fmt.Sprintf("%s stops %s Cloudflare's certificate for %s, since only %s set %s there", host, stops, strings.Join(sharing, ", "), app, set))
+	}
+	return note
+}

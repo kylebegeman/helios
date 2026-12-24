@@ -16,6 +16,7 @@ import (
 	"github.com/kylebegeman/helios/internal/docker"
 	"github.com/kylebegeman/helios/internal/docker/dockertest"
 	"github.com/kylebegeman/helios/internal/kernel"
+	"github.com/kylebegeman/helios/internal/manifest"
 	"github.com/kylebegeman/helios/internal/state"
 )
 
@@ -103,9 +104,9 @@ func TestRemoveReviewedHistoryCannotCaptureALaterRevision(t *testing.T) {
 }
 
 // interruptRemoval applies the first steps of a removal, leaves the operation as
-// a daemon killed right after the last of them does, and has the next daemon
-// recover it.
-func interruptRemoval(t *testing.T, r Remove, in RemoveInput, steps int) *state.Operation {
+// a daemon killed right after the last of them does, lets something happen
+// meanwhile, and has the next daemon recover it.
+func interruptRemoval(t *testing.T, r Remove, in RemoveInput, steps int, meanwhile func()) *state.Operation {
 	t.Helper()
 	ctx := context.Background()
 	reg := kernel.Registry{}
@@ -142,6 +143,7 @@ func interruptRemoval(t *testing.T, r Remove, in RemoveInput, steps int) *state.
 			t.Fatal(err)
 		}
 	}
+	meanwhile()
 	if _, err := kernel.New(r.Store, reg, "next").Recover(ctx, func(kernel.Event) {}); err != nil {
 		t.Fatal(err)
 	}
@@ -215,7 +217,7 @@ func TestAnInterruptedRemovalFinishesWhateverTheLastDeployWas(t *testing.T) {
 				if got := plan.Steps[1]; len(plan.Steps) != steps || !strings.HasPrefix(got.Change, "remove the DNS records helios keeps for the app: "+test.dns+";") || got.Note != test.note {
 					t.Errorf("the plan says %q (%q) in %d steps", got.Change, got.Note, len(plan.Steps))
 				}
-				if op := interruptRemoval(t, r, test.in, done); op.Status != state.Succeeded {
+				if op := interruptRemoval(t, r, test.in, done, func() {}); op.Status != state.Succeeded {
 					t.Fatalf("the interrupted removal ended %s: %s", op.Status, op.Error)
 				}
 				if _, up := fake.Container(container); up {
@@ -232,5 +234,50 @@ func TestAnInterruptedRemovalFinishesWhateverTheLastDeployWas(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// What a plan says of the app's neighbours is a note, and so is what helios
+// itself loses. They can change before the next daemon takes the removal up, and
+// so can who depends on the app, which nobody does once its routes are gone.
+func TestNeighboursThatComeOrGoLeaveAnInterruptedRemovalToFinish(t *testing.T) {
+	ctx := context.Background()
+	quietEdge(t)
+	const host = "shared.example.com"
+	api := serving(t, "api", manifest.Route{Host: host, Path: "/api", DNS: manifest.DNSProxied})
+	for _, arrives := range []bool{true, false} {
+		t.Run(map[bool]string{true: "one arrives", false: "one leaves"}[arrives], func(t *testing.T) {
+			dockertest.New(t)
+			store, sec := releaseTestStore(t), newSecrets(t)
+			records := cloudflareStandIn(t, sec)
+			records.Seed(madeFor("site", host))
+			signInAt(t, sec, "https://"+host+"/api/cloud/auth/verify")
+			saveActive(t, store, serving(t, "site", manifest.Route{Host: host, DNS: manifest.DNSProxied, OriginPull: manifest.OriginPullRequired}))
+			uses := []HostUse{{At: []HostPath{{host, "/"}}, Stops: "it stops", Until: "you run something"}}
+			r := Remove{Store: store, Secrets: sec, StateDir: t.TempDir(), Addresses: machineAddresses, Uses: func() ([]HostUse, error) { return uses, nil }}
+			left := ""
+			if arrives {
+				left = host
+			} else {
+				saveActive(t, store, api)
+			}
+			op := interruptRemoval(t, r, RemoveInput{App: "site"}, 1, func() {
+				uses = nil
+				if !arrives {
+					if err := store.SetRevisionStatus(ctx, "api", "20260920-120000", state.RevisionRetired); err != nil {
+						t.Fatal(err)
+					}
+					return
+				}
+				saveActive(t, store, api)
+				saveActive(t, store, serving(t, "notes", manifest.Route{Host: "notes.example.com", Auth: manifest.AuthLoom}))
+			})
+			if op.Status != state.Succeeded {
+				t.Fatalf("the interrupted removal ended %s: %s", op.Status, op.Error)
+			}
+			if got := recordNames(records); got != left {
+				t.Errorf("records left: %q, want %q", got, left)
+			}
+		})
 	}
 }

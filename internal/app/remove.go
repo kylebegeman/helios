@@ -75,7 +75,8 @@ type removal struct {
 	preview bool
 	// keepers says which other app still routes a host of this one.
 	keepers map[string]hostKeeper
-	// missed says what stops working elsewhere without the app's routes.
+	// missed says what others lose with the app's routes: apps that share a
+	// host with it, and helios itself.
 	missed string
 	// secrets says whether the app's sealed secrets go too.
 	secrets bool
@@ -141,19 +142,23 @@ func (r Remove) Plan(ctx context.Context, raw json.RawMessage) (*kernel.Plan, er
 			previews++
 		}
 	}
-	// Others can only miss what the edge serves for the app now. That is nothing
-	// once the first step is done, and nothing for the fenced source of a move,
-	// whose containers are stopped and which another machine answers for. A
-	// fence that can't be read says neither, so the app counts as serving.
-	if fenced, _ := MigrationSourceFenced(r.Store.Path(), in.App); active != nil && !fenced {
+	// Others can only miss what the edge does for the app now, and that is
+	// nothing once the first step is done.
+	if active != nil {
 		others, err := neighboursOf(ctx, r.Store, in.App, r.with)
 		if err != nil {
 			return nil, err
 		}
-		if err := r.checkSignIn(in.App, active, others); err != nil {
-			return nil, err
+		x.missed = originPullNote(in.App, active, others)
+		// The fenced source of a move answers nobody here: its containers are
+		// stopped, and another machine serves its hosts. A fence that can't be
+		// read doesn't say so.
+		if fenced, _ := MigrationSourceFenced(r.Store.Path(), in.App); !fenced {
+			if err := r.checkSignIn(in.App, active, others); err != nil {
+				return nil, err
+			}
+			x.missed = notes(x.missed, r.usesNote(in.App, active, others))
 		}
-		x.missed = r.usesNote(in.App, active, others)
 	}
 	x.hosts = sortedKeys(hosts)
 	x.preview = previews > 0 && previews+len(x.unread) == len(revs)
