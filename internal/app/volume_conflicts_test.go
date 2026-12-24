@@ -145,6 +145,78 @@ func TestAnAppGoesOnDeployingWithAVolumeAnotherAppNames(t *testing.T) {
 	}
 }
 
+// A data rollback retires the live revision before it has another. If it stops
+// there, the fix is deployed onto the volume that the app has all along.
+func TestAnAppGoesOnDeployingAfterADataRollbackThatStopped(t *testing.T) {
+	ctx := context.Background()
+	store := releaseTestStore(t)
+	saveAs(t, store, keeping(t, "loom", `{"volumes":{"runner-state":{}}}`), state.RevisionActive)
+	runner := keeping(t, "loom-runner", `{"volumes":{"state":{}}}`)
+	saveAs(t, store, runner, state.RevisionActive)
+	d := Deploy{Store: store, StateDir: t.TempDir()}
+	b := state.ReleaseBoundary{App: runner.App, Revision: "20260920-active", Compatibility: manifest.DataCompatibilityUnknown, Snapshot: strings.Repeat("a", 64), StartedAt: time.Now()}
+	if err := store.PrepareReleaseBoundary(ctx, b); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.BeginReleaseRestore(ctx, b.App, b.Revision, b.Snapshot); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.CompleteReleaseRestore(ctx, b, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if live, err := store.RevisionWithStatus(ctx, runner.App, state.RevisionActive); err != nil || live != nil {
+		t.Fatalf("a revision is live: %v, %v", live, err)
+	}
+	if _, err := d.rollout(ctx, runner, "20260921-120000", &buildFrom{source: t.TempDir()}); err != nil {
+		t.Fatalf("the fix is refused what the app has: %v", err)
+	}
+
+	// A deploy that failed never had the volume.
+	saveAs(t, store, keeping(t, "loom", `{"volumes":{"site-files":{}}}`), state.RevisionPrevious)
+	site := keeping(t, "loom-site", `{"volumes":{"files":{}}}`)
+	saveAs(t, store, site, state.RevisionFailed)
+	if _, err := d.rollout(ctx, site, "20260921-120000", &buildFrom{source: t.TempDir()}); err == nil || !strings.Contains(err.Error(), "bedrock-loom-site-files") {
+		t.Fatalf("a first deploy onto another app's volume: %v", err)
+	}
+}
+
+// What a damaged record of one app names is unknown. That is a reason not to
+// give another app a new volume, and none to stop it from deploying with those
+// it has.
+func TestADamagedRecordHoldsUpOnlyNewVolumes(t *testing.T) {
+	ctx := context.Background()
+	fake := dockertest.New(t)
+	store := releaseTestStore(t)
+	blog := keeping(t, "blog", `{"volumes":{"files":{}}}`)
+	saveAs(t, store, blog, state.RevisionActive)
+	saveAs(t, store, keeping(t, "notes", `{"volumes":{"files":{}}}`), state.RevisionActive)
+	if err := store.SaveRevision(ctx, state.Revision{App: "notes", ID: "20260101-000000", Status: state.RevisionRetired, Manifest: json.RawMessage(`{"app":`), CreatedAt: time.Now().Add(-time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	d := Deploy{Store: store, StateDir: t.TempDir()}
+	from := &buildFrom{source: t.TempDir()}
+	p, err := d.rollout(ctx, blog, "20260921-120000", from)
+	if err != nil {
+		t.Fatalf("a deploy with the volumes it has: %v", err)
+	}
+	if note := p.Steps[slices.IndexFunc(p.Steps, func(st kernel.Step) bool { return st.Name == "data" })].Note; !strings.Contains(note, "unknown: revision 20260101-000000 of notes") {
+		t.Errorf("the plan doesn't say what is unknown: %q", note)
+	}
+	wider := keeping(t, "blog", `{"volumes":{"files":{},"drafts":{}}}`)
+	if _, err = d.rollout(ctx, wider, "20260921-120000", from); err == nil || !strings.Contains(err.Error(), "helios remove notes without --data") {
+		t.Fatalf("a deploy with a new volume: %v", err)
+	}
+	// The way on that it names is one.
+	fake.AddVolume(docker.VolumeName("notes", "files"), map[string]string{docker.LabelOwner: docker.OwnerValue})
+	remove(t, Remove{Store: store, Secrets: newSecrets(t), StateDir: t.TempDir()}, RemoveInput{App: "notes"})
+	if got := strings.Join(fake.VolumeNames(), " "); got != docker.VolumeName("notes", "files") {
+		t.Errorf("the app's volumes after its removal: %q", got)
+	}
+	if _, err := d.rollout(ctx, wider, "20260921-120000", from); err != nil {
+		t.Fatalf("a deploy with a new volume, once the record is gone: %v", err)
+	}
+}
+
 // A staged move is how an app is deployed on the machine it moves to.
 func TestAMoveIsNotStagedOntoAnotherAppsVolume(t *testing.T) {
 	ctx := context.Background()
