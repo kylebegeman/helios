@@ -484,7 +484,9 @@ func (d Drop) Plan(ctx context.Context, raw json.RawMessage) (*kernel.Plan, erro
 	if err != nil {
 		return nil, err
 	}
+	var routes []dns.Route
 	for _, h := range sortedKeys(routed) {
+		routes = append(routes, dns.Route{App: routed[h], Host: h})
 		if h == host {
 			return nil, fmt.Errorf("%s routes %s on this machine; its record goes when the route is retired or the app is removed", routed[h], host)
 		}
@@ -499,7 +501,7 @@ func (d Drop) Plan(ctx context.Context, raw json.RawMessage) (*kernel.Plan, erro
 	if err != nil {
 		return nil, err
 	}
-	drop, err := mgr.Droppable(ctx, host)
+	drop, err := mgr.Droppable(ctx, host, routes)
 	if err != nil {
 		return nil, err
 	}

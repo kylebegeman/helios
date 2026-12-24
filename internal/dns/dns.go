@@ -200,8 +200,8 @@ func (m *Manager) Remove(ctx context.Context, app string, hosts []string, routes
 					return removed, stays, err
 				}
 			}
-			if cname, route, ok := leadsTo(host, inZone[z.ID], routes); ok {
-				stays = append(stays, fmt.Sprintf("%s's %s record stays: the CNAME %s leads to it, and %s routes %s", host, r.Type, cname, route.App, route.Host))
+			if why := leadsTo(host, inZone[z.ID], routes); why != "" {
+				stays = append(stays, fmt.Sprintf("%s's %s record stays: %s", host, r.Type, why))
 				continue
 			}
 			if err := m.CF.Delete(ctx, z.ID, r.ID); err != nil {
@@ -213,11 +213,14 @@ func (m *Manager) Remove(ctx context.Context, app string, hosts []string, routes
 	return removed, stays, nil
 }
 
-// leadsTo finds the first of routes whose host reaches a name through a zone's
-// CNAME records, directly or by way of others, and the CNAME it starts from:
-// the host's own, or a wildcard that covers it.
-func leadsTo(name string, records []cloudflare.Record, routes []Route) (cname string, route Route, ok bool) {
+// leadsTo says why an address record at a name is needed though no route is for
+// that name: the first of routes whose host reaches it through a zone's CNAME
+// records, directly or by way of others, and the CNAME it starts from, which is
+// the host's own or a wildcard that covers it. The name can be a wildcard's too.
+// It is empty when no route needs the record.
+func leadsTo(name string, records []cloudflare.Record, routes []Route) string {
 	plain := func(s string) string { return strings.ToLower(strings.TrimSuffix(s, ".")) }
+	name = plain(name)
 	// Where the record at each name leads: nowhere further, for an address.
 	leads := map[string]string{}
 	for _, r := range records {
@@ -241,14 +244,16 @@ func leadsTo(name string, records []cloudflare.Record, routes []Route) (cname st
 	for _, r := range routes {
 		cname, to := next(r.Host)
 		// CNAMEs can lead round in a circle.
-		for passed := map[string]bool{}; to != "" && !passed[to]; _, to = next(to) {
-			if to == name {
-				return cname, r, true
-			}
+		for passed := map[string]bool{}; to != "" && !passed[to]; {
 			passed[to] = true
+			at, further := next(to)
+			if at == name {
+				return fmt.Sprintf("the CNAME %s leads to it, and %s routes %s", cname, r.App, r.Host)
+			}
+			to = further
 		}
 	}
-	return "", Route{}, false
+	return ""
 }
 
 // namesFor lists the names whose record can answer for a host: its own, and
@@ -305,8 +310,9 @@ func (d Drop) String() string {
 // them unless the wildcard's own name is the one given. Where a record
 // points is what decides, never its comment: one at the name that points
 // anywhere but this machine, a CNAME included, refuses the whole drop, so
-// a name another machine answers for is never cleared from here.
-func (m *Manager) Droppable(ctx context.Context, host string) (Drop, error) {
+// a name another machine answers for is never cleared from here. So does a
+// CNAME by which a host in routes reaches the record.
+func (m *Manager) Droppable(ctx context.Context, host string, routes []Route) (Drop, error) {
 	z, err := m.zone(ctx, host)
 	if err != nil {
 		return Drop{}, err
@@ -333,6 +339,12 @@ func (m *Manager) Droppable(ctx context.Context, host string) (Drop, error) {
 	}
 	if len(d.Records) == 0 {
 		return Drop{}, fmt.Errorf("%s has no A or AAAA record in %s", host, z.Name)
+	}
+	if records, err = m.CF.Records(ctx, z.ID, ""); err != nil {
+		return Drop{}, err
+	}
+	if why := leadsTo(host, records, routes); why != "" {
+		return Drop{}, fmt.Errorf("%s's record is needed here: %s", host, why)
 	}
 	// The API's order is its own; a plan's words must not move with it.
 	sort.Slice(d.Records, func(i, j int) bool {
@@ -538,7 +550,7 @@ type Finding struct {
 	Comment string `json:"comment,omitempty"`
 	What    string `json:"what"`
 	// Droppable marks a record that points here with no route here to
-	// answer for it: what helios dns drop deletes.
+	// answer for it or to need it: what helios dns drop deletes.
 	Droppable bool `json:"droppable,omitempty"`
 }
 
@@ -592,7 +604,7 @@ func (m *Manager) Audit(ctx context.Context, routes []Route) ([]Finding, error) 
 						}
 					}
 				}
-				if mine[r.Content] && !used {
+				if mine[r.Content] && !used && leadsTo(r.Name, records, routes) == "" {
 					f.What, f.Droppable = "a wildcard pointing at this machine that no route here uses", true
 					findings = append(findings, f)
 				}
@@ -615,6 +627,11 @@ func (m *Manager) Audit(ctx context.Context, routes []Route) ([]Finding, error) 
 				f.What = fmt.Sprintf("routed by %s here but points at %s", route.App, r.Content)
 			default:
 				continue
+			}
+			if f.Droppable {
+				if why := leadsTo(r.Name, records, routes); why != "" {
+					f.What, f.Droppable = f.What+"; it is needed all the same: "+why, false
+				}
 			}
 			findings = append(findings, f)
 		}

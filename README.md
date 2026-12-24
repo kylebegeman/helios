@@ -360,8 +360,8 @@ the record, which is yours to look after from then on: it doesn't go with the
 route or the app any more. `helios dns` explains every host; `helios dns audit`
 finds records that point here with nothing routed, and `helios dns drop <host>`
 deletes one: only the A and AAAA records at exactly that name, only when each
-points at this machine, and only when no app here routes the host. A wildcard
-goes only when it is named itself.
+points at this machine, and only when no app here routes the host or a name that
+is a CNAME to it. A wildcard goes only when it is named itself.
 
 An app is told who its visitor is in `X-Forwarded-For` and `X-Real-IP`: one
 address each, whatever the request claimed. Behind Cloudflare's proxy that

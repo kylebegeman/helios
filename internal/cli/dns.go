@@ -184,9 +184,10 @@ such as one helios dns audit finds after an app was removed.
 
 Only the A and AAAA records at exactly that name go, and only when every
 record there points at this machine: a record that names another machine,
-or a CNAME, refuses the drop. A wildcard that covers the host is never
-touched; name the wildcard itself, such as '*.example.com', to drop it,
-and only when no route here falls under it.`,
+or a CNAME, refuses the drop. So does a CNAME elsewhere in the zone that
+leads to the record, if an app here routes its name. A wildcard that covers
+the host is never touched; name the wildcard itself, such as '*.example.com',
+to drop it, and only when no route here falls under it.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return a.operate(cmd.Context(), apps.DropKind, apps.DropInput{Host: args[0]}, planOnly)

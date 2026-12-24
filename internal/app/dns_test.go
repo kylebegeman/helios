@@ -777,3 +777,97 @@ func TestARecordStaysWhileARoutedNameLeadsToIt(t *testing.T) {
 		}
 	})
 }
+
+// A removal keeps a record that a routed name leads to, and then no app here
+// routes that record's own name. The audit must not offer it for deletion, nor
+// the drop take it. Once nothing leads to it any more, both do.
+func TestARecordThatARoutedNameNeedsIsNotDropped(t *testing.T) {
+	ctx := context.Background()
+	const www, pr = "www.example.com", "*.pr.example.com"
+	store, sec := releaseTestStore(t), newSecrets(t)
+	fake := cloudflareStandIn(t, sec)
+	fake.Seed(madeFor("site", www))
+	fake.Seed(cloudflaretest.Record{Type: "CNAME", Name: "docs.example.com", Content: www})
+	fake.Seed(cloudflaretest.Record{Type: "A", Name: pr, Content: thisMachine})
+	fake.Seed(cloudflaretest.Record{Type: "CNAME", Name: "shop.example.com", Content: "shop.pr.example.com"})
+	saveActive(t, store, serving(t, "site", manifest.Route{Host: www, DNS: manifest.DNSDirect}))
+	saveActive(t, store, serving(t, "docs", manifest.Route{Host: "docs.example.com"}))
+	saveActive(t, store, serving(t, "shop", manifest.Route{Host: "shop.example.com"}))
+	plan, err := planRemoval(Remove{Store: store, Secrets: sec, StateDir: t.TempDir(), Addresses: machineAddresses}, "site")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := plan.Steps[1].Apply(ctx, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RemoveApp(ctx, "site"); err != nil {
+		t.Fatal(err)
+	}
+	audit := func() map[string]dns.Finding {
+		t.Helper()
+		routes, err := Routes(ctx, store)
+		if err != nil {
+			t.Fatal(err)
+		}
+		mgr, err := DNSManager(sec, []string{thisMachine})
+		if err != nil {
+			t.Fatal(err)
+		}
+		findings, err := mgr.Audit(ctx, routes)
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := map[string]dns.Finding{}
+		for _, f := range findings {
+			found[f.Host] = f
+		}
+		return found
+	}
+	drop := func(host string) error {
+		_, err := Drop{Store: store, Secrets: sec, Addresses: machineAddresses}.Plan(ctx, json.RawMessage(`{"host":"`+host+`"}`))
+		return err
+	}
+	needed := map[string]string{
+		www: "the CNAME docs.example.com leads to it, and docs routes docs.example.com",
+		pr:  "the CNAME shop.example.com leads to it, and shop routes shop.example.com",
+	}
+	found := audit()
+	if f := found[www]; f.Droppable || !strings.Contains(f.What, "made by helios for site") || !strings.Contains(f.What, needed[www]) {
+		t.Errorf("the audit says of %s: %q, to drop: %t", www, f.What, f.Droppable)
+	}
+	if f, listed := found[pr]; listed {
+		t.Errorf("the audit lists a wildcard in use: %q, to drop: %t", f.What, f.Droppable)
+	}
+	for host, why := range needed {
+		if err := drop(host); err == nil || !strings.Contains(err.Error(), why) {
+			t.Errorf("dropping %s: %v, want %q", host, err, why)
+		}
+	}
+	// A rollback would bring these routes back.
+	for _, app := range []string{"docs", "shop"} {
+		if err := store.SetRevisionStatus(ctx, app, "20260920-120000", state.RevisionPrevious); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for host, why := range needed {
+		if err := drop(host); err == nil || !strings.Contains(err.Error(), why) {
+			t.Errorf("dropping %s from under a previous revision: %v, want %q", host, err, why)
+		}
+	}
+	for _, app := range []string{"docs", "shop"} {
+		if err := store.RemoveApp(ctx, app); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The audit reads the zones that hold a routed host.
+	saveActive(t, store, serving(t, "blog", manifest.Route{Host: "blog.example.com"}))
+	found = audit()
+	for host := range needed {
+		if !found[host].Droppable {
+			t.Errorf("nothing leads to %s any more, and the audit says %q", host, found[host].What)
+		}
+		if err := drop(host); err != nil {
+			t.Errorf("nothing leads to %s any more, and it can't be dropped: %v", host, err)
+		}
+	}
+}

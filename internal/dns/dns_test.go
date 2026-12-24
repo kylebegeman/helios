@@ -201,12 +201,12 @@ func TestADropTakesOnlyRecordsThatPointHereAtExactlyThatName(t *testing.T) {
 		"nothing.begam.in":  "has no A or AAAA record",
 		"shop.nowhere.test": "no zone",
 	} {
-		if _, err := m.Droppable(ctx, host); err == nil || !strings.Contains(err.Error(), want) {
+		if _, err := m.Droppable(ctx, host, nil); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: %v, want %q", host, err, want)
 		}
 	}
 
-	d, err := m.Droppable(ctx, "loom.begam.in")
+	d, err := m.Droppable(ctx, "loom.begam.in", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -230,7 +230,7 @@ func TestADropTakesOnlyRecordsThatPointHereAtExactlyThatName(t *testing.T) {
 	}
 
 	// The wildcard goes only by its own name.
-	d, err = m.Droppable(ctx, "*.begam.in")
+	d, err = m.Droppable(ctx, "*.begam.in", nil)
 	if err != nil || len(d.Records) != 1 {
 		t.Fatalf("%+v %v", d, err)
 	}
@@ -240,7 +240,7 @@ func TestADropStopsWhenTheRecordMovedSinceThePlan(t *testing.T) {
 	ctx := context.Background()
 	m, fake := setup(t)
 	seeded := fake.Seed(cloudflaretest.Record{Type: "A", Name: "loom.begam.in", Content: here})
-	d, err := m.Droppable(ctx, "loom.begam.in")
+	d, err := m.Droppable(ctx, "loom.begam.in", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
