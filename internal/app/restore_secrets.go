@@ -11,6 +11,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/kylebegeman/helios/internal/integration"
 	"github.com/kylebegeman/helios/internal/manifest"
@@ -48,6 +49,16 @@ func snapshotSecretNames(m *manifest.Manifest) []string {
 		names[ObjectsUserName], names[ObjectsPasswordName] = true, true
 	}
 	return sortedKeys(names)
+}
+
+// backupsNeedSecrets reports whether a backup of any of these revisions is
+// restored only with the app's sealed secrets. A manifest that doesn't parse
+// can't say that it isn't.
+func backupsNeedSecrets(revs []state.Revision) bool {
+	return slices.ContainsFunc(revs, func(rev state.Revision) bool {
+		var m manifest.Manifest
+		return json.Unmarshal(rev.Manifest, &m) != nil || len(snapshotSecretNames(&m)) > 0
+	})
 }
 
 func snapshotSecretMAC(p appBackupProvenance, names []string, values map[string]string, password string) ([]byte, error) {

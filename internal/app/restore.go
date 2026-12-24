@@ -83,6 +83,13 @@ func (r RestoreDef) Plan(ctx context.Context, raw json.RawMessage) (*kernel.Plan
 	if rev, err := r.Store.RevisionWithStatus(ctx, in.App, state.RevisionActive); err != nil {
 		return nil, err
 	} else if rev != nil {
+		revs, err := r.Store.Revisions(ctx, in.App)
+		if err != nil {
+			return nil, err
+		}
+		if !backupsNeedSecrets(revs) {
+			return nil, fmt.Errorf("%[1]s is deployed on this machine, and a restore is for one that doesn't run it. helios remove %[1]s --data makes way for one; helios drill %[1]s tests the backup and changes nothing", in.App)
+		}
 		return nil, fmt.Errorf("%[1]s is deployed on this machine, and a restore is for one that doesn't run it. Removing it with its data makes way, but takes the sealed secrets along, and this backup can't be restored without them. So carry them over: helios move secrets %[1]s --to $(helios secret recipient) > %[1]s.age, then helios remove %[1]s --data, then helios move secrets %[1]s --accept < %[1]s.age within ten minutes of the first, then helios restore %[1]s. Run helios backup helios before all that for a safety copy, which is recovered only onto a machine without apps. A snapshot from before helios 0.7.30 is refused even so, because the removal forgets the revision it is checked against. helios drill %[1]s tests the backup and changes nothing", in.App)
 	}
 	x := &restoring{r: r, app: in.App, asked: in.Snapshot, staging: filepath.Join(r.StateDir, "restore", in.App),

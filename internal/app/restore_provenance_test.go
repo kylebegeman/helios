@@ -152,6 +152,48 @@ func TestARemovalOfTheSecretsSaysWhatNeedsThem(t *testing.T) {
 	}
 }
 
+// An app that declares no secret, no database and no object store has backups
+// that a restore checks against nothing. Neither its removal nor the refused
+// restore sends anyone off to save what isn't there. Any revision on record can
+// be the one a backup was made of, so an earlier one that had a secret counts.
+func TestOnlyAnAppWithSecretsIsWarnedOfLosingThem(t *testing.T) {
+	ctx := context.Background()
+	wiki := keeping(t, "wiki", `{"volumes":{"pages":{}}}`)
+	if err := requireRestoreSecrets(newSecrets(t), wiki); err != nil {
+		t.Fatalf("a restore of it asks for secrets: %v", err)
+	}
+	earlier := keeping(t, "wiki", `{"volumes":{"pages":{}}}`)
+	work := earlier.Workloads["work"]
+	work.Secrets = []string{"TOKEN"}
+	earlier.Workloads["work"] = work
+	for _, had := range []bool{false, true} {
+		t.Run(map[bool]string{false: "it never had any", true: "an earlier revision had one"}[had], func(t *testing.T) {
+			dockertest.New(t)
+			store, sec := releaseTestStore(t), newSecrets(t)
+			saveAs(t, store, wiki, state.RevisionActive)
+			if had {
+				saveAs(t, store, earlier, state.RevisionRetired)
+			}
+			_, err := RestoreDef{Store: store, Secrets: sec, StateDir: t.TempDir()}.Plan(ctx, json.RawMessage(`{"app":"wiki"}`))
+			if err == nil || !strings.Contains(err.Error(), "helios remove wiki --data") || !strings.Contains(err.Error(), "helios drill wiki") {
+				t.Fatalf("the refused restore: %v", err)
+			}
+			if warned := strings.Contains(err.Error(), "secrets"); warned != had {
+				t.Errorf("the refused restore speaks of secrets: %t, want %t: %v", warned, had, err)
+			}
+			for _, in := range []string{`{"app":"wiki","data":true}`, `{"app":"wiki","secrets":true}`} {
+				plan, err := Remove{Store: store, Secrets: sec, StateDir: t.TempDir()}.Plan(ctx, json.RawMessage(in))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if warned := strings.Contains(planText(plan), "restored without them"); warned != had {
+					t.Errorf("%s warns of the secrets: %t, want %t:\n%s", in, warned, had, planText(plan))
+				}
+			}
+		})
+	}
+}
+
 func TestRestoreRejectsLegacySnapshotBeforeCompletingResumedRestore(t *testing.T) {
 	x, rev := restoreProvenanceFixture(t)
 	if err := writeRecoveryJSON(filepath.Join(x.staging, appBackupProvenanceFile), newAppBackupProvenance(rev, time.Now())); err != nil {

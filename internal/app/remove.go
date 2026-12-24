@@ -443,8 +443,10 @@ func (x *removal) forgetStep() kernel.Step {
 	switch {
 	case x.secrets && x.preview:
 		change += ", and the secrets it was given as a preview"
-	case x.secrets:
+	case x.secrets && backupsNeedSecrets(x.revs):
 		change += ", and its sealed secrets (" + withoutSecrets + ")"
+	case x.secrets:
+		change += ", and its sealed secrets"
 	}
 	change += x.fate.change(x.in.App)
 	return kernel.Step{
