@@ -152,14 +152,15 @@ func pruneRecords(ctx context.Context, store *state.Store, sec *secrets.Store, a
 		fmt.Fprintf(out, "records for %v stay: %v\n", dropped, err)
 		return nil
 	}
-	removed, err := removeUnroutedRecords(ctx, store, mgr, app, dropped, out)
+	keepers, err := hostKeepers(ctx, store, app, nil)
 	if err != nil {
 		return err
 	}
+	removed, err := removeUnroutedRecords(ctx, mgr, app, dropped, keepers, out)
 	for _, host := range removed {
 		fmt.Fprintf(out, "%s's record removed; %s no longer routes it\n", host, app)
 	}
-	return nil
+	return err
 }
 
 // retireNote says in the plan of a deploy of m which records go with the
@@ -177,7 +178,7 @@ func retireNote(ctx context.Context, store *state.Store, sec *secrets.Store, m *
 	if len(dropped) == 0 {
 		return "", nil
 	}
-	keepers, err := hostKeepers(ctx, store, m.App)
+	keepers, err := hostKeepers(ctx, store, m.App, nil)
 	if err != nil {
 		return "", err
 	}
@@ -198,7 +199,7 @@ func retireNote(ctx context.Context, store *state.Store, sec *secrets.Store, m *
 // here routes, and says for which app each of those stays.
 func recordsStaying(hosts []string, keepers map[string]hostKeeper) (going []string, staying string) {
 	for _, host := range hosts {
-		if keeper, ok := keepers[host]; ok {
+		if keeper, ok := keepers[host]; ok && !keeper.going {
 			staying = notes(staying, fmt.Sprintf("%s stays, %s still routes it", host, keeper.app))
 		} else {
 			going = append(going, host)
@@ -211,12 +212,27 @@ func recordsStaying(hosts []string, keepers map[string]hostKeeper) (going []stri
 type hostKeeper struct {
 	app  string
 	mode manifest.DNSMode
+	// going says that the app leaves later in the same run.
+	going bool
 }
 
-// hostKeepers finds which app, besides the one given, routes each host here.
-// Where several do, one that has helios keep the record comes first, then
-// the first by name.
-func hostKeepers(ctx context.Context, store *state.Store, app string) (map[string]hostKeeper, error) {
+// before reports whether k comes before another keeper of the same host: one
+// that stays before one that goes, then one that has helios keep the record,
+// then the first by name.
+func (k hostKeeper) before(other hostKeeper) bool {
+	switch {
+	case k.going != other.going:
+		return other.going
+	case k.mode.Managed() != other.mode.Managed():
+		return k.mode.Managed()
+	}
+	return k.app < other.app
+}
+
+// hostKeepers finds which app, besides the one given, routes each host here,
+// the first of them where several do. going are the apps that the same run
+// takes away.
+func hostKeepers(ctx context.Context, store *state.Store, app string, going map[string]bool) (map[string]hostKeeper, error) {
 	active, err := store.ActiveRevisions(ctx)
 	if err != nil {
 		return nil, err
@@ -232,8 +248,9 @@ func hostKeepers(ctx context.Context, store *state.Store, app string) (map[strin
 		}
 		managed := m.ManagedHosts()
 		for _, host := range m.Hosts() {
-			if previous, ok := keepers[host]; !ok || managed[host].Managed() && !previous.mode.Managed() || managed[host].Managed() == previous.mode.Managed() && rev.App < previous.app {
-				keepers[host] = hostKeeper{app: rev.App, mode: managed[host]}
+			keeper := hostKeeper{app: rev.App, mode: managed[host], going: going[rev.App]}
+			if previous, ok := keepers[host]; !ok || keeper.before(previous) {
+				keepers[host] = keeper
 			}
 		}
 	}
@@ -243,15 +260,12 @@ func hostKeepers(ctx context.Context, store *state.Store, app string) (map[strin
 // A hostname can serve several apps at different paths. Transfer a shared
 // managed record to a remaining app instead of deleting its route out from
 // under it; the final app can then remove the record by its ownership marker.
-func removeUnroutedRecords(ctx context.Context, store *state.Store, mgr *dns.Manager, app string, hosts []string, out io.Writer) ([]string, error) {
-	keepers, err := hostKeepers(ctx, store, app)
-	if err != nil {
-		return nil, err
-	}
+// Every record that stays gets a line that says why.
+func removeUnroutedRecords(ctx context.Context, mgr *dns.Manager, app string, hosts []string, keepers map[string]hostKeeper, out io.Writer) ([]string, error) {
 	var dropped []string
 	for _, host := range hosts {
 		remaining, ok := keepers[host]
-		if !ok {
+		if !ok || remaining.going && !remaining.mode.Managed() {
 			dropped = append(dropped, host)
 			continue
 		}
@@ -260,9 +274,17 @@ func removeUnroutedRecords(ctx context.Context, store *state.Store, mgr *dns.Man
 				return nil, err
 			}
 		}
-		fmt.Fprintf(out, "%s's record stays: %s still routes it\n", host, remaining.app)
+		if remaining.going {
+			fmt.Fprintf(out, "%s's record goes with %s, which this run removes too\n", host, remaining.app)
+		} else {
+			fmt.Fprintf(out, "%s's record stays: %s still routes it\n", host, remaining.app)
+		}
 	}
-	return mgr.Remove(ctx, app, dropped)
+	removed, stays, err := mgr.Remove(ctx, app, dropped)
+	for _, line := range stays {
+		fmt.Fprintln(out, line)
+	}
+	return removed, err
 }
 
 // Cleanup only changes the ownership marker of existing records it could

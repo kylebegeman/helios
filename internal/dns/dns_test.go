@@ -43,7 +43,7 @@ func TestRecordsAreMadeKeptUpdatedAndRemoved(t *testing.T) {
 	}
 	// Someone's hand-made record for another host stays untouched.
 	fake.Seed(cloudflaretest.Record{Type: "A", Name: "www.begam.in", Content: "203.0.113.9"})
-	removed, err := m.Remove(ctx, "begamin", []string{"api.lane.begam.in", "www.begam.in"})
+	removed, _, err := m.Remove(ctx, "begamin", []string{"api.lane.begam.in", "www.begam.in"})
 	if err != nil || strings.Join(removed, ",") != "api.lane.begam.in" {
 		t.Fatalf("removed %v %v", removed, err)
 	}
@@ -61,7 +61,7 @@ func TestARecordElsewhereIsNeverTakenSilently(t *testing.T) {
 		t.Fatalf("%v", err)
 	}
 	// The other machine's record must not be removed by this machine.
-	if removed, _ := m.Remove(ctx, "dragon-writer", []string{"dragonwriter.begam.in"}); len(removed) != 0 {
+	if removed, _, _ := m.Remove(ctx, "dragon-writer", []string{"dragonwriter.begam.in"}); len(removed) != 0 {
 		t.Fatal("removed another machine's record")
 	}
 	out, err := m.Ensure(ctx, "dragon-writer", "dragonwriter.begam.in", manifest.DNSDirect, true)
@@ -158,7 +158,7 @@ func TestARecordPointedElsewhereByHandStaysWhenTheAppLeaves(t *testing.T) {
 	m, fake := setup(t)
 	// helios's own comment is still on it, but someone moved it since.
 	fake.Seed(cloudflaretest.Record{Type: "A", Name: "site.begam.in", Content: "203.0.113.9", Comment: "bedrock: site on bedrock-lane"})
-	removed, err := m.Remove(ctx, "site", []string{"site.begam.in"})
+	removed, _, err := m.Remove(ctx, "site", []string{"site.begam.in"})
 	if err != nil || len(removed) != 0 {
 		t.Fatalf("removed %v %v", removed, err)
 	}
@@ -253,5 +253,47 @@ func TestADropStopsWhenTheRecordMovedSinceThePlan(t *testing.T) {
 	}
 	if len(fake.Records()) != 1 {
 		t.Fatal("the moved record was deleted")
+	}
+}
+
+// Only what helios made for the app here, and what still points here, goes.
+// Whoever took the app away reads why anything else is still there.
+func TestRemoveSaysWhyItLeavesARecord(t *testing.T) {
+	const ours = "bedrock: site on bedrock-lane"
+	for name, test := range map[string]struct {
+		record cloudflaretest.Record
+		host   string
+		lost   bool // the machine can't tell its own addresses
+		says   string
+	}{
+		"it goes":                       {record: cloudflaretest.Record{Type: "A", Content: here, Comment: ours}},
+		"it was pointed elsewhere":      {record: cloudflaretest.Record{Type: "A", Content: "203.0.113.9", Comment: ours}, says: "www.example.com's A record stays: it points at 203.0.113.9, not at this machine"},
+		"it is another name now":        {record: cloudflaretest.Record{Type: "CNAME", Content: "pages.example.net", Comment: ours}, says: "www.example.com's CNAME record stays: it points at pages.example.net, not at this machine"},
+		"another app has it":            {record: cloudflaretest.Record{Type: "AAAA", Content: "2001:db8::1", Comment: "bedrock: api on bedrock-lane"}, says: "www.example.com's AAAA record stays: helios made it for api on bedrock-lane"},
+		"someone made it":               {record: cloudflaretest.Record{Type: "A", Content: here, Comment: "for the newsletter"}, says: "www.example.com's A record stays: helios didn't make it"},
+		"it is no address":              {record: cloudflaretest.Record{Type: "TXT", Content: "v=spf1 -all"}},
+		"no zone holds the host":        {host: "www.example.org", says: "www.example.org's record stays: no zone for www.example.org among 2 zone(s) the token can see"},
+		"the machine's address is lost": {record: cloudflaretest.Record{Type: "A", Content: here, Comment: ours}, lost: true, says: "www.example.com's A record stays: this machine's public address is unknown, so nobody can tell whether it points here"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m, fake := setup(t)
+			if test.lost {
+				m.Addresses = nil
+			}
+			host := "www.example.com"
+			if test.host != "" {
+				host = test.host
+			} else {
+				test.record.Name = host
+				fake.Seed(test.record)
+			}
+			removed, stays, err := m.Remove(context.Background(), "site", []string{host})
+			if err != nil || strings.Join(stays, "\n") != test.says {
+				t.Errorf("stays %q, %v; want %q", stays, err, test.says)
+			}
+			if goes := name == "it goes"; goes != (len(removed) == 1) || goes != (test.host == "" && len(fake.Records()) == 0) {
+				t.Errorf("removed %q, left %+v", removed, fake.Records())
+			}
+		})
 	}
 }

@@ -169,33 +169,57 @@ func (m *Manager) Ensure(ctx context.Context, app, host string, mode manifest.DN
 
 // Remove deletes the records helios made for an app on this machine: the
 // ones carrying its comment that still name this machine. A record that
-// has since been pointed elsewhere, by helios or by hand, stays.
-func (m *Manager) Remove(ctx context.Context, app string, hosts []string) ([]string, error) {
+// has since been pointed elsewhere, by helios or by hand, stays. For each
+// address record it leaves at one of the hosts, stays says why.
+func (m *Manager) Remove(ctx context.Context, app string, hosts []string) (removed, stays []string, err error) {
 	mine := m.mine()
-	var removed []string
 	for _, host := range hosts {
 		z, err := m.zone(ctx, host)
 		if errors.Is(err, cloudflare.ErrNoZone) {
+			stays = append(stays, fmt.Sprintf("%s's record stays: %v", host, err))
 			continue
 		}
 		if err != nil {
-			return removed, err
+			return removed, stays, err
 		}
 		records, err := m.CF.Records(ctx, z.ID, host)
 		if err != nil {
-			return removed, err
+			return removed, stays, err
 		}
 		for _, r := range records {
 			if r.Comment != Comment(app, m.Hostname) || !mine[r.Content] {
+				if why := notOurs(r, mine); why != "" {
+					stays = append(stays, fmt.Sprintf("%s's %s record stays: %s", host, r.Type, why))
+				}
 				continue
 			}
 			if err := m.CF.Delete(ctx, z.ID, r.ID); err != nil {
-				return removed, err
+				return removed, stays, err
 			}
 			removed = append(removed, host)
 		}
 	}
-	return removed, nil
+	return removed, stays, nil
+}
+
+// notOurs says why a record is not Remove's to delete. A record that says
+// nothing about where a host is, such as one for its mail, needs no reason.
+func notOurs(r cloudflare.Record, mine map[string]bool) string {
+	switch r.Type {
+	case "A", "AAAA", "CNAME":
+	default:
+		return ""
+	}
+	if len(mine) == 0 {
+		return "this machine's public address is unknown, so nobody can tell whether it points here"
+	}
+	if !mine[r.Content] {
+		return fmt.Sprintf("it points at %s, not at this machine", r.Content)
+	}
+	if app, machine, ok := commentApp(r.Comment); ok {
+		return fmt.Sprintf("helios made it for %s on %s", app, machine)
+	}
+	return "helios didn't make it"
 }
 
 // Drop is what dropping a name's record deletes: every A and AAAA record

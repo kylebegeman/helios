@@ -15,6 +15,7 @@ import (
 	"github.com/kylebegeman/helios/internal/cloudflare/cloudflaretest"
 	"github.com/kylebegeman/helios/internal/dns"
 	"github.com/kylebegeman/helios/internal/integration"
+	"github.com/kylebegeman/helios/internal/kernel"
 	"github.com/kylebegeman/helios/internal/manifest"
 	"github.com/kylebegeman/helios/internal/secrets"
 	"github.com/kylebegeman/helios/internal/state"
@@ -158,18 +159,13 @@ func TestDNSCleanupPreservesSharedHostsUntilTheLastAppLeaves(t *testing.T) {
 // must not keep an interrupted removal from being resumed.
 func TestARemovalPlanSaysWhichRecordsStay(t *testing.T) {
 	ctx := context.Background()
-	store := releaseTestStore(t)
-	leaving := routeFixture(t, "leaving", "/", manifest.DNSProxied)
-	web := leaving.Workloads["web"]
-	web.Routes = append(web.Routes, manifest.Route{Host: "own.example.com", DNS: manifest.DNSProxied})
-	leaving.Workloads["web"] = web
-	if err := leaving.Validate(); err != nil {
-		t.Fatal(err)
-	}
-	saveActive(t, store, leaving)
-	says := func(note string) {
+	store, sec := releaseTestStore(t), newSecrets(t)
+	fake := cloudflareStandIn(t, sec)
+	saveActive(t, store, serving(t, "leaving", manifest.Route{Host: "own.example.com", DNS: manifest.DNSProxied}, manifest.Route{Host: "shared.example.com", DNS: manifest.DNSProxied}))
+	r := Remove{Store: store, Secrets: sec, StateDir: t.TempDir(), Addresses: machineAddresses}
+	says := func(note string) *kernel.Plan {
 		t.Helper()
-		p, err := Remove{Store: store, Secrets: newSecrets(t), StateDir: t.TempDir()}.Plan(ctx, json.RawMessage(`{"app":"leaving"}`))
+		p, err := r.Plan(ctx, json.RawMessage(`{"app":"leaving"}`))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -177,32 +173,20 @@ func TestARemovalPlanSaysWhichRecordsStay(t *testing.T) {
 		if got := p.Steps[1]; got.Name != "dns" || got.Change != change || got.Note != note {
 			t.Fatalf("the plan says %s: %q (%q)\nwant %q (%q)", got.Name, got.Change, got.Note, change, note)
 		}
+		return p
 	}
 	says("")
 	saveActive(t, store, routeFixture(t, "survivor", "/api", manifest.DNSProxied))
-	says("shared.example.com stays, survivor still routes it")
+	p := says("shared.example.com stays, survivor still routes it")
 
 	// The step does what the plan said.
-	const here = "203.0.113.10"
-	fake := cloudflaretest.New("fixture-token", "example.com")
-	server := httptest.NewServer(fake)
-	defer server.Close()
-	hostname, _ := os.Hostname()
 	for _, host := range []string{"own.example.com", "shared.example.com"} {
-		fake.Seed(cloudflaretest.Record{Type: "A", Name: host, Content: here, Proxied: true, Comment: dns.Comment("leaving", hostname)})
-	}
-	sec := newSecrets(t)
-	if _, _, err := integration.Set(sec, integration.CloudflareName, map[string]string{"token": "fixture-token", "api": server.URL + "/client/v4"}); err != nil {
-		t.Fatal(err)
-	}
-	p, err := Remove{Store: store, Secrets: sec, StateDir: t.TempDir(), Addresses: func(context.Context) []string { return []string{here} }}.Plan(ctx, json.RawMessage(`{"app":"leaving"}`))
-	if err != nil {
-		t.Fatal(err)
+		fake.Seed(madeFor("leaving", host))
 	}
 	if err := p.Steps[1].Apply(ctx, io.Discard); err != nil {
 		t.Fatal(err)
 	}
-	if records := fake.Records(); len(records) != 1 || records[0].Name != "shared.example.com" || records[0].Comment != dns.Comment("survivor", hostname) {
+	if records := fake.Records(); len(records) != 1 || records[0].Name != "shared.example.com" || records[0].Comment != madeFor("survivor", "").Comment {
 		t.Fatalf("the step left %+v", records)
 	}
 
@@ -247,7 +231,11 @@ func TestDNSCleanupTransfersExistingOwnershipToAManagedSurvivor(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := removeUnroutedRecords(ctx, store, mgr, "owner", []string{"shared.example.com"}, io.Discard); err != nil {
+			keepers, err := hostKeepers(ctx, store, "owner", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := removeUnroutedRecords(ctx, mgr, "owner", []string{"shared.example.com"}, keepers, io.Discard); err != nil {
 				t.Fatal(err)
 			}
 			records := fake.Records()
@@ -387,5 +375,116 @@ func TestADeployKeepsTheRecordOfAHostItStillRoutes(t *testing.T) {
 	}
 	if strings.Contains(out.String(), "live.example.com") {
 		t.Errorf("the deploy says something became of the live record:\n%s", out.String())
+	}
+}
+
+// Whoever approved a removal read that a record goes unless another app routes
+// its host or it points elsewhere. The step then says which it was, for every
+// record that it leaves.
+func TestARemovalSaysWhyItLeavesARecord(t *testing.T) {
+	ctx := context.Background()
+	hostname, _ := os.Hostname()
+	blog := serving(t, "blog", manifest.Route{Host: "blog.example.com", DNS: manifest.DNSDirect})
+	at := func(content, comment string) cloudflaretest.Record {
+		return cloudflaretest.Record{Type: "A", Name: "blog.example.com", Content: content, Comment: comment}
+	}
+	for name, test := range map[string]struct {
+		status  state.RevisionStatus
+		arrange func(t *testing.T, store *state.Store, sec *secrets.Store)
+		record  cloudflaretest.Record
+		says    string
+	}{
+		"the source of a finished move": {
+			status: state.RevisionActive,
+			arrange: func(t *testing.T, store *state.Store, _ *secrets.Store) {
+				if err := saveMigration(store.Path(), moveRecord("source")); err != nil {
+					t.Fatal(err)
+				}
+			},
+			record: at("198.51.100.7", dns.Comment("blog", "other")),
+			says:   "blog.example.com's A record stays: it points at 198.51.100.7, not at this machine",
+		},
+		"a target given up before cutover": {
+			status: revisionStaged,
+			arrange: func(t *testing.T, store *state.Store, _ *secrets.Store) {
+				if err := saveMigration(store.Path(), moveRecord("target")); err != nil {
+					t.Fatal(err)
+				}
+			},
+			record: at("198.51.100.7", dns.Comment("blog", "vps")),
+			says:   "blog.example.com's A record stays: it points at 198.51.100.7, not at this machine",
+		},
+		"a neighbour whose first deploy failed after its dns step": {
+			status: state.RevisionActive,
+			arrange: func(t *testing.T, store *state.Store, sec *secrets.Store) {
+				api := serving(t, "api", manifest.Route{Host: "blog.example.com", Path: "/api", DNS: manifest.DNSDirect})
+				saveAs(t, store, api, state.RevisionFailed)
+				mgr, err := DNSManager(sec, []string{thisMachine})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := mgr.Ensure(ctx, "api", "blog.example.com", manifest.DNSDirect, false); err != nil {
+					t.Fatal(err)
+				}
+			},
+			record: at(thisMachine, dns.Comment("blog", hostname)),
+			says:   "blog.example.com's A record stays: helios made it for api on " + hostname,
+		},
+		"a record someone made since": {
+			status: state.RevisionActive,
+			record: at(thisMachine, "for the newsletter"),
+			says:   "blog.example.com's A record stays: helios didn't make it",
+		},
+		"a name that leads elsewhere now": {
+			status: state.RevisionActive,
+			record: cloudflaretest.Record{Type: "CNAME", Name: "blog.example.com", Content: "pages.example.net"},
+			says:   "blog.example.com's CNAME record stays: it points at pages.example.net, not at this machine",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			store, sec := releaseTestStore(t), newSecrets(t)
+			fake := cloudflareStandIn(t, sec)
+			saveAs(t, store, blog, test.status)
+			fake.Seed(test.record)
+			// A mail record at the same name is nothing to give a reason for.
+			fake.Seed(cloudflaretest.Record{Type: "TXT", Name: "blog.example.com", Content: "v=spf1 -all"})
+			if test.arrange != nil {
+				test.arrange(t, store, sec)
+			}
+			plan, err := Remove{Store: store, Secrets: sec, StateDir: t.TempDir(), Addresses: machineAddresses}.Plan(ctx, json.RawMessage(`{"app":"blog"}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var out strings.Builder
+			if err := plan.Steps[1].Apply(ctx, &out); err != nil {
+				t.Fatal(err)
+			}
+			if out.String() != test.says+"\n" {
+				t.Errorf("the step says %q, want %q", out.String(), test.says)
+			}
+			if got := recordNames(fake); got != "blog.example.com blog.example.com" {
+				t.Errorf("the step left %q", got)
+			}
+		})
+	}
+}
+
+// Without the integration nothing is removed, and the machine knows that while
+// it plans.
+func TestARemovalPlanSaysThatRecordsStayWithoutTheIntegration(t *testing.T) {
+	ctx := context.Background()
+	store := releaseTestStore(t)
+	saveActive(t, store, serving(t, "blog", manifest.Route{Host: "blog.example.com", DNS: manifest.DNSDirect}))
+	plan, err := Remove{Store: store, Secrets: newSecrets(t), StateDir: t.TempDir()}.Plan(ctx, json.RawMessage(`{"app":"blog"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out strings.Builder
+	if err := plan.Steps[1].Apply(ctx, &out); err != nil {
+		t.Fatal(err)
+	}
+	const why = "cloudflare: not set up; run helios integration set cloudflare"
+	if plan.Steps[1].Note != "every record stays: "+why || out.String() != "records for [blog.example.com] stay: "+why+"\n" {
+		t.Errorf("the plan notes %q, the step says %q", plan.Steps[1].Note, out.String())
 	}
 }

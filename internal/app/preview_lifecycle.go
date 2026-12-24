@@ -194,12 +194,17 @@ func (p PreviewPrune) Plan(ctx context.Context, raw json.RawMessage) (*kernel.Pl
 		return nil, errors.New("no previews selected")
 	}
 	plan := &kernel.Plan{Target: "selected previews", Recovery: kernel.Resume}
-	seen := map[string]bool{}
+	selected := map[string]bool{}
 	for _, target := range in.Previews {
-		if seen[target.App] {
+		if selected[target.App] {
 			return nil, fmt.Errorf("preview %s was selected twice", target.App)
 		}
-		seen[target.App] = true
+		selected[target.App] = true
+	}
+	// Each removal knows of the others, so that none leaves something behind
+	// for a preview that goes as well.
+	p.Remove.with = selected
+	for _, target := range in.Previews {
 		remove, err := p.removalPlan(ctx, target, in.Explicit)
 		if err != nil {
 			return nil, err
@@ -208,7 +213,11 @@ func (p PreviewPrune) Plan(ctx context.Context, raw json.RawMessage) (*kernel.Pl
 		if remove != nil {
 			var changes []string
 			for _, step := range remove.Steps {
-				changes = append(changes, step.Name+": "+step.Change)
+				change := step.Name + ": " + step.Change
+				if step.Note != "" {
+					change += " (" + step.Note + ")"
+				}
+				changes = append(changes, change)
 			}
 			note = strings.Join(changes, "; ")
 		}

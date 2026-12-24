@@ -33,6 +33,9 @@ type Remove struct {
 	Addresses func(ctx context.Context) []string
 	// StateDir is helios's state directory; empty means /var/lib/bedrock.
 	StateDir string
+	// with are the apps that go in the same run, this one among them, when
+	// there are several.
+	with map[string]bool
 }
 
 // RemoveInput says which app, and whether its data goes too.
@@ -131,7 +134,7 @@ func (r Remove) Plan(ctx context.Context, raw json.RawMessage) (*kernel.Plan, er
 	x.hosts = sortedKeys(hosts)
 	x.preview = previews > 0 && previews+len(x.unread) == len(revs)
 	if len(x.hosts) > 0 {
-		if x.keepers, err = hostKeepers(ctx, r.Store, in.App); err != nil {
+		if x.keepers, err = hostKeepers(ctx, r.Store, in.App, r.with); err != nil {
 			return nil, err
 		}
 	}
@@ -239,14 +242,16 @@ func (x *removal) dnsStep() kernel.Step {
 				fmt.Fprintf(out, "records for %v stay: %v\n", x.hosts, err)
 				return nil
 			}
-			removed, err := removeUnroutedRecords(ctx, x.r.Store, mgr, x.in.App, x.hosts, out)
+			// A neighbour can have come or gone since the plan was made.
+			keepers, err := hostKeepers(ctx, x.r.Store, x.in.App, x.r.with)
 			if err != nil {
 				return err
 			}
+			removed, err := removeUnroutedRecords(ctx, mgr, x.in.App, x.hosts, keepers, out)
 			for _, host := range removed {
 				fmt.Fprintf(out, "%s's record removed\n", host)
 			}
-			return nil
+			return err
 		},
 	}
 }
@@ -483,13 +488,19 @@ func recordsOf(hosts []string) string {
 }
 
 // recordsNote says which of those records stay, because another app here
-// routes the host now. It is a note and not the change: a neighbour can come
-// or go while a removal waits to be resumed, and the step looks again.
+// routes the host now, or all of them, because this machine can't change them.
+// It is a note and not the change: that can be another way round by the time an
+// interrupted removal is resumed, and the step looks again.
 func (x *removal) recordsNote() string {
-	_, staying := recordsStaying(x.hosts, x.keepers)
 	unread := ""
 	if len(x.unread) > 0 {
 		unread = fmt.Sprintf("the manifest of revision %s doesn't parse, so a record that no other revision asked for stays", strings.Join(x.unread, ", "))
 	}
+	if len(x.hosts) > 0 && x.r.Secrets != nil {
+		if _, err := integration.LoadCloudflare(x.r.Secrets); err != nil {
+			return notes(fmt.Sprintf("every record stays: %v", err), unread)
+		}
+	}
+	_, staying := recordsStaying(x.hosts, x.keepers)
 	return notes(staying, unread)
 }

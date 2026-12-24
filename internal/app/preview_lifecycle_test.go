@@ -242,3 +242,67 @@ func TestPinRetentionSurvivesRollbackOfTheSamePreview(t *testing.T) {
 		}
 	}
 }
+
+// Previews of two apps that share a host share one too. When both go in one
+// run, neither is what the record stays for. A third that isn't selected is.
+func TestAPruneNamesOnlyAppsThatStay(t *testing.T) {
+	ctx := context.Background()
+	for _, kept := range []bool{false, true} {
+		t.Run(map[bool]string{false: "every preview of the host goes", true: "one of them stays"}[kept], func(t *testing.T) {
+			dockertest.New(t)
+			store, sec := goldenStore(t), newSecrets(t)
+			fake := cloudflareStandIn(t, sec)
+			if _, _, err := integration.Set(sec, integration.LoomName, map[string]string{"verify_url": "https://loom.example.com/api/cloud/auth/verify"}); err != nil {
+				t.Fatal(err)
+			}
+			var in PreviewPruneInput
+			for _, parent := range []string{"api", "site", "zine"} {
+				if parent == "zine" && !kept {
+					continue
+				}
+				preview, err := PreviewOf(serving(t, parent, manifest.Route{Host: "shared.example.com", Path: "/" + parent, DNS: manifest.DNSDirect}), "nav", "pr.example.com")
+				if err != nil {
+					t.Fatal(err)
+				}
+				saveActive(t, store, preview)
+				if parent != "zine" {
+					in.Previews = append(in.Previews, PreviewTarget{App: preview.App, Revision: "20260920-120000", Of: parent, Branch: "nav"})
+				}
+			}
+			const host = "nav.shared.pr.example.com"
+			fake.Seed(madeFor("site-pr-nav", host))
+			raw, _ := json.Marshal(in)
+			plan, err := PreviewPrune{Remove: Remove{Store: store, Secrets: sec, StateDir: t.TempDir(), Addresses: machineAddresses}}.Plan(ctx, raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var out strings.Builder
+			for _, step := range plan.Steps {
+				if err := step.Apply(ctx, &out); err != nil {
+					t.Fatalf("%s: %v", step.Name, err)
+				}
+			}
+			var said []string
+			for _, line := range strings.Split(out.String(), "\n") {
+				if strings.HasPrefix(line, host) {
+					said = append(said, line)
+				}
+			}
+			want, left := []string{host + "'s record goes with site-pr-nav, which this run removes too", host + "'s record removed"}, ""
+			if kept {
+				want, left = slices.Repeat([]string{host + "'s record stays: zine-pr-nav still routes it"}, 2), host
+			}
+			if !slices.Equal(said, want) {
+				t.Errorf("the run says %q, want %q", said, want)
+			}
+			if got := recordNames(fake); got != left {
+				t.Errorf("records left: %q, want %q", got, left)
+			}
+			for _, step := range plan.Steps {
+				if named := strings.Contains(step.Note, "("+host+" stays, zine-pr-nav still routes it)"); named != kept || strings.Count(step.Note, " still routes it") > 1 {
+					t.Errorf("%s: the record stays for zine-pr-nav: %t, and the plan says %q", step.Name, kept, step.Note)
+				}
+			}
+		})
+	}
+}
