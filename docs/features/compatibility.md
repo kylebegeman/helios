@@ -77,8 +77,16 @@ for it, and the plan of `helios remove` is worded differently after 0.7.30.
 `helios upgrade` waits for a running operation, so nothing is cut off there.
 When you switch binaries any other way, in either direction, let app removals
 finish before the daemon restarts. A removal that the restart cuts off ends as
-failed because its plan changed: the app's routes are gone, and its containers
-go on running. Run `helios remove <app>` again to finish it.
+failed because its plan changed. The app's routes can be gone while its
+containers go on running. Run the same command again, with the same flags, to
+finish it.
+
+Helios 0.7.30 doesn't start while an app has a backup pause on record whose
+container is gone or won't start. Later versions start, and hold up only that
+app. Before you go back to 0.7.30, make sure that no `*.quiesce.json` file is
+left in `locks` in the state directory. If there is one, let a running backup
+finish, or fix what keeps the container from starting, and restart the newer
+daemon, which then ends the pause.
 
 Automatic binary rollback requires both binaries to read the resulting state.
 A candidate that migrates beyond the running binary's reader is refused with
