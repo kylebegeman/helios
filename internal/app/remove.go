@@ -33,6 +33,10 @@ type Remove struct {
 	Addresses func(ctx context.Context) []string
 	// StateDir is helios's state directory; empty means /var/lib/bedrock.
 	StateDir string
+	// Uses lists what helios itself reaches at hosts that apps here can serve.
+	// The daemon's registry sets it, because some of it is known only there. It
+	// returns what it could read, and why it couldn't read the rest.
+	Uses func() ([]HostUse, error)
 	// with are the apps that go in the same run, this one among them, when
 	// there are several.
 	with map[string]bool
@@ -71,6 +75,8 @@ type removal struct {
 	preview bool
 	// keepers says which other app still routes a host of this one.
 	keepers map[string]hostKeeper
+	// missed says what stops working elsewhere without the app's routes.
+	missed string
 	// secrets says whether the app's sealed secrets go too.
 	secrets bool
 	volumes []string
@@ -147,6 +153,7 @@ func (r Remove) Plan(ctx context.Context, raw json.RawMessage) (*kernel.Plan, er
 		if err := r.checkSignIn(in.App, active, others); err != nil {
 			return nil, err
 		}
+		x.missed = r.usesNote(in.App, active, others)
 	}
 	x.hosts = sortedKeys(hosts)
 	x.preview = previews > 0 && previews+len(x.unread) == len(revs)
@@ -216,7 +223,7 @@ func removalRevisionIdentity(revs []state.Revision) string {
 
 func (x *removal) unrouteStep() kernel.Step {
 	return kernel.Step{
-		Name: "unroute", Change: "take the app's routes off the edge",
+		Name: "unroute", Change: "take the app's routes off the edge", Note: x.missed,
 		Apply: func(ctx context.Context, out io.Writer) error {
 			for _, rev := range x.revs {
 				if rev.Status == state.RevisionActive || rev.Status == state.RevisionPrevious {

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/kylebegeman/helios/internal/integration"
@@ -85,4 +86,58 @@ func (r Remove) checkSignIn(app string, active *manifest.Manifest, others []neig
 	}
 	return fmt.Errorf("%s answers the sign-in for %s: the edge asks it at %s%s about every request to a route marked auth: loom, so nobody would get in without it. First remove them, deploy them without auth: loom, or point the integration at another Core with helios integration set loom",
 		app, strings.Join(guarded, ", "), host, path)
+}
+
+// HostUse is something helios itself reaches at a public host, which an app on
+// this machine can be the one to answer for.
+type HostUse struct {
+	// At is where it is reached. When there are several, one that answers is
+	// enough.
+	At []HostPath
+	// Stops says what stops working when none of them answers, and Until which
+	// command has helios use another host.
+	Stops, Until string
+}
+
+// HostPath is a host, and the path there for what is reached through the edge. A
+// mail server has none.
+type HostPath struct{ Host, Path string }
+
+func (at HostPath) servedBy(m *manifest.Manifest) bool {
+	if at.Path == "" {
+		return slices.Contains(m.Hosts(), at.Host)
+	}
+	return routeReach(m, at.Host, at.Path) > 0
+}
+
+// usesNote says what helios itself loses with an app: whatever it uses that
+// only the app's routes answer for. That is said and not refused, because a
+// person can mean to replace what the app was for.
+func (r Remove) usesNote(app string, active *manifest.Manifest, others []neighbour) string {
+	if r.Uses == nil || len(active.Hosts()) == 0 {
+		return ""
+	}
+	uses, err := r.Uses()
+	note := ""
+	for _, use := range uses {
+		var hosts []string
+		lost := 0
+		for _, at := range use.At {
+			elsewhere := func(other neighbour) bool { return at.servedBy(&other.m) }
+			if !at.servedBy(active) || slices.ContainsFunc(others, elsewhere) {
+				continue
+			}
+			lost++
+			if !slices.Contains(hosts, at.Host) {
+				hosts = append(hosts, at.Host)
+			}
+		}
+		if lost > 0 && lost == len(use.At) {
+			note = notes(note, fmt.Sprintf("without %s nothing answers at %s, so %s until %s", app, strings.Join(hosts, ", "), use.Stops, use.Until))
+		}
+	}
+	if err != nil {
+		note = notes(note, fmt.Sprintf("what else helios itself needs %s for can't be told: %s", app, strings.ReplaceAll(err.Error(), "\n", ", ")))
+	}
+	return note
 }

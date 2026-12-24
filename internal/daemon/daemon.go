@@ -96,7 +96,7 @@ func Registry(store *state.Store, sec *secrets.Store, socket, stateDir string) k
 	reg.Add(app.GC{Store: store})
 	reg.Add(app.RunDefinition{Jobs: app.NewJobs(store, sec)})
 	addresses := func(ctx context.Context) []string { return host.Addresses(ctx, env) }
-	remove := app.Remove{Store: store, Secrets: sec, Addresses: addresses, StateDir: stateDir}
+	remove := app.Remove{Store: store, Secrets: sec, Addresses: addresses, StateDir: stateDir, Uses: func() ([]app.HostUse, error) { return hostUses(sec) }}
 	reg.Add(remove)
 	reg.Add(app.PreviewPin{Store: store})
 	reg.Add(app.PreviewPrune{Remove: remove})

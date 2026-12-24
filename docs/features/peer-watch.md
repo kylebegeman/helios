@@ -36,7 +36,9 @@ an authenticated, encrypted private mesh between the two endpoints. A server als
   Loopback works for a test. A name, an address off the mesh, and ports 80
   and 443, which the edge serves, are refused.
 - `--public`: its own public URL, repeatable. Each round it checks this first,
-  so a server whose own way out is broken doesn't blame its peers.
+  so a server whose own way out is broken doesn't blame its peers. An app on
+  the server answers there, and `helios remove` says so in its plan when it
+  would take the only one that does.
 
 `helios peer add <name>` does one or both of two things:
 

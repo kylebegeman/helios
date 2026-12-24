@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
@@ -99,6 +100,58 @@ func TestTheAppThatAnswersTheSignInIsNotRemovedFromUnderTheOthers(t *testing.T) 
 			signInAt(t, sec, "https://core.example.net/api/cloud/auth/verify")
 			if _, err := planRemoval(r, test.leaving.App); err != nil {
 				t.Errorf("refused with the integration pointed at another Core: %v", err)
+			}
+		})
+	}
+}
+
+// What helios itself uses is only worth a word when the app is all that answers
+// for it: not when another app serves the same address, and not when another of
+// several addresses is still there.
+func TestARemovalNamesWhatHeliosUsesOnlyWhenNothingElseAnswers(t *testing.T) {
+	root := func(app string) *manifest.Manifest { return serving(t, app, manifest.Route{Host: "a.example.com"}) }
+	const said = "without site nothing answers at a.example.com, so it stops until you run something"
+	for name, test := range map[string]struct {
+		leaving, other *manifest.Manifest
+		at             []HostPath
+		moved          bool
+		err            error
+		note           string
+	}{
+		"nothing else serves it":         {leaving: root("site"), at: []HostPath{{"a.example.com", "/"}}, note: said},
+		"it isn't the app's":             {leaving: root("site"), at: []HostPath{{"b.example.com", "/"}}},
+		"another app has the rest of it": {leaving: root("site"), other: serving(t, "api", manifest.Route{Host: "a.example.com", Path: "/api"}), at: []HostPath{{"a.example.com", "/"}}, note: said},
+		"another app has the path":       {leaving: root("site"), other: serving(t, "api", manifest.Route{Host: "a.example.com", Path: "/api"}), at: []HostPath{{"a.example.com", "/api/health"}}},
+		"another app takes it over":      {leaving: serving(t, "site", manifest.Route{Host: "a.example.com", Path: "/health"}), other: root("api"), at: []HostPath{{"a.example.com", "/health"}}},
+		"a server that isn't on the web": {leaving: serving(t, "site", manifest.Route{Host: "a.example.com", Path: "/webmail"}), at: []HostPath{{Host: "a.example.com"}}, note: said},
+		"an address beside it is left":   {leaving: root("site"), at: []HostPath{{"a.example.com", "/"}, {"elsewhere.example.net", "/"}}},
+		"both addresses are the app's":   {leaving: serving(t, "site", manifest.Route{Host: "a.example.com"}, manifest.Route{Host: "b.example.com"}), at: []HostPath{{"a.example.com", "/"}, {"b.example.com", "/"}}, note: "without site nothing answers at a.example.com, b.example.com, so it stops until you run something"},
+		"two pages of one host":          {leaving: root("site"), at: []HostPath{{"a.example.com", "/up"}, {"a.example.com", "/health"}}, note: said},
+		"the app was moved away":         {leaving: root("site"), at: []HostPath{{"a.example.com", "/"}}, moved: true},
+		"it has no routes":               {leaving: &manifest.Manifest{App: "site", Workloads: map[string]manifest.Workload{"work": {Kind: manifest.Worker, Image: "example/app:1"}}}, at: []HostPath{{"a.example.com", "/"}}, err: errors.New("ntfy is damaged")},
+		"some of it can't be read":       {leaving: root("site"), at: []HostPath{{"a.example.com", "/"}}, err: errors.Join(errors.New("ntfy is damaged"), errors.New("so is email")), note: said + "; what else helios itself needs site for can't be told: ntfy is damaged, so is email"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			store := releaseTestStore(t)
+			saveActive(t, store, test.leaving)
+			if test.other != nil {
+				saveActive(t, store, test.other)
+			}
+			if test.moved {
+				record := moveRecord("source")
+				record.Handoff.App, record.Phase = "site", "captured"
+				if err := saveMigration(store.Path(), record); err != nil {
+					t.Fatal(err)
+				}
+			}
+			plan, err := planRemoval(Remove{Store: store, Secrets: newSecrets(t), StateDir: t.TempDir(), Uses: func() ([]HostUse, error) {
+				return []HostUse{{At: test.at, Stops: "it stops", Until: "you run something"}}, test.err
+			}}, "site")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := plan.Steps[0]; got.Name != "unroute" || got.Note != test.note || !strings.HasPrefix(got.Change, "take the app's routes off the edge; reviewed revisions ") {
+				t.Errorf("the %s step says %q (%q), want the note %q", got.Name, got.Change, got.Note, test.note)
 			}
 		})
 	}

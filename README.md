@@ -450,11 +450,16 @@ without its data can be cleared later: `helios remove <app> --data` for an
 app that is no longer on the machine finds what it left behind (its sealed
 secrets, volumes, database and networks), names each one in the plan and
 removes them. A volume that another app here names stays, and so does an image
-that another app uses. The DNS records helios made for the app go with it if
-they still point at this machine, those of a deploy that failed among them,
-unless another app here routes the host or a name that is a CNAME to it. Then
-the record stays. The plan names an app that shares the host, and the output
-gives the reason for each record it leaves.
+that another app uses.
+
+The DNS records helios made for the app go with it if they still point at this
+machine, those of a deploy that failed among them, unless another app here
+routes the host or a name that is a CNAME to it. Then the record stays. The plan
+names an app that shares the host, and the output gives the reason for each
+record it leaves. If Helios itself reaches something at one of the app's hosts
+and nothing else answers there, such as the storage endpoint, the ntfy or mail
+server for alerts, or the page this machine checks itself by, the plan says what
+stops and which command changes it.
 
 Removing an app starts a 30-day waiting period for its backup bucket. After
 `--data`, those backups are the only way to restore the removed data, and the
