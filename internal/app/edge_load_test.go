@@ -3,6 +3,8 @@ package app
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 
@@ -12,6 +14,10 @@ import (
 	"github.com/kylebegeman/helios/internal/secrets"
 	"github.com/kylebegeman/helios/internal/state"
 )
+
+// No test here has an edge, nor a configuration for one to start with, unless it
+// makes one.
+func init() { edgeBoot = filepath.Join(os.TempDir(), "helios-has-no-edge-here", "caddy.json") }
 
 // fakeAdmin is an edge's admin API that answers or not, and keeps what it
 // was given.

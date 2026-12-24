@@ -657,6 +657,9 @@ func LoadEdge(ctx context.Context, store *state.Store, sec *secrets.Store) (bool
 	return loadEdge(ctx, edge.NewAdmin(), store, sec)
 }
 
+// edgeBoot is the configuration the edge starts with. Tests replace it.
+var edgeBoot = edge.BootFile
+
 // edgeAdmin is what loading the edge needs of its admin API.
 type edgeAdmin interface {
 	Answers(context.Context) bool

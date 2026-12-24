@@ -241,16 +241,37 @@ func (x *removal) unrouteStep() kernel.Step {
 			if err != nil {
 				return err
 			}
-			admin := edge.NewAdmin()
-			if admin.Answers(ctx) {
-				if err := admin.Load(ctx, cfg); err != nil {
-					return err
-				}
-			}
-			fmt.Fprintln(out, "routes removed")
-			return nil
+			return unrouteEdge(ctx, edge.NewAdmin(), x.in.App, cfg, out)
 		},
 	}
+}
+
+// unrouteEdge gives the edge the configuration that is left without an app, and
+// says what became of it. An edge that doesn't answer takes none, and would come
+// back with the one it last took, so what it starts with is replaced instead.
+func unrouteEdge(ctx context.Context, admin edgeAdmin, app string, cfg []byte, out io.Writer) error {
+	if !admin.Answers(ctx) {
+		switch _, err := os.Stat(edgeBoot); {
+		case errors.Is(err, os.ErrNotExist):
+			fmt.Fprintln(out, "the edge doesn't answer, and it has no configuration to start with that could route the app")
+			return nil
+		case err != nil:
+			return fmt.Errorf("the edge doesn't answer, and what it starts with can't be read: %w", err)
+		}
+		if err := edge.WriteBoot(edgeBoot, cfg); err != nil {
+			return fmt.Errorf("the edge doesn't answer, and would start with %s's routes again: %w", app, err)
+		}
+		// It can have come back while that was written, with what was there.
+		if !admin.Answers(ctx) {
+			fmt.Fprintf(out, "the edge doesn't answer, so it took nothing; it starts without %[1]s's routes from now on, and one that still runs drops them when helios next loads it, at a deploy, a removal or a start of the daemon\n", app)
+			return nil
+		}
+	}
+	if err := admin.Load(ctx, cfg); err != nil {
+		return err
+	}
+	fmt.Fprintln(out, "routes removed")
+	return nil
 }
 
 func (x *removal) dnsStep() kernel.Step {

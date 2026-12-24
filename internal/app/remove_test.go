@@ -505,3 +505,120 @@ func TestARemovalLeavesTheImagesAnotherAppRecords(t *testing.T) {
 		}
 	}
 }
+
+// An edge that is down takes no configuration, and it comes back with the one
+// it last took. The step says that it reached none, and sees to it that the
+// app's routes are not in what the edge starts with.
+func TestRemovingAnAppWhileTheEdgeIsDownKeepsItsRoutesFromComingBack(t *testing.T) {
+	ctx := context.Background()
+	store, sec := releaseTestStore(t), newSecrets(t)
+	seedApp(t, store, "site")
+	seedApp(t, store, "blog")
+	boot := filepath.Join(t.TempDir(), "caddy.json")
+	saved := edgeBoot
+	edgeBoot = boot
+	t.Cleanup(func() { edgeBoot = saved })
+	before, err := EdgeConfig(ctx, store, sec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(boot, before, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := planRemoval(Remove{Store: store, Secrets: sec, StateDir: t.TempDir()}, "site")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out strings.Builder
+	if err := plan.Steps[0].Apply(ctx, &out); err != nil {
+		t.Fatal(err)
+	}
+	if said := out.String(); strings.Contains(said, "routes removed") || !strings.Contains(said, "the edge doesn't answer") {
+		t.Errorf("with no edge to reach, the step says %q", said)
+	}
+	after, err := os.ReadFile(boot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if site, blog := strings.Contains(string(after), "site.example.com"), strings.Contains(string(after), "blog.example.com"); site || !blog {
+		t.Errorf("the edge would start with site's routes: %t, with blog's: %t", site, blog)
+	}
+}
+
+// answersAfter is an edge that comes back once it was asked a few times.
+type answersAfter struct {
+	fakeAdmin
+	asks int
+}
+
+func (a *answersAfter) Answers(context.Context) bool {
+	a.asks--
+	return a.asks < 0
+}
+
+func TestTheUnrouteStepSaysWhatBecameOfTheEdge(t *testing.T) {
+	const old, left = `{"routes":"site's and blog's"}`, `{"routes":"blog's"}`
+	refused := errors.New("edge rejected the configuration")
+	for name, test := range map[string]struct {
+		admin edgeAdmin
+		boot  func(t *testing.T, path string)
+		says  string
+		fails string
+		loads int
+		// starts is what the edge starts with afterwards. A real one that takes
+		// a configuration keeps that itself.
+		starts string
+	}{
+		"it answers":                  {admin: &fakeAdmin{answers: true}, says: "routes removed\n", loads: 1, starts: old},
+		"it is down":                  {admin: &fakeAdmin{}, says: "the edge doesn't answer, so it took nothing; it starts without site's routes from now on, and one that still runs drops them when helios next loads it, at a deploy, a removal or a start of the daemon\n", starts: left},
+		"it comes back meanwhile":     {admin: &answersAfter{asks: 1}, says: "routes removed\n", loads: 1, starts: left},
+		"it refuses what it is given": {admin: &fakeAdmin{answers: true, refuse: refused}, fails: refused.Error(), starts: old},
+		"there never was one": {admin: &fakeAdmin{}, boot: func(t *testing.T, path string) {
+			if err := os.Remove(path); err != nil {
+				t.Fatal(err)
+			}
+		}, says: "the edge doesn't answer, and it has no configuration to start with that could route the app\n"},
+		"nothing can be written": {admin: &fakeAdmin{}, boot: func(t *testing.T, path string) {
+			if err := os.Chmod(filepath.Dir(path), 0o500); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.Chmod(filepath.Dir(path), 0o700) })
+		}, fails: "the edge doesn't answer, and would start with site's routes again", starts: old},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if name == "nothing can be written" && os.Geteuid() == 0 {
+				t.Skip("root writes anywhere")
+			}
+			saved := edgeBoot
+			edgeBoot = filepath.Join(t.TempDir(), "caddy.json")
+			t.Cleanup(func() { edgeBoot = saved })
+			if err := os.WriteFile(edgeBoot, []byte(old), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if test.boot != nil {
+				test.boot(t, edgeBoot)
+			}
+			var out strings.Builder
+			err := unrouteEdge(context.Background(), test.admin, "site", []byte(left), &out)
+			if test.fails == "" && err != nil || test.fails != "" && (err == nil || !strings.Contains(err.Error(), test.fails)) {
+				t.Errorf("err %v, want %q", err, test.fails)
+			}
+			if out.String() != test.says {
+				t.Errorf("it says %q, want %q", out.String(), test.says)
+			}
+			loads := 0
+			switch admin := test.admin.(type) {
+			case *fakeAdmin:
+				loads = admin.loads
+			case *answersAfter:
+				loads = admin.loads
+			}
+			if loads != test.loads {
+				t.Errorf("loaded %d times, want %d", loads, test.loads)
+			}
+			if starts, _ := os.ReadFile(edgeBoot); string(starts) != test.starts {
+				t.Errorf("the edge starts with %q, want %q", starts, test.starts)
+			}
+		})
+	}
+}
