@@ -3,12 +3,15 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"net"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/kylebegeman/helios/internal/app"
+	"github.com/kylebegeman/helios/internal/edge"
 	"github.com/kylebegeman/helios/internal/integration"
 	"github.com/kylebegeman/helios/internal/kernel"
 	"github.com/kylebegeman/helios/internal/peer"
@@ -22,6 +25,13 @@ import (
 // whoever approves it is told what stops and how to change it.
 func TestARemovalSaysWhatHeliosItselfLoses(t *testing.T) {
 	ctx := context.Background()
+	// A removal asks where a host leads before it says what is lost there, and
+	// nothing leaves this machine for it.
+	public := edge.PublicResolver
+	edge.PublicResolver = &net.Resolver{PreferGo: true, Dial: func(context.Context, string, string) (net.Conn, error) {
+		return nil, errors.New("no DNS in this test")
+	}}
+	t.Cleanup(func() { edge.PublicResolver = public })
 	stateDir := t.TempDir()
 	store, err := state.Open(filepath.Join(stateDir, "state.db"))
 	if err != nil {

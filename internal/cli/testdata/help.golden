@@ -2072,7 +2072,9 @@ whatever it left behind: its sealed secrets, volumes, database and networks.
 
 An app that answers the sign-in for others here, as the Core that the loom
 integration names, is not removed while one of them has a route marked
-auth: loom: nobody could pass it any more.
+auth: loom: nobody could pass it any more. An old copy goes once the Core's
+name leads to another machine, which the edge asks then, and so does the
+target of a move that is given up before its cutover is complete.
 
 The DNS records helios made for the app go with it if they still point at
 this machine, those of a deploy that failed among them, unless another app

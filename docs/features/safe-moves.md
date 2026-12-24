@@ -204,6 +204,10 @@ helios move resume my-app --target-stopped --plan
 helios move resume my-app --target-stopped --yes
 ```
 
+If the app answers the sign-in for others on the target, its removal goes
+ahead all the same before the cutover is complete, and the plan names the apps
+that nobody gets in to until the source answers again.
+
 Resume restores the original restart policies and only writers that were
 running before the fence. It changes no DNS records. Review traffic routing
 separately before returning users to the source. The source cannot verify the

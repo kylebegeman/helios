@@ -466,6 +466,30 @@ func (m *Manager) Look(ctx context.Context, routes []Route) ([]Status, error) {
 	return out, nil
 }
 
+// Leads reports whether an address record at a host names this machine, which
+// Cloudflare knows of one behind its proxy too. known is false when there is none
+// to go by: no record, a CNAME, or no answer about the host's zone.
+func (m *Manager) Leads(ctx context.Context, host string) (here, known bool) {
+	z, err := m.zone(ctx, host)
+	if err != nil {
+		return false, false
+	}
+	records, err := m.CF.Records(ctx, z.ID, host)
+	if err != nil {
+		return false, false
+	}
+	mine := m.mine()
+	for _, r := range records {
+		switch r.Type {
+		case "A", "AAAA":
+			here, known = here || mine[r.Content], true
+		case "CNAME":
+			return false, false
+		}
+	}
+	return here, known
+}
+
 func (m *Manager) mine() map[string]bool {
 	mine := map[string]bool{}
 	for _, a := range m.Addresses {

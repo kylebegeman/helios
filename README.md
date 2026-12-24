@@ -530,7 +530,9 @@ Core's verify endpoint. A machine without that integration refuses to
 deploy a guarded route rather than serve it open, and previews rely on it.
 A Core can be an app on the same machine. `helios remove` then refuses to take
 it away while another app there has a guarded route, which nobody could pass
-without it.
+without it, and names the ways on. It doesn't refuse an old copy once the Core's
+name leads to another machine, because the edge asks there, nor the target of a
+move that is given up before its cutover is complete.
 
 A sign-in kept at Cloudflare instead, a Cloudflare Access application on a
 `dns: proxied` host, stands in front of the certificate authority too. Give

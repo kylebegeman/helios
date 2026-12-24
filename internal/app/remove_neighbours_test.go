@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/kylebegeman/helios/internal/cloudflare/cloudflaretest"
 	"github.com/kylebegeman/helios/internal/integration"
 	"github.com/kylebegeman/helios/internal/kernel"
 	"github.com/kylebegeman/helios/internal/manifest"
@@ -88,7 +90,7 @@ func TestTheAppThatAnswersTheSignInIsNotRemovedFromUnderTheOthers(t *testing.T) 
 			if err == nil {
 				t.Fatalf("%s was planned away from under %s", test.leaving.App, test.names)
 			}
-			for _, says := range []string{"core answers the sign-in for " + test.names + ":", "core.example.com/api/cloud/auth/verify", "remove", "without auth: loom", "helios integration set loom"} {
+			for _, says := range []string{"core answers the sign-in for " + test.names + ":", "core.example.com/api/cloud/auth/verify", "remove", "without auth: loom, which opens them to everyone", "helios integration set loom", "at any address while core only makes way, as for a restore", "Set it back before core is deployed again"} {
 				if !strings.Contains(err.Error(), says) {
 					t.Errorf("the refusal doesn't say %q: %v", says, err)
 				}
@@ -102,6 +104,126 @@ func TestTheAppThatAnswersTheSignInIsNotRemovedFromUnderTheOthers(t *testing.T) 
 			signInAt(t, sec, "https://core.example.net/api/cloud/auth/verify")
 			if _, err := planRemoval(r, test.leaving.App); err != nil {
 				t.Errorf("refused with the integration pointed at another Core: %v", err)
+			}
+		})
+	}
+}
+
+// lookingUp has the world's DNS answer for a while: with the addresses given for
+// any host, or with none at all.
+func lookingUp(t *testing.T, addresses ...string) {
+	t.Helper()
+	saved, ranges := resolves, cloudflareProxies
+	t.Cleanup(func() { resolves, cloudflareProxies = saved, ranges })
+	cloudflareProxies = func() []string { return []string{"104.16.0.0/13", "2606:4700::/32"} }
+	resolves = func(_ context.Context, host string, machine []string) (bool, []string, error) {
+		if len(addresses) == 0 {
+			return false, nil, errors.New(host + " doesn't resolve")
+		}
+		return slices.ContainsFunc(addresses, func(a string) bool { return slices.Contains(machine, a) }), addresses, nil
+	}
+}
+
+// The last step of helios move out and move in is to remove the app on the
+// source, without a fence that says it left. Its name leads to the other machine
+// by then, so that is where the edge asks and where helios finds what it uses.
+// The old copy can go, and nobody loses anything. As long as nobody can say that
+// the name leads away, the copy here counts as the one that answers.
+func TestTheOldCopyOfAMovedAppIsNobodysCore(t *testing.T) {
+	const host, other = "core.example.com", "198.51.100.7"
+	record := func(content string, proxied bool) []cloudflaretest.Record {
+		return []cloudflaretest.Record{{Type: "A", Name: host, Content: content, Proxied: proxied}}
+	}
+	for name, test := range map[string]struct {
+		// zone holds what Cloudflare knows of the name; without any, the
+		// integration isn't set up. world is what public DNS answers.
+		zone      []cloudflaretest.Record
+		world     []string
+		noRanges  bool
+		nameless  bool
+		elsewhere bool
+	}{
+		"its record names the other machine":            {zone: record(other, false), elsewhere: true},
+		"its record does behind the proxy":              {zone: record(other, true), world: []string{"104.16.1.1"}, elsewhere: true},
+		"its record names this machine behind it":       {zone: record(thisMachine, true), world: []string{"104.16.1.1"}},
+		"one of its two records names this machine":     {zone: append(record(other, false), record(thisMachine, false)...)},
+		"it is a CNAME that leads to the other machine": {zone: []cloudflaretest.Record{{Type: "CNAME", Name: host, Content: "web2.example.net"}}, world: []string{other}, elsewhere: true},
+		"Cloudflare has no record of it":                {zone: []cloudflaretest.Record{{Type: "A", Name: "www.example.com", Content: thisMachine}}, world: []string{other}, elsewhere: true},
+		"the world finds the other machine":             {world: []string{other, "2001:db8::7"}, elsewhere: true},
+		"the world finds this machine":                  {world: []string{thisMachine}},
+		"the world finds only the proxy":                {world: []string{"104.16.1.1"}},
+		"the proxy's addresses aren't known":            {world: []string{other}, noRanges: true},
+		"the world can't be asked":                      {},
+		"this machine's own address isn't known":        {world: []string{other}, nameless: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			store, sec := releaseTestStore(t), newSecrets(t)
+			signInAt(t, sec, "https://"+host+"/api/cloud/auth/verify")
+			if test.zone != nil {
+				fake := cloudflareStandIn(t, sec)
+				for _, r := range test.zone {
+					fake.Seed(r)
+				}
+			}
+			lookingUp(t, test.world...)
+			if test.noRanges {
+				cloudflareProxies = func() []string { return nil }
+			}
+			saveActive(t, store, serving(t, "core", manifest.Route{Host: host}))
+			saveActive(t, store, serving(t, "notes", manifest.Route{Host: "notes.example.com", Auth: manifest.AuthLoom}))
+			r := Remove{Store: store, Secrets: sec, StateDir: t.TempDir(), Addresses: machineAddresses, Uses: func() ([]HostUse, error) {
+				return []HostUse{{At: []HostPath{{host, "/health"}}, Stops: "it stops", Until: "you run something"}}, nil
+			}}
+			if test.nameless {
+				r.Addresses = func(context.Context) []string { return nil }
+			}
+			if _, err := planRemoval(r, "core"); (err == nil) != test.elsewhere {
+				t.Errorf("the name leads elsewhere: %t, and the removal: %v", test.elsewhere, err)
+			}
+			// With nobody asking for the sign-in, what helios uses is left to say.
+			if err := store.SetRevisionStatus(context.Background(), "notes", "20260920-120000", state.RevisionRetired); err != nil {
+				t.Fatal(err)
+			}
+			plan, err := planRemoval(r, "core")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if said := plan.Steps[0].Note != ""; said == test.elsewhere {
+				t.Errorf("the name leads elsewhere: %t, and the plan says %q", test.elsewhere, plan.Steps[0].Note)
+			}
+		})
+	}
+}
+
+// Giving up a move before its cutover is complete starts with removing the app on
+// the target, and until that is done the source stays down. If the app is the
+// Core, nobody gets in to the apps beside it until the source answers again. The
+// plan says that, and a refusal would only make it last.
+func TestAMoveOfTheCoreCanBeGivenUp(t *testing.T) {
+	for phase, refused := range map[string]bool{"cutting-over": false, "cutover": true} {
+		t.Run(phase, func(t *testing.T) {
+			store, sec := releaseTestStore(t), newSecrets(t)
+			lookingUp(t, thisMachine)
+			signInAt(t, sec, "https://core.example.com/api/cloud/auth/verify")
+			saveActive(t, store, serving(t, "core", manifest.Route{Host: "core.example.com"}))
+			saveActive(t, store, serving(t, "notes", manifest.Route{Host: "notes.example.com", Auth: manifest.AuthLoom}))
+			record := moveRecord("target")
+			record.Handoff.App, record.Phase, record.TargetRevision = "core", phase, "20260920-120000"
+			if err := saveMigration(store.Path(), record); err != nil {
+				t.Fatal(err)
+			}
+			plan, err := planRemoval(Remove{Store: store, Secrets: sec, StateDir: t.TempDir(), Addresses: machineAddresses}, "core")
+			if refused {
+				if err == nil {
+					t.Fatal("the Core that a finished move brought here goes from under notes")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("the move can't be given up: %v", err)
+			}
+			if want := "nobody gets in to notes until core answers at core.example.com again, from the machine it came from"; plan.Steps[0].Note != want {
+				t.Errorf("the plan says %q, want %q", plan.Steps[0].Note, want)
 			}
 		})
 	}

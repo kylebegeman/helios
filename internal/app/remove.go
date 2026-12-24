@@ -153,13 +153,15 @@ func (r Remove) Plan(ctx context.Context, raw json.RawMessage) (*kernel.Plan, er
 		}
 		x.missed = originPullNote(in.App, active, others)
 		// The fenced source of a move answers nobody here: its containers are
-		// stopped, and another machine serves its hosts. A fence that can't be
+		// stopped, and another machine serves its hosts. A record that can't be
 		// read doesn't say so.
-		if fenced, _ := MigrationSourceFenced(r.Store.Path(), in.App); !fenced {
-			if err := r.checkSignIn(in.App, active, others); err != nil {
+		move, _ := readMigration(r.Store.Path(), in.App)
+		if move == nil || move.Role != "source" {
+			asked, err := r.signIn(ctx, in.App, active, others, move != nil && move.Phase != "cutover")
+			if err != nil {
 				return nil, err
 			}
-			x.missed = notes(x.missed, r.usesNote(in.App, active, others))
+			x.missed = notes(x.missed, asked, r.usesNote(ctx, in.App, active, others))
 		}
 	}
 	live, err := liveRevision(ctx, r.Store, in.App, revs)
