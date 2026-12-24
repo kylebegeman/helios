@@ -273,3 +273,51 @@ func TestStartupGoesOnOnlyPastAWriterThatWillNotStart(t *testing.T) {
 		})
 	}
 }
+
+// A release checkpoint pauses an app too, and a preview's backups are off, so
+// helios backup can't be what ends every pause. What does is helios trying again,
+// and the record is what refuses the app's jobs, not the state of a container.
+func TestAPauseThatDoesNotEndNamesWhatEndsIt(t *testing.T) {
+	ctx := context.Background()
+	fake := dockertest.New(t)
+	store := releaseTestStore(t)
+	const app, name = "shop-pr-nav", "bedrock-shop-pr-nav-web-r1"
+	seedPreview(t, store, app, "shop")
+	file := quiesceFile(store.Path(), app)
+	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := savePausedWriters(file, []pausedWriter{{ID: "nav-id", Name: name}}); err != nil {
+		t.Fatal(err)
+	}
+	fake.Add(dockertest.Container{ID: "nav-id", Name: name, StartError: "port is already allocated"})
+	start := func() string {
+		t.Helper()
+		var log strings.Builder
+		if err := RecoverBackupPauses(ctx, store.Path(), func(format string, args ...any) { fmt.Fprintf(&log, format, args...) }); err != nil {
+			t.Fatal(err)
+		}
+		return log.String()
+	}
+	const ends = "the app's next backup or data release and whenever the daemon starts"
+	if log := start(); !strings.Contains(log, app+" stays paused") || !strings.Contains(log, "port is already allocated") || !strings.Contains(log, ends) || strings.Contains(log, "helios backup") {
+		t.Errorf("the daemon logs %q", log)
+	}
+	// Someone starts the container by hand.
+	fake.Add(dockertest.Container{ID: "nav-id", Name: name, Running: true})
+	unlock, err := AcquireDataAccess(ctx, store.Path(), app)
+	if err == nil {
+		unlock()
+		t.Fatal("a job is admitted while the pause is on record")
+	}
+	if !strings.Contains(err.Error(), ends) {
+		t.Errorf("the refusal doesn't say what ends the pause: %v", err)
+	}
+	if log := start(); log != "" {
+		t.Errorf("the next start logs %q", log)
+	}
+	if unlock, err = AcquireDataAccess(ctx, store.Path(), app); err != nil {
+		t.Fatalf("the daemon started, and the pause goes on: %v", err)
+	}
+	unlock()
+}

@@ -122,17 +122,22 @@ func AcquireDataAccess(ctx context.Context, stateFile, app string) (func(), erro
 	}
 	if _, err := os.Stat(quiesceFile(stateFile, app)); !errors.Is(err, os.ErrNotExist) {
 		unlock()
-		return nil, fmt.Errorf("%s has an unfinished backup pause; recover the backup before running commands", app)
+		return nil, fmt.Errorf("%s has an unfinished backup pause, which refuses its jobs and commands even if its containers run again; %s", app, pauseEnds)
 	}
 	return unlock, nil
 }
 
+// pauseEnds says what ends a pause that is still on record. It names no command,
+// because helios backup refuses an app whose backups are off, and a release
+// checkpoint pauses that one too.
+const pauseEnds = "helios tries to end the pause at the app's next backup or data release and whenever the daemon starts"
+
 // RecoverBackupPauses restores availability before the daemon admits any jobs
 // or recovers operations, even when an old operation's lease has not expired.
 // A container that is there and won't start holds up its own app alone: log
-// says so, and the app's record stays, which keeps its jobs, commands and
-// backups refused. After any other failure nobody can say who may write, so
-// it is returned and the daemon doesn't start.
+// says so, and the app's record stays, which keeps its jobs and commands
+// refused. After any other failure nobody can say who may write, so it is
+// returned and the daemon doesn't start.
 func RecoverBackupPauses(ctx context.Context, stateFile string, log func(string, ...any)) error {
 	files, err := filepath.Glob(filepath.Join(filepath.Dir(stateFile), "locks", "*.quiesce.json"))
 	if err != nil || len(files) == 0 {
@@ -165,7 +170,7 @@ func RecoverBackupPauses(ctx context.Context, stateFile string, log func(string,
 		err = resumeWriters(ctx, e, file)
 		unlock()
 		if errors.As(err, new(writersDown)) {
-			log("%s stays paused for a backup, its jobs, commands and backups refused until helios backup %s can start it again: %v", app, app, err)
+			log("%s stays paused for a backup, and its jobs and commands are refused: %v; %s", app, err, pauseEnds)
 			continue
 		}
 		if err != nil {
