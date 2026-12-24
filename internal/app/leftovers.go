@@ -32,8 +32,11 @@ type leftovers struct {
 	images        []string
 	// stays says which of its images don't go, because another app here
 	// uses them.
-	stays    []string
-	volumes  []string
+	stays   []string
+	volumes []string
+	// doubtful says which volumes don't go because they fit a longer-named
+	// app's name too, and what clears each of them.
+	doubtful []string
 	networks []string
 	// dirs are what the machine keeps for it under the state directory.
 	dirs []string
@@ -96,10 +99,10 @@ func (r Remove) planLeftovers(ctx context.Context, in RemoveInput, stateDir stri
 		return nil, err
 	}
 	if l.empty() {
-		return nil, fmt.Errorf("%s isn't on this machine, and nothing of it is left here", in.App)
+		return nil, errors.New(notes(fmt.Sprintf("%s isn't on this machine, and nothing of it is left here", in.App), strings.Join(l.doubtful, "; ")))
 	}
 	if !in.Data {
-		return nil, fmt.Errorf("%s isn't on this machine, but it left %s behind; helios remove %s --data removes what is left (only a backup brings it back)", in.App, l.summary(), in.App)
+		return nil, errors.New(notes(fmt.Sprintf("%s isn't on this machine, but it left %s behind; helios remove %s --data removes what is left (only a backup brings it back)", in.App, l.summary(), in.App), strings.Join(l.doubtful, "; ")))
 	}
 	plan := &kernel.Plan{Target: in.App, Recovery: kernel.Resume}
 	if len(l.containers) > 0 || len(l.images) > 0 || len(l.stays) > 0 {
@@ -191,9 +194,21 @@ func (r Remove) findLeftovers(ctx context.Context, app, stateDir string) (*lefto
 	if err != nil {
 		return nil, err
 	}
+	here, err := r.Store.AppNames(ctx)
+	if err != nil {
+		return nil, err
+	}
 	for _, v := range volumes {
-		if _, named := theirs[v]; !named && volumeOf(v, app, others) {
+		if _, named := theirs[v]; named {
+			continue
+		}
+		switch owner := volumeOwner(v, app, others); {
+		case owner == app:
 			l.volumes = append(l.volumes, v)
+		case slices.Contains(here, owner):
+			l.doubtful = append(l.doubtful, fmt.Sprintf("%s stays, because by its name it can be %s's, which is on this machine", v, owner))
+		case owner != "":
+			l.doubtful = append(l.doubtful, fmt.Sprintf("%[1]s stays, because by its name it can be %[2]s's: helios remove %[2]s --data clears what that app left", v, owner))
 		}
 	}
 	// Its own network, a drill's, and the one it shared with the edge.
@@ -241,22 +256,26 @@ func (r Remove) otherApps(ctx context.Context, app string) ([]string, error) {
 	return slices.DeleteFunc(known, func(name string) bool { return name == app }), nil
 }
 
-// volumeOf reports whether a volume is one of app's by name: one of its
-// own, bedrock-<app>-<volume>, that no other known app's name fits
-// better, or one a drill of it made, bedrock-<app>.drill.<volume>.
-func volumeOf(volume, app string, others []string) bool {
+// volumeOwner is the app whose a volume is by its name, or empty when it can't
+// be app's. One that a drill of the app made is bedrock-<app>.drill.<volume>,
+// which leaves no doubt, because no name holds a dot. One of its own is
+// bedrock-<app>-<volume>, and of the known apps that this fits, the longest name
+// has it.
+func volumeOwner(volume, app string, others []string) string {
 	if strings.HasPrefix(volume, drillPrefix(app)+".") {
-		return true
+		return app
 	}
-	if !strings.HasPrefix(volume, docker.VolumeName(app, "")) {
-		return false
+	fits := func(name string) bool { return strings.HasPrefix(volume, docker.VolumeName(name, "")) }
+	if strings.Contains(volume, ".") || !fits(app) {
+		return ""
 	}
+	owner := app
 	for _, other := range others {
-		if len(other) > len(app) && strings.HasPrefix(volume, docker.VolumeName(other, "")) {
-			return false
+		if len(other) > len(owner) && fits(other) {
+			owner = other
 		}
 	}
-	return true
+	return owner
 }
 
 // drillPrefix starts the names of what a drill of app makes.
@@ -404,7 +423,7 @@ func (l *leftovers) forgetStep(r Remove, stateDir string) kernel.Step {
 	}
 	change += "; " + l.backups
 	return kernel.Step{
-		Name: "forget", Change: change,
+		Name: "forget", Change: change, Note: strings.Join(l.doubtful, "; "),
 		Apply: func(ctx context.Context, out io.Writer) error {
 			// The secrets have their own step, named in the plan.
 			if err := forgetApp(ctx, r.Store, r.Secrets, stateDir, l.app, false, nil, out); err != nil {

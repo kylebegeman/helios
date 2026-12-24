@@ -452,7 +452,9 @@ without its data can be cleared later: `helios remove <app> --data` for an
 app that is no longer on the machine finds what it left behind (its sealed
 secrets, volumes, database and networks), names each one in the plan and
 removes them. A volume that another app here names stays, and so does an image
-that another app uses.
+that another app uses. A volume whose name can also be that of a longer-named
+app on record, such as `loom-runner` beside `loom`, is left to that one, and the
+plan says so and what clears it.
 
 The DNS records helios made for the app go with it if they still point at this
 machine, those of a deploy that failed among them, unless another app here

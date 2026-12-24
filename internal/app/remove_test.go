@@ -288,6 +288,80 @@ func TestARemovedAppsVolumeIsNotTakenForAnotherApps(t *testing.T) {
 	}
 }
 
+// Going by the longer name keeps an app's data from being cleared with another's.
+// It is a guess all the same: the volume can be the shorter-named app's own, and
+// whoever clears that one's data believes it gone. So the volume is named, with
+// the app it is left to and what clears it.
+func TestAVolumeLeftToALongerNameIsSaid(t *testing.T) {
+	ctx := context.Background()
+	const volume = "bedrock-loom-runner-state"
+	const stays = volume + " stays, because by its name it can be loom-runner's"
+	const clears = stays + ": helios remove loom-runner --data clears what that app left"
+	const deployed = stays + ", which is on this machine"
+	for name, test := range map[string]struct {
+		// runner is loom-runner's manifest when it is deployed. Otherwise only the
+		// journal knows it.
+		runner string
+		files  bool
+		says   string
+	}{
+		"nothing else is left":          {says: clears},
+		"loom left more":                {files: true, says: clears},
+		"loom-runner is deployed":       {runner: `{"app":"loom-runner","data":{"volumes":{"cache":{}}}}`, files: true, says: deployed},
+		"loom-runner's manifest has it": {runner: `{"app":"loom-runner","data":{"volumes":{"state":{}}}}`, files: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fake := dockertest.New(t)
+			store := releaseTestStore(t)
+			owned := map[string]string{docker.LabelOwner: docker.OwnerValue}
+			fake.AddVolume(volume, owned)
+			if test.files {
+				fake.AddVolume("bedrock-loom-files", owned)
+			}
+			// Neither of these can be loom's by any reading.
+			fake.AddVolume("bedrock-loomy-files", owned)
+			fake.AddVolume("bedrock-loom-runner.drill.state", owned)
+			seedManifest(t, store, "loomy", `{"app":"loomy"}`)
+			if test.runner != "" {
+				seedManifest(t, store, "loom-runner", test.runner)
+			} else if err := store.CreateOperation(ctx, state.NewOperation{ID: "op-1", Kind: RemoveKind, Target: "loom-runner", CreatedAt: time.Now()}); err != nil {
+				t.Fatal(err)
+			}
+			r := Remove{Store: store, Secrets: newSecrets(t), StateDir: t.TempDir()}
+			asked := func(in string) string {
+				t.Helper()
+				plan, err := r.Plan(ctx, json.RawMessage(in))
+				if err != nil {
+					return err.Error()
+				}
+				for _, step := range plan.Steps {
+					if strings.Contains(step.Change, "bedrock-loom-runner") {
+						t.Errorf("%s takes it: %s", step.Name, step.Change)
+					}
+				}
+				return planText(plan)
+			}
+			for _, in := range []string{`{"app":"loom"}`, `{"app":"loom","data":true}`} {
+				said := asked(in)
+				if test.says == "" && strings.Contains(said, volume) || test.says != "" && (!strings.Contains(said, test.says) || strings.Contains(said, "helios remove loom-runner --data") != (test.says == clears)) {
+					t.Errorf("%s: want %q in\n%s", in, test.says, said)
+				}
+				if strings.Contains(said, "loomy") || strings.Contains(said, "drill") {
+					t.Errorf("%s speaks of a volume that can't be loom's:\n%s", in, said)
+				}
+			}
+			if test.says != clears {
+				return
+			}
+			// What it says is true.
+			remove(t, r, RemoveInput{App: "loom-runner", Data: true})
+			if left := strings.Join(fake.VolumeNames(), " "); strings.Contains(left, volume) {
+				t.Errorf("helios remove loom-runner --data leaves %s", left)
+			}
+		})
+	}
+}
+
 // The longer name is a guess. A manifest that names the volume is not, and it
 // can be the shorter-named app's, in a revision kept only for its history.
 func TestAVolumeThatAnotherAppsManifestNamesIsThatApps(t *testing.T) {
