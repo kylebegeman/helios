@@ -481,10 +481,11 @@ helios move secrets blog --accept < blog.age   # within ten minutes
 helios restore blog
 ```
 
-The machine backup keeps the secrets for good, but a machine is recovered from
-it only while it has no apps. A snapshot from before Helios 0.7.30, of an app
-that has secrets, can't be restored this way: it is checked against the
-revision it was made of, which the removal forgets.
+The machine backup keeps the secrets only as long as its own snapshots last (7
+daily, 4 weekly and 6 monthly), and a machine is recovered from it only while
+it has no apps. A snapshot from before Helios 0.7.30, of an app that has
+secrets, can't be restored this way: it is checked against the revision it was
+made of, which the removal forgets.
 
 `helios storage` shows the date and any ownership hold. At expiry the sweep
 can delete an empty bucket or a remainder containing only proven local

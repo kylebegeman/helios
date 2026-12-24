@@ -97,8 +97,9 @@ secrets along with the data. Carry them over it:
 
 The sealed file can be read for ten minutes. It holds the secrets as they are
 now: if one changed since the backup, set the old value with helios secret set
-before the restore. The machine backup keeps them for good, but a machine is
-recovered from it only while it has no apps.
+before the restore. The machine backup keeps them only as long as its own
+snapshots last (7 daily, 4 weekly and 6 monthly), and a machine is recovered
+from it only while it has no apps.
 
 A snapshot from before helios 0.7.30, of an app that has secrets, can't be
 restored this way: it is checked against the revision it was made of, which
