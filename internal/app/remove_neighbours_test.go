@@ -109,6 +109,40 @@ func TestTheAppThatAnswersTheSignInIsNotRemovedFromUnderTheOthers(t *testing.T) 
 	}
 }
 
+// A Core can listen at a port of its own, past the edge. The app that publishes
+// the port answers the sign-in then, and not the one that serves the name on the
+// web.
+func TestTheSignInAtAPortIsAnsweredByTheAppThatPublishesIt(t *testing.T) {
+	core := &manifest.Manifest{App: "core", Workloads: map[string]manifest.Workload{"api": {Kind: manifest.Worker, Image: "example/app:1", Singleton: true, Ports: []manifest.PublishedPort{{Port: 8443}}}}}
+	if err := core.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	for name, test := range map[string]struct {
+		verify, answers string
+	}{
+		"a port of its own":   {"https://core.example.com:8443/api/cloud/auth/verify", "core"},
+		"the edge's, spelled": {"https://core.example.com:443/api/cloud/auth/verify", "landing"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			store, sec := releaseTestStore(t), newSecrets(t)
+			saveActive(t, store, core)
+			saveActive(t, store, serving(t, "landing", manifest.Route{Host: "core.example.com"}))
+			saveActive(t, store, serving(t, "notes", manifest.Route{Host: "notes.example.com", Auth: manifest.AuthLoom}))
+			signInAt(t, sec, test.verify)
+			for _, app := range []string{"core", "landing"} {
+				_, err := planRemoval(Remove{Store: store, Secrets: sec, StateDir: t.TempDir()}, app)
+				if (err != nil) != (app == test.answers) {
+					t.Errorf("%s answers the sign-in, and removing %s: %v", test.answers, app, err)
+				}
+				at := strings.TrimPrefix(strings.Replace(test.verify, ":443/", "/", 1), "https://")
+				if err != nil && !strings.Contains(err.Error(), "the edge asks it at "+at+" ") {
+					t.Errorf("the refusal doesn't name %s: %v", at, err)
+				}
+			}
+		})
+	}
+}
+
 // lookingUp has the world's DNS answer for a while: with the addresses given for
 // any host, or with none at all.
 func lookingUp(t *testing.T, addresses ...string) {

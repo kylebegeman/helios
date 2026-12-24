@@ -2,8 +2,6 @@ package daemon
 
 import (
 	"errors"
-	"net/url"
-	"strconv"
 	"strings"
 
 	"github.com/kylebegeman/helios/internal/app"
@@ -28,11 +26,11 @@ func hostUses(sec *secrets.Store) ([]app.HostUse, error) {
 		return err == nil
 	}
 	if st, err := integration.LoadStorage(sec); read(err) && st.Endpoint != "" {
-		uses = append(uses, app.HostUse{At: []app.HostPath{hostPath(st.Endpoint)},
+		uses = append(uses, app.HostUse{At: []app.HostPath{app.HostPathOf(st.Endpoint)},
 			Stops: "nothing is backed up", Until: "helios integration set storage names another store"})
 	}
 	if topic, err := integration.LoadNtfy(sec); read(err) {
-		uses = append(uses, app.HostUse{At: []app.HostPath{hostPath(topic.Server)},
+		uses = append(uses, app.HostUse{At: []app.HostPath{app.HostPathOf(topic.Server)},
 			Stops: "no alert reaches a phone through ntfy", Until: "helios integration set ntfy names another topic"})
 	}
 	if relays, err := integration.LoadEmailRelays(sec); read(err) {
@@ -43,7 +41,7 @@ func hostUses(sec *secrets.Store) ([]app.HostUse, error) {
 		}
 	}
 	if hook, err := integration.LoadLoomWebhook(sec); read(err) {
-		at := hostPath(hook.URL)
+		at := app.HostPathOf(hook.URL)
 		at.Path = "/v1/hooks/" // the rest of it is the task's, token and all
 		uses = append(uses, app.HostUse{At: []app.HostPath{at},
 			Stops: "no critical incident opens a Loom thread", Until: "helios integration set loom_webhook names another task"})
@@ -52,26 +50,9 @@ func hostUses(sec *secrets.Store) ([]app.HostUse, error) {
 		use := app.HostUse{Stops: "this machine fails its own check and can hold back the alert for a dead peer",
 			Until: "helios peer init, given --name and --listen as they are, names another --public URL"}
 		for _, public := range c.Self.Public {
-			use.At = append(use.At, hostPath(public))
+			use.At = append(use.At, app.HostPathOf(public))
 		}
 		uses = append(uses, use)
 	}
 	return uses, errors.Join(unread...)
-}
-
-// hostPath is where a stored URL leads. The edge serves the web's own ports, and
-// one with another has an app that publishes it.
-func hostPath(raw string) app.HostPath {
-	u, err := url.Parse(raw)
-	if err != nil {
-		return app.HostPath{}
-	}
-	at := app.HostPath{Host: strings.ToLower(u.Hostname()), Path: u.Path}
-	if at.Path == "" {
-		at.Path = "/"
-	}
-	if port, err := strconv.Atoi(u.Port()); err == nil && port != 80 && port != 443 {
-		at.Port = port
-	}
-	return at
 }

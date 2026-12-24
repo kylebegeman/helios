@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -114,34 +115,32 @@ func (r Remove) signIn(ctx context.Context, app string, active *manifest.Manifes
 	if err != nil {
 		return "", err
 	}
-	verify, err := integration.ParseVerifyURL(loom.VerifyURL)
-	if err != nil {
+	if _, err := integration.ParseVerifyURL(loom.VerifyURL); err != nil {
 		return "", fmt.Errorf("the loom integration's verify_url: %w", err)
 	}
-	host := strings.ToLower(verify.Host)
-	path, _, _ := strings.Cut(verify.Path, "?")
-	reach := routeReach(active, host, path)
+	at := HostPathOf(loom.VerifyURL)
+	if !at.servedBy(active) {
+		return "", nil
+	}
 	var guarded []string
 	for _, other := range others {
-		if routeReach(&other.m, host, path) > reach {
+		// Another app's longer path is the one that is asked already.
+		if at.Port == 0 && routeReach(&other.m, at.Host, at.Path) > routeReach(active, at.Host, at.Path) {
 			return "", nil
 		}
 		if len(other.m.GuardedRoutes()) > 0 {
 			guarded = append(guarded, other.app)
 		}
 	}
-	if reach == 0 || len(guarded) == 0 {
-		return "", nil
-	}
-	if here, known := r.leads(ctx, host); known && !here {
+	if len(guarded) == 0 || !r.onThisMachine(ctx, at.Host, active, others) {
 		return "", nil
 	}
 	names := strings.Join(guarded, ", ")
 	if givenUp {
-		return fmt.Sprintf("nobody gets in to %s until %s answers at %s again, from the machine it came from", names, app, host), nil
+		return fmt.Sprintf("nobody gets in to %s until %s answers at %s again, from the machine it came from", names, app, at), nil
 	}
 	return "", fmt.Errorf("%[1]s answers the sign-in for %[2]s: the edge asks it at %[3]s%[4]s about every request to a route marked auth: loom, so nobody would get in without it. First remove them, or deploy them without auth: loom, which opens them to everyone, or point the integration elsewhere with helios integration set loom: at another Core, or at any address while %[1]s only makes way, as for a restore. Set it back before %[1]s is deployed again; until then nobody gets in",
-		app, names, host, path)
+		app, names, at, at.Path)
 }
 
 // HostUse is something helios itself reaches at a public host, which an app on
@@ -161,6 +160,23 @@ type HostPath struct {
 	Host, Path string
 	// Port is zero for what the edge serves.
 	Port int
+}
+
+// HostPathOf is where a URL leads. The edge serves the web's own ports, and what
+// is at another one is an app that publishes it.
+func HostPathOf(raw string) HostPath {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return HostPath{}
+	}
+	at := HostPath{Host: strings.ToLower(u.Hostname()), Path: u.Path}
+	if at.Path == "" {
+		at.Path = "/"
+	}
+	if port, err := strconv.Atoi(u.Port()); err == nil && port != 80 && port != 443 {
+		at.Port = port
+	}
+	return at
 }
 
 func (at HostPath) String() string {
