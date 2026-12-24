@@ -239,44 +239,53 @@ func TestAnInterruptedRemovalFinishesWhateverTheLastDeployWas(t *testing.T) {
 
 // What a plan says of the app's neighbours is a note, and so is what helios
 // itself loses. They can change before the next daemon takes the removal up, and
-// so can who depends on the app, which nobody does once its routes are gone.
+// so can who depends on the app, which nobody does once its routes are gone. An
+// app that asks it for the sign-in is no reason to refuse the rest of the
+// removal, also when nothing else has come to answer there.
 func TestNeighboursThatComeOrGoLeaveAnInterruptedRemovalToFinish(t *testing.T) {
 	ctx := context.Background()
 	quietEdge(t)
 	const host = "shared.example.com"
 	api := serving(t, "api", manifest.Route{Host: host, Path: "/api", DNS: manifest.DNSProxied})
-	for _, arrives := range []bool{true, false} {
-		t.Run(map[bool]string{true: "one arrives", false: "one leaves"}[arrives], func(t *testing.T) {
+	notes := serving(t, "notes", manifest.Route{Host: "notes.example.com", Auth: manifest.AuthLoom})
+	for name, test := range map[string]struct {
+		before, arrive []*manifest.Manifest
+		leaves         string
+		// left is the record that stays.
+		left string
+	}{
+		"one arrives":                   {arrive: []*manifest.Manifest{api, notes}, left: host},
+		"only one that is guarded does": {arrive: []*manifest.Manifest{notes}},
+		"one leaves":                    {before: []*manifest.Manifest{api}, leaves: "api"},
+	} {
+		t.Run(name, func(t *testing.T) {
 			dockertest.New(t)
 			store, sec := releaseTestStore(t), newSecrets(t)
 			records := cloudflareStandIn(t, sec)
 			records.Seed(madeFor("site", host))
 			signInAt(t, sec, "https://"+host+"/api/cloud/auth/verify")
 			saveActive(t, store, serving(t, "site", manifest.Route{Host: host, DNS: manifest.DNSProxied, OriginPull: manifest.OriginPullRequired}))
+			for _, m := range test.before {
+				saveActive(t, store, m)
+			}
 			uses := []HostUse{{At: []HostPath{{Host: host, Path: "/"}}, Stops: "it stops", Until: "you run something"}}
 			r := Remove{Store: store, Secrets: sec, StateDir: t.TempDir(), Addresses: machineAddresses, Uses: func() ([]HostUse, error) { return uses, nil }}
-			left := ""
-			if arrives {
-				left = host
-			} else {
-				saveActive(t, store, api)
-			}
 			op := interruptRemoval(t, r, RemoveInput{App: "site"}, 1, func() {
 				uses = nil
-				if !arrives {
-					if err := store.SetRevisionStatus(ctx, "api", "20260920-120000", state.RevisionRetired); err != nil {
+				for _, m := range test.arrive {
+					saveActive(t, store, m)
+				}
+				if test.leaves != "" {
+					if err := store.SetRevisionStatus(ctx, test.leaves, "20260920-120000", state.RevisionRetired); err != nil {
 						t.Fatal(err)
 					}
-					return
 				}
-				saveActive(t, store, api)
-				saveActive(t, store, serving(t, "notes", manifest.Route{Host: "notes.example.com", Auth: manifest.AuthLoom}))
 			})
 			if op.Status != state.Succeeded {
 				t.Fatalf("the interrupted removal ended %s: %s", op.Status, op.Error)
 			}
-			if got := recordNames(records); got != left {
-				t.Errorf("records left: %q, want %q", got, left)
+			if got := recordNames(records); got != test.left {
+				t.Errorf("records left: %q, want %q", got, test.left)
 			}
 		})
 	}
