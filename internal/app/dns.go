@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -108,6 +109,23 @@ func waitResolves(ctx context.Context, host string, addrs []string, patient bool
 	}
 }
 
+// droppedHosts are the hosts whose records an app's revisions had helios keep
+// and that m doesn't route. A host m routes is not one of them when its route no
+// longer asks for the record: the record is a person's to keep then, and the app
+// is still reached by it.
+func droppedHosts(revs []state.Revision, m *manifest.Manifest) []string {
+	routed := m.Hosts()
+	dropped := map[string]bool{}
+	for _, r := range revs {
+		for host := range managedHostsOf(r) {
+			if !slices.Contains(routed, host) {
+				dropped[host] = true
+			}
+		}
+	}
+	return sortedKeys(dropped)
+}
+
 // pruneRecords removes the records helios keeps for an app's hosts that
 // its active revision no longer routes. It needs the integration only
 // when there is something to remove.
@@ -116,32 +134,25 @@ func pruneRecords(ctx context.Context, store *state.Store, sec *secrets.Store, a
 	if err != nil {
 		return err
 	}
-	keep := map[string]manifest.DNSMode{}
-	dropped := map[string]bool{}
+	var active manifest.Manifest
 	for _, r := range revs {
-		if r.Status == state.RevisionActive {
-			keep = managedHostsOf(r)
-		}
-	}
-	for _, r := range revs {
-		if r.Status == state.RevisionActive {
+		if r.Status != state.RevisionActive {
 			continue
 		}
-		for host := range managedHostsOf(r) {
-			if _, still := keep[host]; !still {
-				dropped[host] = true
-			}
+		if err := json.Unmarshal(r.Manifest, &active); err != nil {
+			return fmt.Errorf("revision %s of %s: its manifest doesn't parse, so what it routes is unknown: %w", r.ID, app, err)
 		}
 	}
+	dropped := droppedHosts(revs, &active)
 	if len(dropped) == 0 {
 		return nil
 	}
 	mgr, err := DNSManager(sec, addrs)
 	if err != nil {
-		fmt.Fprintf(out, "records for %v stay: %v\n", sortedKeys(dropped), err)
+		fmt.Fprintf(out, "records for %v stay: %v\n", dropped, err)
 		return nil
 	}
-	removed, err := removeUnroutedRecords(ctx, store, mgr, app, sortedKeys(dropped), out)
+	removed, err := removeUnroutedRecords(ctx, store, mgr, app, dropped, out)
 	if err != nil {
 		return err
 	}
@@ -149,6 +160,51 @@ func pruneRecords(ctx context.Context, store *state.Store, sec *secrets.Store, a
 		fmt.Fprintf(out, "%s's record removed; %s no longer routes it\n", host, app)
 	}
 	return nil
+}
+
+// retireNote says in the plan of a deploy of m which records go with the
+// revisions it replaces, as pruneRecords then removes them, and which of those
+// stay for another app.
+func retireNote(ctx context.Context, store *state.Store, sec *secrets.Store, m *manifest.Manifest) (string, error) {
+	if store == nil {
+		return "", nil
+	}
+	revs, err := store.Revisions(ctx, m.App)
+	if err != nil {
+		return "", err
+	}
+	dropped := droppedHosts(revs, m)
+	if len(dropped) == 0 {
+		return "", nil
+	}
+	keepers, err := hostKeepers(ctx, store, m.App)
+	if err != nil {
+		return "", err
+	}
+	going, staying := recordsStaying(dropped, keepers)
+	if len(going) == 0 {
+		return staying, nil
+	}
+	change := fmt.Sprintf("%s no longer routes %s, ", m.App, strings.Join(going, ", "))
+	if _, err := integration.LoadCloudflare(sec); err != nil {
+		change += fmt.Sprintf("and any DNS record helios made there stays: %v", err)
+	} else {
+		change += "so any DNS record helios made there goes if it still points at this machine"
+	}
+	return notes(change, staying), nil
+}
+
+// recordsStaying tells the hosts whose records can go from the ones another app
+// here routes, and says for which app each of those stays.
+func recordsStaying(hosts []string, keepers map[string]hostKeeper) (going []string, staying string) {
+	for _, host := range hosts {
+		if keeper, ok := keepers[host]; ok {
+			staying = notes(staying, fmt.Sprintf("%s stays, %s still routes it", host, keeper.app))
+		} else {
+			going = append(going, host)
+		}
+	}
+	return going, staying
 }
 
 // hostKeeper is an app that goes on routing a host when another leaves it.

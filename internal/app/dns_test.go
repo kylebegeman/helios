@@ -16,6 +16,7 @@ import (
 	"github.com/kylebegeman/helios/internal/dns"
 	"github.com/kylebegeman/helios/internal/integration"
 	"github.com/kylebegeman/helios/internal/manifest"
+	"github.com/kylebegeman/helios/internal/secrets"
 	"github.com/kylebegeman/helios/internal/state"
 )
 
@@ -290,5 +291,101 @@ func TestRoutesAreInOrderOfHostAndThenApp(t *testing.T) {
 				t.Fatalf("%s's %s comes before %s's", before.App, r.Host, r.App)
 			}
 		}
+	}
+}
+
+const thisMachine = "203.0.113.10"
+
+func machineAddresses(context.Context) []string { return []string{thisMachine} }
+
+// cloudflareStandIn keeps the zone example.com for the machine sec belongs to.
+func cloudflareStandIn(t *testing.T, sec *secrets.Store) *cloudflaretest.Server {
+	t.Helper()
+	fake := cloudflaretest.New("fixture-token", "example.com")
+	server := httptest.NewServer(fake)
+	t.Cleanup(server.Close)
+	if _, _, err := integration.Set(sec, integration.CloudflareName, map[string]string{"token": "fixture-token", "api": server.URL + "/client/v4"}); err != nil {
+		t.Fatal(err)
+	}
+	return fake
+}
+
+// madeFor is the record helios makes on this machine for an app's host.
+func madeFor(app, host string) cloudflaretest.Record {
+	hostname, _ := os.Hostname()
+	return cloudflaretest.Record{Type: "A", Name: host, Content: thisMachine, Comment: dns.Comment(app, hostname)}
+}
+
+func recordNames(fake *cloudflaretest.Server) string {
+	var names []string
+	for _, r := range fake.Records() {
+		names = append(names, r.Name)
+	}
+	return strings.Join(names, " ")
+}
+
+// serving is an app of one web workload with the routes given.
+func serving(t *testing.T, app string, routes ...manifest.Route) *manifest.Manifest {
+	t.Helper()
+	m := &manifest.Manifest{App: app, Workloads: map[string]manifest.Workload{"web": {Kind: manifest.Web, Image: "example/app:1", Port: 8080, Routes: routes}}}
+	if err := m.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+// Taking dns: off a route hands its record to a person. The app is still
+// reached by that name, so the deploy that does it leaves the record alone, and
+// the plan says which records do go.
+func TestADeployKeepsTheRecordOfAHostItStillRoutes(t *testing.T) {
+	ctx := context.Background()
+	store, sec := releaseTestStore(t), newSecrets(t)
+	fake := cloudflareStandIn(t, sec)
+	now := time.Now()
+	earlier := serving(t, "site", manifest.Route{Host: "live.example.com", DNS: manifest.DNSDirect}, manifest.Route{Host: "old.example.com", DNS: manifest.DNSDirect}, manifest.Route{Host: "shared.example.com", DNS: manifest.DNSDirect})
+	releaseTestRevision(t, store, earlier, "20260920-120000", state.RevisionActive, now.Add(-2*time.Hour))
+	// It stopped after its dns step, so its record is there too.
+	releaseTestRevision(t, store, serving(t, "site", manifest.Route{Host: "tried.example.com", DNS: manifest.DNSDirect}), "20260920-130000", state.RevisionFailed, now.Add(-time.Hour))
+	saveActive(t, store, serving(t, "api", manifest.Route{Host: "shared.example.com", Path: "/api", DNS: manifest.DNSDirect}))
+	for _, host := range []string{"live.example.com", "old.example.com", "shared.example.com", "tried.example.com"} {
+		fake.Seed(madeFor("site", host))
+	}
+
+	next := serving(t, "site", manifest.Route{Host: "live.example.com"})
+	d := Deploy{Store: store, Secrets: sec, StateDir: t.TempDir(), Addresses: machineAddresses}
+	plan, err := d.rollout(ctx, next, "20260920-140000", &buildFrom{source: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	retire := plan.Steps[len(plan.Steps)-1]
+	const note = "site no longer routes old.example.com, tried.example.com, so any DNS record helios made there goes if it still points at this machine; shared.example.com stays, api still routes it"
+	if retire.Name != "retire" || retire.Change != "stop the revision this one replaces" || retire.Note != note {
+		t.Errorf("the plan says %s: %q (%q)\nwant the note %q", retire.Name, retire.Change, retire.Note, note)
+	}
+
+	// Without the integration the step can't remove any.
+	unset := d
+	unset.Secrets = newSecrets(t)
+	if plan, err = unset.rollout(ctx, next, "20260920-140000", &buildFrom{source: t.TempDir()}); err != nil {
+		t.Fatal(err)
+	}
+	if got := plan.Steps[len(plan.Steps)-1].Note; !strings.HasPrefix(got, "site no longer routes old.example.com, tried.example.com, and any DNS record helios made there stays: cloudflare: not set up") {
+		t.Errorf("without the integration the plan says %q", got)
+	}
+
+	// What the retire step does once the new revision is live.
+	releaseTestRevision(t, store, next, "20260920-140000", state.RevisionFailed, now)
+	if err := store.Activate(ctx, "site", "20260920-140000", now); err != nil {
+		t.Fatal(err)
+	}
+	var out strings.Builder
+	if err := pruneRecords(ctx, store, sec, "site", []string{thisMachine}, &out); err != nil {
+		t.Fatal(err)
+	}
+	if got := recordNames(fake); got != "live.example.com shared.example.com" {
+		t.Errorf("the deploy left the records of %s:\n%s", got, out.String())
+	}
+	if strings.Contains(out.String(), "live.example.com") {
+		t.Errorf("the deploy says something became of the live record:\n%s", out.String())
 	}
 }

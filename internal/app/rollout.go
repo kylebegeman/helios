@@ -143,7 +143,11 @@ func (d Deploy) rollout(ctx context.Context, m *manifest.Manifest, revision stri
 	if checks := verificationChecks(m); len(checks.edge)+len(checks.guards) > 0 {
 		add(r.verifyStep())
 	}
-	add(r.retireStep())
+	retire := r.retireStep()
+	if retire.Note, err = retireNote(ctx, r.store, d.Secrets, m); err != nil {
+		return nil, err
+	}
+	add(retire)
 	return plan, nil
 }
 

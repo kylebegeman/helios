@@ -353,11 +353,12 @@ shouldn't.
 A route with `dns: direct` or `dns: proxied` gets its Cloudflare record from
 the deploy, which refuses a record that points at another machine; `helios
 dns point <host>` moves one on purpose. Retiring a route, or the app, removes
-its record. `helios dns` explains every host; `helios dns audit` finds
-records that point here with nothing routed, and `helios dns drop <host>`
-deletes one: only the A and AAAA records at exactly that name, only when
-each points at this machine, and only when no app here routes the host. A
-wildcard goes only when it is named itself.
+its record, and the plan names it. A route that stays and only loses its `dns`
+keeps the record, which is yours to look after from then on. `helios dns`
+explains every host; `helios dns audit` finds records that point here with
+nothing routed, and `helios dns drop <host>` deletes one: only the A and AAAA
+records at exactly that name, only when each points at this machine, and only
+when no app here routes the host. A wildcard goes only when it is named itself.
 
 An app is told who its visitor is in `X-Forwarded-For` and `X-Real-IP`: one
 address each, whatever the request claimed. Behind Cloudflare's proxy that

@@ -475,11 +475,6 @@ func recordsOf(m manifest.Manifest) string {
 // routes the host now. It is a note and not the change: a neighbour can come
 // or go while a removal waits to be resumed, and the step looks again.
 func recordsNote(m manifest.Manifest, keepers map[string]hostKeeper) string {
-	var staying []string
-	for _, host := range sortedKeys(m.ManagedHosts()) {
-		if keeper, ok := keepers[host]; ok {
-			staying = append(staying, fmt.Sprintf("%s stays, %s still routes it", host, keeper.app))
-		}
-	}
-	return strings.Join(staying, "; ")
+	_, staying := recordsStaying(sortedKeys(m.ManagedHosts()), keepers)
+	return staying
 }
