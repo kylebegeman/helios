@@ -398,7 +398,7 @@ func (x *removal) containersStep() kernel.Step {
 					}
 				}
 			}
-			own, stays, err := imagesOf(ctx, e, x.r.Store, x.in.App)
+			own, stays, err := imagesOf(ctx, e, x.r.Store, x.in.App, x.r.with)
 			if err != nil {
 				return err
 			}
@@ -418,8 +418,9 @@ func (x *removal) containersStep() kernel.Step {
 // imagesOf lists the images helios built for an app, and says which of them
 // another app here uses: a revision on record has it by ID, tag or digest.
 // Docker refuses to remove an image only while a container uses it, and a
-// cron workload between runs or a revision kept for rollback has none.
-func imagesOf(ctx context.Context, e *docker.Engine, store *state.Store, app string) (own []docker.Image, stays []string, err error) {
+// cron workload between runs or a revision kept for rollback has none. An image
+// whose last user is going in the same run goes with the next collection.
+func imagesOf(ctx context.Context, e *docker.Engine, store *state.Store, app string, going map[string]bool) (own []docker.Image, stays []string, err error) {
 	images, err := e.OwnedImages(ctx)
 	if err != nil {
 		return nil, nil, err
@@ -428,23 +429,34 @@ func imagesOf(ctx context.Context, e *docker.Engine, store *state.Store, app str
 	if err != nil {
 		return nil, nil, err
 	}
-	users := map[string]string{}
-	for _, rev := range revs {
-		for _, ref := range rev.Images {
-			if users[ref] == "" {
-				users[ref] = rev.App
-			}
+	// Of several users, one that stays is the one to name.
+	last := func(rev state.Revision) int {
+		if going[rev.App] {
+			return 1
 		}
+		return 0
 	}
+	slices.SortStableFunc(revs, func(a, b state.Revision) int { return last(a) - last(b) })
 	for _, img := range images {
 		if img.Labels[docker.LabelApp] != app {
 			continue
 		}
 		names := imageNames(img)
-		if i := slices.IndexFunc(names, func(name string) bool { return users[name] != "" }); i >= 0 {
-			stays = append(stays, fmt.Sprintf("image %s stays: %s uses it", img.Describe(), users[names[i]]))
-		} else {
+		user := slices.IndexFunc(revs, func(rev state.Revision) bool {
+			for _, ref := range rev.Images {
+				if slices.Contains(names, ref) {
+					return true
+				}
+			}
+			return false
+		})
+		switch {
+		case user < 0:
 			own = append(own, img)
+		case going[revs[user].App]:
+			stays = append(stays, fmt.Sprintf("image %s is left to the nightly collection: %s, which this run removes too, uses it", img.Describe(), revs[user].App))
+		default:
+			stays = append(stays, fmt.Sprintf("image %s stays: %s uses it", img.Describe(), revs[user].App))
 		}
 	}
 	slices.Sort(stays)

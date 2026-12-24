@@ -201,8 +201,8 @@ func (p PreviewPrune) Plan(ctx context.Context, raw json.RawMessage) (*kernel.Pl
 		}
 		selected[target.App] = true
 	}
-	// Each removal knows of the others, so that none leaves something behind
-	// for a preview that goes as well.
+	// Each removal knows of the others, so that none says of a record or an
+	// image that it stays for a preview that goes as well.
 	p.Remove.with = selected
 	for _, target := range in.Previews {
 		remove, err := p.removalPlan(ctx, target, in.Explicit)

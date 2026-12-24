@@ -307,7 +307,7 @@ func removeUnroutedRecords(ctx context.Context, mgr *dns.Manager, app string, ho
 			}
 		}
 		if remaining.going {
-			fmt.Fprintf(out, "%s's record goes with %s, which this run removes too\n", host, remaining.app)
+			fmt.Fprintf(out, "%s's record is left to %s, which this run removes too\n", host, remaining.app)
 		} else {
 			fmt.Fprintf(out, "%s's record stays: %s still routes it\n", host, remaining.app)
 		}

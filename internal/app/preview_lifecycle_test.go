@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kylebegeman/helios/internal/cloudflare/cloudflaretest"
 	"github.com/kylebegeman/helios/internal/docker"
 	"github.com/kylebegeman/helios/internal/docker/dockertest"
 	"github.com/kylebegeman/helios/internal/integration"
@@ -288,7 +289,7 @@ func TestAPruneNamesOnlyAppsThatStay(t *testing.T) {
 					said = append(said, line)
 				}
 			}
-			want, left := []string{host + "'s record goes with site-pr-nav, which this run removes too", host + "'s record removed"}, ""
+			want, left := []string{host + "'s record is left to site-pr-nav, which this run removes too", host + "'s record removed"}, ""
 			if kept {
 				want, left = slices.Repeat([]string{host + "'s record stays: zine-pr-nav still routes it"}, 2), host
 			}
@@ -302,6 +303,76 @@ func TestAPruneNamesOnlyAppsThatStay(t *testing.T) {
 				if named := strings.Contains(step.Note, "("+host+" stays, zine-pr-nav still routes it)"); named != kept || strings.Count(step.Note, " still routes it") > 1 {
 					t.Errorf("%s: the record stays for zine-pr-nav: %t, and the plan says %q", step.Name, kept, step.Note)
 				}
+			}
+		})
+	}
+}
+
+// What a prune leaves to a preview that it removes as well doesn't always go with
+// that one: the record there can be somebody's own, and an image is removed only
+// with the app it was built for. The first removal can't know the one, and says
+// what becomes of the other.
+func TestAPruneSaysNoMoreThanItKnowsOfWhatPreviewsShare(t *testing.T) {
+	ctx := context.Background()
+	for _, kept := range []bool{false, true} {
+		t.Run(map[bool]string{false: "both previews go", true: "a third one stays"}[kept], func(t *testing.T) {
+			fake := dockertest.New(t)
+			exists := gcImageFixture(t, fake, map[string]map[string]string{"sha256:shared": imageLabels("api-pr-nav", "web", "20260920-120000")})
+			store, sec := goldenStore(t), newSecrets(t)
+			zone := cloudflareStandIn(t, sec)
+			signInAt(t, sec, "https://loom.example.com/api/cloud/auth/verify")
+			var in PreviewPruneInput
+			for _, parent := range []string{"api", "site", "zine"} {
+				if parent == "zine" && !kept {
+					continue
+				}
+				preview, err := PreviewOf(serving(t, parent, manifest.Route{Host: "shared.example.com", Path: "/" + parent, DNS: manifest.DNSDirect}), "nav", "pr.example.com")
+				if err != nil {
+					t.Fatal(err)
+				}
+				raw, _ := json.Marshal(preview)
+				if err := store.SaveRevision(ctx, state.Revision{App: preview.App, ID: "r1", Status: state.RevisionActive, Manifest: raw, Images: map[string]string{"web": "test/shared:latest"}, CreatedAt: time.Now()}); err != nil {
+					t.Fatal(err)
+				}
+				if parent != "zine" {
+					in.Previews = append(in.Previews, PreviewTarget{App: preview.App, Revision: "r1", Of: parent, Branch: "nav"})
+				}
+			}
+			const host = "nav.shared.pr.example.com"
+			zone.Seed(cloudflaretest.Record{Type: "A", Name: host, Content: thisMachine, Comment: "made by hand"})
+			raw, _ := json.Marshal(in)
+			plan, err := PreviewPrune{Remove: Remove{Store: store, Secrets: sec, StateDir: t.TempDir(), Addresses: machineAddresses}}.Plan(ctx, raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var out strings.Builder
+			for _, step := range plan.Steps {
+				if err := step.Apply(ctx, &out); err != nil {
+					t.Fatalf("%s: %v", step.Name, err)
+				}
+			}
+			want := []string{
+				host + "'s record is left to site-pr-nav, which this run removes too",
+				"image test/shared:latest is left to the nightly collection: site-pr-nav, which this run removes too, uses it",
+				host + "'s A record stays: helios didn't make it",
+			}
+			if kept {
+				want = []string{host + "'s record stays: zine-pr-nav still routes it", "image test/shared:latest stays: zine-pr-nav uses it", host + "'s record stays: zine-pr-nav still routes it"}
+			}
+			var said []string
+			for _, line := range strings.Split(out.String(), "\n") {
+				if strings.HasPrefix(line, host) || strings.HasPrefix(line, "image ") {
+					said = append(said, line)
+				}
+			}
+			if !slices.Equal(said, want) {
+				t.Errorf("the run says %q\nwant %q", said, want)
+			}
+			if err := (GC{Store: store}).imagesStep(0).Apply(ctx, io.Discard); err != nil {
+				t.Fatal(err)
+			}
+			if exists("sha256:shared") != kept {
+				t.Errorf("after the collection the image is there: %t, want %t", exists("sha256:shared"), kept)
 			}
 		})
 	}

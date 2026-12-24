@@ -181,7 +181,7 @@ func (r Remove) findLeftovers(ctx context.Context, app, stateDir string) (*lefto
 			l.containers = append(l.containers, c.Name)
 		}
 	}
-	own, stays, err := imagesOf(ctx, e, r.Store, app)
+	own, stays, err := imagesOf(ctx, e, r.Store, app, nil)
 	if err != nil {
 		return nil, err
 	}
