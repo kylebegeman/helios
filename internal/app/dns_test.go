@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http/httptest"
@@ -577,6 +578,61 @@ func TestARemovalSaysWhyItLeavesARecord(t *testing.T) {
 			}
 			if got := recordNames(fake); got != "blog.example.com blog.example.com" {
 				t.Errorf("the step left %q", got)
+			}
+		})
+	}
+}
+
+// The routes are off by the time a removal gets to its records, and the
+// containers still run. What Cloudflare refuses to say about a host that only an
+// earlier or a failed revision asked for is no reason to stop there. The live
+// revision's own records are, and then the way on has to be named.
+func TestARemovalStopsOnlyForTheLiveRevisionsRecords(t *testing.T) {
+	ctx := context.Background()
+	route := func(host string, mode manifest.DNSMode) *manifest.Manifest {
+		return serving(t, "site", manifest.Route{Host: host, DNS: mode})
+	}
+	const refused = "cloudflare refused the request (HTTP 403, code 10000)"
+	for name, test := range map[string]struct {
+		lived  []*manifest.Manifest
+		failed *manifest.Manifest
+		says   string
+		stops  bool
+	}{
+		"an earlier revision asked for it":       {lived: []*manifest.Manifest{route("old.example.com", manifest.DNSDirect), route("live.example.com", manifest.DNSManual)}, says: "old.example.com's record stays: " + refused + "\n"},
+		"a deploy that failed asked for it":      {lived: []*manifest.Manifest{route("live.example.com", manifest.DNSManual)}, failed: route("new.example.com", manifest.DNSDirect), says: "new.example.com's record stays: " + refused + "\n"},
+		"the live revision has helios keep them": {lived: []*manifest.Manifest{route("live.example.com", manifest.DNSDirect)}, failed: route("new.example.com", manifest.DNSDirect), stops: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			store, sec := releaseTestStore(t), newSecrets(t)
+			cloudflareStandIn(t, sec)
+			if _, _, err := integration.Set(sec, integration.CloudflareName, map[string]string{"token": "revoked-token"}); err != nil {
+				t.Fatal(err)
+			}
+			wentLive(t, store, test.lived...)
+			if test.failed != nil {
+				releaseTestRevision(t, store, test.failed, "r-failed", state.RevisionFailed, time.Now())
+			}
+			plan, err := planRemoval(Remove{Store: store, Secrets: sec, StateDir: t.TempDir(), Addresses: machineAddresses}, "site")
+			if err != nil {
+				t.Fatal(err)
+			}
+			var out strings.Builder
+			err = plan.Steps[1].Apply(ctx, &out)
+			if !test.stops && err != nil {
+				t.Errorf("the removal stops: %v", err)
+			}
+			if test.stops && (err == nil || !strings.Contains(err.Error(), refused) || !strings.Contains(err.Error(), "helios integration set cloudflare") || !strings.Contains(err.Error(), "helios integration remove cloudflare")) {
+				t.Errorf("the removal goes on or doesn't name the way: %v", err)
+			}
+			if out.String() != test.says {
+				t.Errorf("the step says %q, want %q", out.String(), test.says)
+			}
+			// A daemon that is told to stop hasn't learned that anything stays.
+			stopped, cancel := context.WithCancel(ctx)
+			cancel()
+			if err := plan.Steps[1].Apply(stopped, io.Discard); !errors.Is(err, context.Canceled) {
+				t.Errorf("a cancelled step ends with %v", err)
 			}
 		})
 	}

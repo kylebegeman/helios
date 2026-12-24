@@ -68,6 +68,8 @@ type removal struct {
 	// hosts are the ones whose records helios keeps for the app, in any of
 	// its revisions on record.
 	hosts []string
+	// managed are the ones of them that the live revision has helios keep.
+	managed map[string]manifest.DNSMode
 	// handedOver are the live hosts whose records it kept until their routes
 	// lost their dns:.
 	handedOver []string
@@ -252,6 +254,7 @@ func (x *removal) sortHosts(live *state.Revision) {
 	x.hosts, x.handedOver = keptHosts(order)
 	var m manifest.Manifest
 	_ = json.Unmarshal(live.Manifest, &m)
+	x.managed = m.ManagedHosts()
 	x.handedOver = slices.DeleteFunc(x.handedOver, func(host string) bool { return !slices.Contains(m.Hosts(), host) })
 }
 
@@ -342,11 +345,33 @@ func (x *removal) dnsStep() kernel.Step {
 			if err != nil {
 				return err
 			}
-			removed, err := removeUnroutedRecords(ctx, mgr, x.in.App, x.hosts, keepers, out)
-			for _, host := range removed {
-				fmt.Fprintf(out, "%s's record removed\n", host)
+			remove := func(hosts []string) error {
+				removed, err := removeUnroutedRecords(ctx, mgr, x.in.App, hosts, keepers, out)
+				for _, host := range removed {
+					fmt.Fprintf(out, "%s's record removed\n", host)
+				}
+				return err
 			}
-			return err
+			if err := remove(sortedKeys(x.managed)); err != nil {
+				if ctx.Err() != nil {
+					return err
+				}
+				return fmt.Errorf("%w; run the removal again once that works (helios integration set cloudflare takes another token), or after helios integration remove cloudflare, which leaves the records as they are", err)
+			}
+			// The app wasn't reached by the others. An earlier revision asked for
+			// them, or one that failed, so they are worth a try and no more.
+			for _, host := range x.hosts {
+				if x.managed[host].Managed() {
+					continue
+				}
+				if err := remove([]string{host}); err != nil {
+					if ctx.Err() != nil {
+						return err
+					}
+					fmt.Fprintf(out, "%s's record stays: %v\n", host, err)
+				}
+			}
+			return nil
 		},
 	}
 }
