@@ -244,6 +244,81 @@ func TestWhatARemovedAppLeftCanGoWithItsData(t *testing.T) {
 	}
 }
 
+// loom-runner was removed without its data and has no secrets, so only a
+// record says that it was here. Its volume fits loom's name as well, and it
+// has to outlive what loom left.
+func TestARemovedAppsVolumeIsNotTakenForAnotherApps(t *testing.T) {
+	ctx := context.Background()
+	at := time.Now().UTC()
+	for name, record := range map[string]func(t *testing.T, store *state.Store) error{
+		"a backup run": func(t *testing.T, store *state.Store) error {
+			_, err := store.StartBackupRun(ctx, "loom-runner", state.BackupRunBackup, at)
+			return err
+		},
+		"its bucket's tombstone": func(t *testing.T, store *state.Store) error {
+			return store.RemoveAppLeavingTombstone(ctx, "loom-runner", "helios-loom-runner", "key:one", at)
+		},
+		// All that is left of an app that was never backed up is the removal
+		// itself, as the kernel wrote it down.
+		"the journal": func(t *testing.T, store *state.Store) error {
+			seedManifest(t, store, "loom-runner", `{"app":"loom-runner","data":{"volumes":{"state":{}}},"workloads":{"work":{"kind":"worker","image":"x"}}}`)
+			reg := kernel.Registry{}
+			reg.Add(Remove{Store: store, Secrets: newSecrets(t), StateDir: t.TempDir()})
+			receipt, err := kernel.New(store, reg, "test").Run(ctx, RemoveKind, json.RawMessage(`{"app":"loom-runner"}`), func(kernel.Event) {})
+			if err == nil && receipt.Status != state.Succeeded {
+				err = errors.New(receipt.Error)
+			}
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fake := dockertest.New(t)
+			store := releaseTestStore(t)
+			owned := map[string]string{docker.LabelOwner: docker.OwnerValue}
+			fake.AddVolume("bedrock-loom-files", owned)
+			fake.AddVolume("bedrock-loom-runner-state", owned)
+			if err := record(t, store); err != nil {
+				t.Fatal(err)
+			}
+			remove(t, Remove{Store: store, Secrets: newSecrets(t), StateDir: t.TempDir()}, RemoveInput{App: "loom", Data: true})
+			if got := strings.Join(fake.VolumeNames(), " "); got != "bedrock-loom-runner-state" {
+				t.Fatalf("clearing what loom left leaves %q", got)
+			}
+		})
+	}
+}
+
+// The longer name is a guess. A manifest that names the volume is not, and it
+// can be the shorter-named app's, in a revision kept only for its history.
+func TestAVolumeThatAnotherAppsManifestNamesIsThatApps(t *testing.T) {
+	ctx := context.Background()
+	fake := dockertest.New(t)
+	store := releaseTestStore(t)
+	owned := map[string]string{docker.LabelOwner: docker.OwnerValue}
+	for _, name := range []string{"bedrock-loom-runner-state", "bedrock-loom-runner-postgres", "bedrock-loom-runner-cache"} {
+		fake.AddVolume(name, owned)
+	}
+	for i, m := range []string{`{"app":"loom","data":{"volumes":{"runner-state":{}}}}`, `{"app":"loom"}`} {
+		status := []state.RevisionStatus{state.RevisionRetired, state.RevisionActive}[i]
+		if err := store.SaveRevision(ctx, state.Revision{App: "loom", ID: string(status), Status: status, Manifest: json.RawMessage(m), CreatedAt: time.Now()}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r := Remove{Store: store, Secrets: newSecrets(t), StateDir: t.TempDir()}
+	remove(t, r, RemoveInput{App: "loom-runner", Data: true})
+	if got := strings.Join(fake.VolumeNames(), " "); got != "bedrock-loom-runner-state" {
+		t.Fatalf("clearing what loom-runner left leaves %q", got)
+	}
+	// What the other app's manifest says has to be readable before anything of
+	// it is taken for a leftover.
+	if err := store.SaveRevision(ctx, state.Revision{App: "loom", ID: "damaged", Status: state.RevisionRetired, Manifest: json.RawMessage(`{"app":`), CreatedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Plan(ctx, json.RawMessage(`{"app":"loom-runner","data":true}`)); err == nil || !strings.Contains(err.Error(), "revision damaged of loom") {
+		t.Fatalf("a manifest nobody can read says nothing about its volumes: %v", err)
+	}
+}
+
 func TestRemovingDataIncludesVolumesFromRetiredAndFailedRevisions(t *testing.T) {
 	ctx := context.Background()
 	store := releaseTestStore(t)

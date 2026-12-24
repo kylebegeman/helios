@@ -260,7 +260,11 @@ func (s *Store) Apps(ctx context.Context) ([]App, error) {
 
 // AppNames lists every app with a revision, deployed or not.
 func (s *Store) AppNames(ctx context.Context) ([]string, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT app FROM revisions ORDER BY app`)
+	return s.names(ctx, `SELECT DISTINCT app FROM revisions ORDER BY app`)
+}
+
+func (s *Store) names(ctx context.Context, query string) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, query)
 	if err != nil {
 		return nil, err
 	}
@@ -274,6 +278,18 @@ func (s *Store) AppNames(ctx context.Context) ([]string, error) {
 		out = append(out, name)
 	}
 	return out, rows.Err()
+}
+
+// RecordedApps lists every app this machine has a record of: the ones with a
+// revision, and the ones gone since that a backup run, a bucket's tombstone or
+// an operation names. A few of an app's operations are about more than it, and
+// give a target that no app can be called.
+func (s *Store) RecordedApps(ctx context.Context) ([]string, error) {
+	return s.names(ctx, `SELECT app FROM revisions
+		UNION SELECT app FROM backup_runs
+		UNION SELECT app FROM storage_tombstones
+		UNION SELECT target FROM operations WHERE kind LIKE 'app.%'
+		ORDER BY app`)
 }
 
 // ActiveRevisions returns every app's active revision, ordered by app and id.

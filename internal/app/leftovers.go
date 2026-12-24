@@ -116,8 +116,9 @@ func (r Remove) planLeftovers(ctx context.Context, in RemoveInput, stateDir stri
 
 // findLeftovers looks for everything of an app on the machine. A volume
 // is the app's by helios's naming, bedrock-<app>-<volume>; a hyphen can
-// sit in an app's name too, so one that fits another app still known
-// here (loom-runner's, looking for loom's) is left to that app.
+// sit in an app's name too, so one that another app's manifest names, or
+// that fits a longer-named app still known here (loom-runner's, looking
+// for loom's), is left to that app.
 func (r Remove) findLeftovers(ctx context.Context, app, stateDir string) (*leftovers, error) {
 	l := &leftovers{app: app, backups: "its backups in the storage bucket stay"}
 	// An earlier removal may have started the bucket's 30 days.
@@ -146,6 +147,10 @@ func (r Remove) findLeftovers(ctx context.Context, app, stateDir string) (*lefto
 		}
 	}
 	others, err := r.otherApps(ctx, app)
+	if err != nil {
+		return nil, err
+	}
+	theirs, err := volumesOfOthers(ctx, r.Store, app)
 	if err != nil {
 		return nil, err
 	}
@@ -179,7 +184,7 @@ func (r Remove) findLeftovers(ctx context.Context, app, stateDir string) (*lefto
 		return nil, err
 	}
 	for _, v := range volumes {
-		if volumeOf(v, app, others) {
+		if _, named := theirs[v]; !named && volumeOf(v, app, others) {
 			l.volumes = append(l.volumes, v)
 		}
 	}
@@ -211,9 +216,10 @@ func (r Remove) findLeftovers(ctx context.Context, app, stateDir string) (*lefto
 }
 
 // otherApps are the apps this machine still knows besides app: deployed,
-// or holding secrets they left behind.
+// holding secrets they left behind, or only on record. An app removed
+// without its data can have volumes here and nothing else.
 func (r Remove) otherApps(ctx context.Context, app string) ([]string, error) {
-	known, err := r.Store.AppNames(ctx)
+	known, err := r.Store.RecordedApps(ctx)
 	if err != nil {
 		return nil, err
 	}

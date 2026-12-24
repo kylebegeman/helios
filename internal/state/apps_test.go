@@ -5,7 +5,9 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 )
@@ -146,6 +148,30 @@ func TestRemovingAnAppForgetsItsRunsSignalsIncidentAndHookButNotItsBackups(t *te
 	}
 	if h, _ := s.GitHookFor(ctx, "other"); h == nil {
 		t.Fatal("another app's webhook went")
+	}
+}
+
+func TestRecordedAppsAreTheOnesGoneAsWell(t *testing.T) {
+	s := open(t)
+	ctx := context.Background()
+	now := time.Date(2026, 9, 22, 12, 0, 0, 0, time.UTC)
+	if err := s.SaveRevision(ctx, Revision{App: "here", ID: "r1", Status: RevisionFailed, CreatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.StartBackupRun(ctx, "backed-up", BackupRunBackup, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RemoveAppLeavingTombstone(ctx, "with-a-bucket", "helios-with-a-bucket", "key:one", now); err != nil {
+		t.Fatal(err)
+	}
+	for i, op := range [][2]string{{"app.remove", "removed"}, {"app.deploy", "here"}, {"host.setup", "a-machine"}, {"dns.point", "localhost"}} {
+		if err := s.CreateOperation(ctx, NewOperation{ID: fmt.Sprintf("op-%d", i), Kind: op[0], Target: op[1], CreatedAt: now}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := s.RecordedApps(ctx)
+	if want := []string{"backed-up", "here", "removed", "with-a-bucket"}; err != nil || !slices.Equal(got, want) {
+		t.Fatalf("recorded apps %v, %v; want %v", got, err, want)
 	}
 }
 
