@@ -59,6 +59,8 @@ type removal struct {
 	revs     []state.Revision
 	m        manifest.Manifest
 	stateDir string
+	// keepers says which other app still routes a host of this one.
+	keepers map[string]hostKeeper
 	// secrets says whether the app's sealed secrets go too.
 	secrets bool
 	volumes []string
@@ -99,6 +101,11 @@ func (r Remove) Plan(ctx context.Context, raw json.RawMessage) (*kernel.Plan, er
 	x := &removal{r: r, in: in, revs: revs, stateDir: stateDir}
 	if err := json.Unmarshal(described.Manifest, &x.m); err != nil {
 		return nil, fmt.Errorf("revision %s of %s: its manifest doesn't parse: %w", described.ID, in.App, err)
+	}
+	if len(x.m.ManagedHosts()) > 0 {
+		if x.keepers, err = hostKeepers(ctx, r.Store, in.App); err != nil {
+			return nil, err
+		}
 	}
 	// With its data gone, the secrets that opened it go too: left behind,
 	// they are keys to nothing on this machine that nothing removes.
@@ -191,7 +198,8 @@ func (x *removal) unrouteStep() kernel.Step {
 
 func (x *removal) dnsStep() kernel.Step {
 	return kernel.Step{
-		Name: "dns", Change: "remove the DNS records helios keeps for the app" + recordsNote(x.m),
+		Name: "dns", Change: "remove the DNS records helios keeps for the app" + recordsOf(x.m),
+		Note: recordsNote(x.m, x.keepers),
 		Apply: func(ctx context.Context, out io.Writer) error {
 			managed := x.m.ManagedHosts()
 			if len(managed) == 0 {
@@ -397,9 +405,25 @@ func forgetApp(ctx context.Context, store *state.Store, sec *secrets.Store, stat
 	return store.RemoveApp(ctx, app)
 }
 
-func recordsNote(m manifest.Manifest) string {
-	if managed := m.ManagedHosts(); len(managed) > 0 {
-		return ": " + strings.Join(sortedKeys(managed), ", ")
+// recordsOf names the hosts whose records helios keeps for the app, and when
+// one of them is left alone.
+func recordsOf(m manifest.Manifest) string {
+	managed := m.ManagedHosts()
+	if len(managed) == 0 {
+		return " (none)"
 	}
-	return " (none)"
+	return ": " + strings.Join(sortedKeys(managed), ", ") + "; one stays if another app here routes its host, or if it no longer points at this machine"
+}
+
+// recordsNote says which of those records stay, because another app here
+// routes the host now. It is a note and not the change: a neighbour can come
+// or go while a removal waits to be resumed, and the step looks again.
+func recordsNote(m manifest.Manifest, keepers map[string]hostKeeper) string {
+	var staying []string
+	for _, host := range sortedKeys(m.ManagedHosts()) {
+		if keeper, ok := keepers[host]; ok {
+			staying = append(staying, fmt.Sprintf("%s stays, %s still routes it", host, keeper.app))
+		}
+	}
+	return strings.Join(staying, "; ")
 }

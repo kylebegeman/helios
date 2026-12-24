@@ -151,19 +151,21 @@ func pruneRecords(ctx context.Context, store *state.Store, sec *secrets.Store, a
 	return nil
 }
 
-// A hostname can serve several apps at different paths. Transfer a shared
-// managed record to a remaining app instead of deleting its route out from
-// under it; the final app can then remove the record by its ownership marker.
-func removeUnroutedRecords(ctx context.Context, store *state.Store, mgr *dns.Manager, app string, hosts []string, out io.Writer) ([]string, error) {
+// hostKeeper is an app that goes on routing a host when another leaves it.
+type hostKeeper struct {
+	app  string
+	mode manifest.DNSMode
+}
+
+// hostKeepers finds which app, besides the one given, routes each host here.
+// Where several do, one that has helios keep the record comes first, then
+// the first by name.
+func hostKeepers(ctx context.Context, store *state.Store, app string) (map[string]hostKeeper, error) {
 	active, err := store.ActiveRevisions(ctx)
 	if err != nil {
 		return nil, err
 	}
-	type owner struct {
-		app  string
-		mode manifest.DNSMode
-	}
-	shared := map[string]owner{}
+	keepers := map[string]hostKeeper{}
 	for _, rev := range active {
 		if rev.App == app {
 			continue
@@ -174,14 +176,25 @@ func removeUnroutedRecords(ctx context.Context, store *state.Store, mgr *dns.Man
 		}
 		managed := m.ManagedHosts()
 		for _, host := range m.Hosts() {
-			if previous, ok := shared[host]; !ok || managed[host].Managed() && !previous.mode.Managed() || managed[host].Managed() == previous.mode.Managed() && rev.App < previous.app {
-				shared[host] = owner{app: rev.App, mode: managed[host]}
+			if previous, ok := keepers[host]; !ok || managed[host].Managed() && !previous.mode.Managed() || managed[host].Managed() == previous.mode.Managed() && rev.App < previous.app {
+				keepers[host] = hostKeeper{app: rev.App, mode: managed[host]}
 			}
 		}
 	}
+	return keepers, nil
+}
+
+// A hostname can serve several apps at different paths. Transfer a shared
+// managed record to a remaining app instead of deleting its route out from
+// under it; the final app can then remove the record by its ownership marker.
+func removeUnroutedRecords(ctx context.Context, store *state.Store, mgr *dns.Manager, app string, hosts []string, out io.Writer) ([]string, error) {
+	keepers, err := hostKeepers(ctx, store, app)
+	if err != nil {
+		return nil, err
+	}
 	var dropped []string
 	for _, host := range hosts {
-		remaining, ok := shared[host]
+		remaining, ok := keepers[host]
 		if !ok {
 			dropped = append(dropped, host)
 			continue

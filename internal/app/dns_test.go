@@ -151,6 +151,66 @@ func TestDNSCleanupPreservesSharedHostsUntilTheLastAppLeaves(t *testing.T) {
 	}
 }
 
+// The plan is what a person approves. It has to say which records stay for a
+// neighbour, the way the step then does it, and a neighbour that comes or goes
+// must not keep an interrupted removal from being resumed.
+func TestARemovalPlanSaysWhichRecordsStay(t *testing.T) {
+	ctx := context.Background()
+	store := releaseTestStore(t)
+	leaving := routeFixture(t, "leaving", "/", manifest.DNSProxied)
+	web := leaving.Workloads["web"]
+	web.Routes = append(web.Routes, manifest.Route{Host: "own.example.com", DNS: manifest.DNSProxied})
+	leaving.Workloads["web"] = web
+	if err := leaving.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	saveActive(t, store, leaving)
+	says := func(note string) {
+		t.Helper()
+		p, err := Remove{Store: store, Secrets: newSecrets(t), StateDir: t.TempDir()}.Plan(ctx, json.RawMessage(`{"app":"leaving"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		const change = "remove the DNS records helios keeps for the app: own.example.com, shared.example.com; one stays if another app here routes its host, or if it no longer points at this machine"
+		if got := p.Steps[1]; got.Name != "dns" || got.Change != change || got.Note != note {
+			t.Fatalf("the plan says %s: %q (%q)\nwant %q (%q)", got.Name, got.Change, got.Note, change, note)
+		}
+	}
+	says("")
+	saveActive(t, store, routeFixture(t, "survivor", "/api", manifest.DNSProxied))
+	says("shared.example.com stays, survivor still routes it")
+
+	// The step does what the plan said.
+	const here = "203.0.113.10"
+	fake := cloudflaretest.New("fixture-token", "example.com")
+	server := httptest.NewServer(fake)
+	defer server.Close()
+	hostname, _ := os.Hostname()
+	for _, host := range []string{"own.example.com", "shared.example.com"} {
+		fake.Seed(cloudflaretest.Record{Type: "A", Name: host, Content: here, Proxied: true, Comment: dns.Comment("leaving", hostname)})
+	}
+	sec := newSecrets(t)
+	if _, _, err := integration.Set(sec, integration.CloudflareName, map[string]string{"token": "fixture-token", "api": server.URL + "/client/v4"}); err != nil {
+		t.Fatal(err)
+	}
+	p, err := Remove{Store: store, Secrets: sec, StateDir: t.TempDir(), Addresses: func(context.Context) []string { return []string{here} }}.Plan(ctx, json.RawMessage(`{"app":"leaving"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Steps[1].Apply(ctx, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if records := fake.Records(); len(records) != 1 || records[0].Name != "shared.example.com" || records[0].Comment != dns.Comment("survivor", hostname) {
+		t.Fatalf("the step left %+v", records)
+	}
+
+	// The neighbour goes first: only the note is another one.
+	if err := store.SetRevisionStatus(ctx, "survivor", "20260920-120000", state.RevisionRetired); err != nil {
+		t.Fatal(err)
+	}
+	says("")
+}
+
 func TestDNSCleanupTransfersExistingOwnershipToAManagedSurvivor(t *testing.T) {
 	for _, record := range []string{"owned", "absent", "foreign"} {
 		t.Run(record, func(t *testing.T) {

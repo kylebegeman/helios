@@ -478,6 +478,10 @@ stay unless asked, so it can be restored or deployed again with what it had.
 on this machine, --data removes whatever it left behind: its sealed secrets,
 volumes, database and networks.
 
+The DNS records helios made for the app go with it if they still point at
+this machine, unless another app here routes the host. Then the record
+stays, and the plan names the app it stays for.
+
 The app's backups stay in its storage bucket for 30 days, and after --data
 they are the only way back. Then the bucket is deleted with every backup in
 it, provided every snapshot in it is one this machine made. The plan names
