@@ -453,7 +453,9 @@ they still point at this machine, unless another app here routes the host.
 Then the record stays, and the plan names the app it stays for.
 
 Removing an app starts a 30-day waiting period for its backup bucket. After
-`--data`, those backups are the only way to restore the removed data.
+`--data`, those backups are the only way to restore the removed data, and they
+can't be restored without the app's sealed secrets, which `--data` removes too.
+Run `helios backup helios` before it: that backup keeps them.
 `helios storage` shows the date and any ownership hold. At expiry the sweep
 can delete an empty bucket or a remainder containing only proven local
 snapshots. **An intact restic repository requires review at the storage

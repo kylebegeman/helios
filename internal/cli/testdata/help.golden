@@ -2063,9 +2063,10 @@ Take an app off this machine. Its volumes, database and secrets stay unless aske
 Take an app off this machine. Its volumes, database and sealed secrets
 stay unless asked, so it can be restored or deployed again with what it had.
 
---data removes them too, the secrets included. For an app that is no longer
-on this machine, --data removes whatever it left behind: its sealed secrets,
-volumes, database and networks.
+--data removes them too, the secrets included. No backup of the app can be
+restored without its secrets, so run helios backup helios first: that backup
+keeps them. For an app that is no longer on this machine, --data removes
+whatever it left behind: its sealed secrets, volumes, database and networks.
 
 The DNS records helios made for the app go with it if they still point at
 this machine, unless another app here routes the host. Then the record

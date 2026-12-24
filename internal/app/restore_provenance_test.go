@@ -44,6 +44,56 @@ func restoreProvenanceFixture(t *testing.T) (*restoring, state.Revision) {
 	return x, rev
 }
 
+// Someone who wants a deployed app's data back meets this refusal, then the
+// removal it speaks of. That removal takes the secrets the backup is checked
+// against, so both have to say it before anything is gone.
+func TestARestoreIsNotMadeImpossibleByItsOwnAdvice(t *testing.T) {
+	ctx := context.Background()
+	dockertest.New(t)
+	x, rev := restoreProvenanceFixture(t)
+	setStorage(t, x.r.Secrets, "helios", "key-one")
+	if err := writeAppBackupProvenance(x.staging, rev, time.Now(), x.r.Secrets, "fixture"); err != nil {
+		t.Fatal(err)
+	}
+	rev.Status = state.RevisionActive
+	if err := x.r.Store.SaveRevision(ctx, rev); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := x.manifest(ctx); err != nil {
+		t.Fatalf("the backup can't be restored to begin with: %v", err)
+	}
+
+	_, err := x.r.Plan(ctx, json.RawMessage(`{"app":"`+x.app+`"}`))
+	if err == nil {
+		t.Fatal("a deployed app was restored over")
+	}
+	for _, said := range []string{"helios remove " + x.app + " --data", "also removes the app's sealed secrets", "this backup can't be restored without them", "run helios backup helios first, which keeps them", "helios drill " + x.app} {
+		if !strings.Contains(err.Error(), said) {
+			t.Errorf("the refusal doesn't say %q: %v", said, err)
+		}
+	}
+	r := Remove{Store: x.r.Store, Secrets: x.r.Secrets, StateDir: x.r.StateDir}
+	const warning = "sealed secrets (no backup of the app can be restored without them, and only a machine backup made before now, helios backup helios, keeps them)"
+	for _, in := range []RemoveInput{{App: x.app, Secrets: true}, {App: x.app, Data: true}} {
+		raw, err := json.Marshal(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		plan, err := r.Plan(ctx, raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if text := planText(plan); !strings.Contains(text, warning) {
+			t.Errorf("the plan doesn't warn about the secrets:\n%s", text)
+		}
+	}
+	// The warning is true: this is all it takes.
+	remove(t, r, RemoveInput{App: x.app, Data: true})
+	if _, err := x.manifest(ctx); err == nil || !strings.Contains(err.Error(), "ENCRYPTION_KEY") {
+		t.Fatalf("the backup is restored without its secrets: %v", err)
+	}
+}
+
 func TestRestoreRejectsLegacySnapshotBeforeCompletingResumedRestore(t *testing.T) {
 	x, rev := restoreProvenanceFixture(t)
 	if err := writeRecoveryJSON(filepath.Join(x.staging, appBackupProvenanceFile), newAppBackupProvenance(rev, time.Now())); err != nil {

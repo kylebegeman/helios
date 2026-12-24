@@ -369,8 +369,8 @@ func (l *leftovers) networksStep() kernel.Step {
 func (l *leftovers) secretsStep(r Remove) kernel.Step {
 	return kernel.Step{
 		Name: "secrets",
-		Change: fmt.Sprintf("forget %s's sealed secrets: %s at version %d (only a machine backup made before now, helios backup helios, keeps them)",
-			l.app, plural(len(l.secretNames), "name"), l.secretVersion),
+		Change: fmt.Sprintf("forget %s's sealed secrets: %s at version %d (%s)",
+			l.app, plural(len(l.secretNames), "name"), l.secretVersion, withoutSecrets),
 		Apply: func(ctx context.Context, out io.Writer) error {
 			if err := r.Secrets.RemoveApp(l.app); err != nil {
 				return err

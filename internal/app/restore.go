@@ -83,7 +83,7 @@ func (r RestoreDef) Plan(ctx context.Context, raw json.RawMessage) (*kernel.Plan
 	if rev, err := r.Store.RevisionWithStatus(ctx, in.App, state.RevisionActive); err != nil {
 		return nil, err
 	} else if rev != nil {
-		return nil, fmt.Errorf("%s is deployed on this machine; a restore is for a machine that doesn't run it yet (helios remove %s --data first), or run helios drill %s to test the backup", in.App, in.App, in.App)
+		return nil, fmt.Errorf("%[1]s is deployed on this machine; a restore is for a machine that doesn't run it yet. helios remove %[1]s --data makes way for one, but it also removes the app's sealed secrets, and this backup can't be restored without them: run helios backup helios first, which keeps them. Or run helios drill %[1]s to test the backup", in.App)
 	}
 	x := &restoring{r: r, app: in.App, asked: in.Snapshot, staging: filepath.Join(r.StateDir, "restore", in.App),
 		run: &backupRun{store: r.Store, app: in.App, kind: state.BackupRunRestore}}
