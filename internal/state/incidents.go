@@ -23,7 +23,7 @@ const (
 // down, a disk filling, a backup gone stale. One per key at a time.
 type Incident struct {
 	ID int64 `json:"id"`
-	// Key names the condition, such as app:dragon-writer or host:disk.
+	// Key names the condition, such as app:story-writer or host:disk.
 	Key      string `json:"key"`
 	Subject  string `json:"subject"`
 	Severity string `json:"severity"`

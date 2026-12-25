@@ -54,11 +54,11 @@ func TestStorageIsStoredUnderHeliosAndListedWithoutSecrets(t *testing.T) {
 	}
 	// Setting it again with a password keeps that password; the endpoint
 	// has to be cleared by name now that unnamed fields keep their values.
-	if _, generated, err := Set(s, StorageName, map[string]string{"kind": "b2", "endpoint": "", "key_id": "id2", "key": "k2", "bucket_prefix": "kb", "password": "mine"}); err != nil || len(generated) != 0 {
+	if _, generated, err := Set(s, StorageName, map[string]string{"kind": "b2", "endpoint": "", "key_id": "id2", "key": "k2", "bucket_prefix": "fleet", "password": "mine"}); err != nil || len(generated) != 0 {
 		t.Fatalf("%v %v", err, generated)
 	}
 	st, _ = LoadStorage(s)
-	if st.Repository(st.Bucket("dragon-writer")) != "b2:kb-dragon-writer:/" || st.Password != "mine" || st.Endpoint != "" {
+	if st.Repository(st.Bucket("story-writer")) != "b2:fleet-story-writer:/" || st.Password != "mine" || st.Endpoint != "" {
 		t.Fatalf("%+v", st)
 	}
 	if _, err := Remove(s, StorageName); err != nil {
@@ -93,11 +93,11 @@ func TestFieldsAreValidated(t *testing.T) {
 			t.Errorf("%s %v: got %v, want %q", c.name, c.values, err, c.want)
 		}
 	}
-	if _, _, err := Set(s, EmailName, map[string]string{"smtp_host": "127.0.0.1", "smtp_port": "1025", "from": "bedrock@lane", "to": "kyle@lane, olive@lane"}); err != nil {
+	if _, _, err := Set(s, EmailName, map[string]string{"smtp_host": "127.0.0.1", "smtp_port": "1025", "from": "bedrock@lane", "to": "owner@lane, ops@lane"}); err != nil {
 		t.Fatal(err)
 	}
 	e, err := LoadEmail(s)
-	if err != nil || e.Port != 1025 || len(e.To) != 2 || e.To[1] != "olive@lane" || e.User != "" {
+	if err != nil || e.Port != 1025 || len(e.To) != 2 || e.To[1] != "ops@lane" || e.User != "" {
 		t.Fatalf("%+v %v", e, err)
 	}
 }

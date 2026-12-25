@@ -1,6 +1,6 @@
 host.setup on box, resume
  1 packages: install ca-certificates, curl, gnupg, ufw, fail2ban, unattended-upgrades, jq, git (missing ca-certificates, curl, gnupg, ufw, fail2ban, unattended-upgrades, jq, git)
- 2 hostname: set the hostname to box (currently personal-vps)
+ 2 hostname: set the hostname to box (currently first-host)
  3 timezone: set the timezone to UTC (currently Etc/UTC)
  4 swap: keep a 4 GiB swap file (already 4.0 GiB)
  5 docker: install Docker from Docker's repository, with compose and buildx (not installed)

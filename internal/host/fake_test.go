@@ -99,7 +99,7 @@ func (m *fakeMachine) ranCommand(prefix string) bool {
 	return false
 }
 
-// freshUbuntu is a box as Hostinger hands it over: nothing installed.
+// freshUbuntu is a box as a provider hands it over: nothing installed.
 func freshUbuntu(t *testing.T) *fakeMachine {
 	t.Helper()
 	m := newFakeMachine(t)
@@ -124,7 +124,7 @@ func freshUbuntu(t *testing.T) *fakeMachine {
 func setUpBox(t *testing.T) *fakeMachine {
 	t.Helper()
 	m := freshUbuntu(t)
-	m.answers["hostname"] = "personal-vps"
+	m.answers["hostname"] = "first-host"
 	m.answers["swapon --show=SIZE --noheadings --bytes"] = "4294967296"
 	m.answers["docker --version"] = "Docker version 29.5.2, build abc"
 	m.answers["docker version --format {{.Server.Version}}"] = "29.5.2"

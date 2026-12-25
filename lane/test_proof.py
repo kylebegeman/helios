@@ -96,13 +96,13 @@ class ProofReports(unittest.TestCase):
     def test_private_restore_sources_with_env_files_are_refused(self):
         with tempfile.TemporaryDirectory(prefix="bedrock-stage-test-") as directory:
             stage = Path(directory)
-            for filename in ("src/begamin/Dockerfile", "src/dragon-writer/Dockerfile", "archives/begamin-data.tar.gz",
-                             "archives/dragon_writer_fixture.dump", "archives/uploads_fixture.tar.gz", "src/begamin/.env"):
+            for filename in ("src/almanac/Dockerfile", "src/story-writer/Dockerfile", "archives/almanac-data.tar.gz",
+                             "archives/story_writer_fixture.dump", "archives/uploads_fixture.tar.gz", "src/almanac/.env"):
                 path = stage / filename
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.touch()
             args = SimpleNamespace(proofs=["m4"], staging=str(stage))
-            settings = {"LANE_DOMAIN": "lane.example.com", "LANE_ZONE": "example.com", "LANE_SITE_URL": "https://example.com", "LANE_DW_CHAPTERS": "1"}
+            settings = {"LANE_DOMAIN": "lane.example.com", "LANE_ZONE": "example.com", "LANE_SITE_URL": "https://example.com", "LANE_STORY_CHAPTERS": "1"}
             self.assertTrue(any(".env" in item for item in PROOF.prerequisites(args, settings)))
 
 

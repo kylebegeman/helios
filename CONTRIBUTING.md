@@ -29,8 +29,8 @@ The default tests use temporary SQLite stores, local Git repositories, Unix
 sockets and loopback HTTP fixtures.
 Use the [isolated Mac recipe](docs/llm/START_HERE.md#local-verification)
 to keep host resources and external services out of local checks. Operational behavior is proven on a disposable Linux machine. Provisioning
-is separate from running proofs, and no proof assumes the historical
-Hostinger target is disposable. See [lane/README.md](lane/README.md).
+is separate from running proofs, and no proof assumes the lane's
+first machine is disposable. See [lane/README.md](lane/README.md).
 
 ```sh
 make lane-up                 # dedicated local QEMU guest through Docker

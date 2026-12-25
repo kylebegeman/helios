@@ -171,10 +171,10 @@ func TestWatchesAndIntegrationUses(t *testing.T) {
 	ctx := context.Background()
 	s := open(t)
 	t0 := time.Date(2026, 9, 19, 12, 0, 0, 0, time.UTC)
-	if err := s.AddWatch(ctx, "https://core.begam.in/healthz", t0); err != nil {
+	if err := s.AddWatch(ctx, "https://core.home.example/healthz", t0); err != nil {
 		t.Fatal(err)
 	}
-	_ = s.AddWatch(ctx, "https://core.begam.in/healthz", t0.Add(time.Hour)) // again is fine
+	_ = s.AddWatch(ctx, "https://core.home.example/healthz", t0.Add(time.Hour)) // again is fine
 	ws, _ := s.Watches(ctx)
 	if len(ws) != 1 || !ws[0].AddedAt.Equal(t0) {
 		t.Fatalf("%+v", ws)
@@ -182,7 +182,7 @@ func TestWatchesAndIntegrationUses(t *testing.T) {
 	if err := s.RemoveWatch(ctx, "https://nowhere/"); err != ErrNotFound {
 		t.Fatalf("removing an unknown watch: %v", err)
 	}
-	if err := s.RemoveWatch(ctx, "https://core.begam.in/healthz"); err != nil {
+	if err := s.RemoveWatch(ctx, "https://core.home.example/healthz"); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.RecordIntegrationUse(ctx, "storage", "backup dw", t0); err != nil {
@@ -200,7 +200,7 @@ func TestSignalsRollUpAndPrune(t *testing.T) {
 	s := open(t)
 	hour := time.Date(2026, 9, 19, 16, 0, 0, 0, time.UTC)
 	for i := 0; i < 3; i++ {
-		if err := s.AddSignal(ctx, Signal{Hour: hour.Add(time.Duration(i) * 10 * time.Minute), App: "hello", Key: "hello.lane.begam.in", Metric: SignalRequests, Value: 10, Samples: 1}); err != nil {
+		if err := s.AddSignal(ctx, Signal{Hour: hour.Add(time.Duration(i) * 10 * time.Minute), App: "hello", Key: "hello.lane.home.example", Metric: SignalRequests, Value: 10, Samples: 1}); err != nil {
 			t.Fatal(err)
 		}
 	}

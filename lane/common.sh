@@ -72,7 +72,7 @@ require(type(known) is bool, "Refusing missing Docker inventory evidence; instal
 unmanaged=registry.get("unmanaged", [])
 require(isinstance(unmanaged, list) and all(isinstance(name, str) and name for name in unmanaged), "unreadable unmanaged container registry")
 require(known or (sys.argv[1] == "true" and not apps and not unmanaged), "Refusing unknown Docker inventory; Docker must answer before lane work can start.")
-allowed={"hello", "site", "notes", "begamin", "dragon-writer", "lane-preview"}
+allowed={"hello", "site", "notes", "almanac", "story-writer", "lane-preview"}
 foreign=[a["name"] for a in apps if a["name"] not in allowed]
 if foreign: raise SystemExit("Refusing machine with non-lane apps: " + ", ".join(foreign))
 foreign=[name for name in unmanaged if name not in {"lane-mailpit", "lane-minio", "lane-cloudflare"}]
@@ -96,6 +96,6 @@ lane_architecture() {
 lane_require_disposable
 lane_architecture
 export LANE_CONFIG LANE_ID HOST PORT LANE_DISPOSABLE
-for lane_name in LANE_PROVIDER LANE_DOMAIN LANE_ZONE LANE_SITE_URL LANE_BEGAMIN_REPO LANE_DW_CHAPTERS LANE_VM_IMAGE LANE_OS_IMAGE_SHA256; do
+for lane_name in LANE_PROVIDER LANE_DOMAIN LANE_ZONE LANE_SITE_URL LANE_ALMANAC_REPO LANE_STORY_CHAPTERS LANE_VM_IMAGE LANE_OS_IMAGE_SHA256; do
   export "${lane_name?}"
 done

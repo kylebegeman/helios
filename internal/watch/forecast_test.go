@@ -901,7 +901,7 @@ func TestTheProberForecastsFromKeptSamplesAfterARestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { store.Close() })
-	for _, name := range []string{"packrat", "quiet"} {
+	for _, name := range []string{"pantry", "quiet"} {
 		m := json.RawMessage(`{"app":"` + name + `","workloads":{"web":{"kind":"worker","image":"x"}}}`)
 		if err := store.SaveRevision(ctx, state.Revision{App: name, ID: "r1", Status: state.RevisionActive, Manifest: m, CreatedAt: forecastNow}); err != nil {
 			t.Fatal(err)
@@ -914,7 +914,7 @@ func TestTheProberForecastsFromKeptSamplesAfterARestart(t *testing.T) {
 			// metric under the same key.
 			{Hour: p.At, App: manifest.ReservedApp, Key: "other", Metric: state.SignalHostDiskUsed, Value: 1},
 			{Hour: p.At, App: manifest.ReservedApp, Key: state.SignalHostDiskRoot, Metric: state.SignalDiskBytes, Value: 1},
-			{Hour: p.At, App: "packrat", Metric: state.SignalDiskBytes, Value: p.Used / 10},
+			{Hour: p.At, App: "pantry", Metric: state.SignalDiskBytes, Value: p.Used / 10},
 			{Hour: p.At, App: "quiet", Metric: state.SignalDiskBytes, Value: gib},
 			// A removed app that grew more isn't named.
 			{Hour: p.At, App: "removed", Metric: state.SignalDiskBytes, Value: p.Used},
@@ -940,7 +940,7 @@ func TestTheProberForecastsFromKeptSamplesAfterARestart(t *testing.T) {
 	}
 	got := forecast()
 	if got == nil || got.Severity != state.SeverityCritical ||
-		got.Message != "fills in about 36 hours at 10.0 GB a day (7 day trend), 15.0 GB free; of the apps, packrat grew most, by 7.0 GB in about 7 days" {
+		got.Message != "fills in about 36 hours at 10.0 GB a day (7 day trend), 15.0 GB free; of the apps, pantry grew most, by 7.0 GB in about 7 days" {
 		t.Fatalf("after a restart: %+v", got)
 	}
 	if len(p.minutes) != 1 {

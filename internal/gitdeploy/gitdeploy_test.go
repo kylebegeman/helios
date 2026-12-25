@@ -19,14 +19,14 @@ import (
 )
 
 // A real ed25519 public key (a throwaway, generated for this test).
-const pub = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJbl2PAEEDEdOcJbAgHmimw2G6VM5yyT4XHNwMjpm8gV kyle@mac"
+const pub = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIF+qQxAXVc4qNikjONxkjauM3JrCgvgcwZnRD3EU40Rp owner@laptop"
 
 func TestKeysAreBoundToTheirApps(t *testing.T) {
 	k, err := ParseKey(pub)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if k.Comment != "kyle@mac" || !strings.HasPrefix(k.Fingerprint(), "SHA256:") {
+	if k.Comment != "owner@laptop" || !strings.HasPrefix(k.Fingerprint(), "SHA256:") {
 		t.Fatalf("%+v %s", k, k.Fingerprint())
 	}
 	path := filepath.Join(t.TempDir(), ".ssh", "authorized_keys")
@@ -40,7 +40,7 @@ func TestKeysAreBoundToTheirApps(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, app := range []string{"begamin", "dragon-writer", "begamin"} {
+	for _, app := range []string{"almanac", "story-writer", "almanac"} {
 		if _, err := kf.Allow(k, app); err != nil {
 			t.Fatal(err)
 		}
@@ -52,18 +52,18 @@ func TestKeysAreBoundToTheirApps(t *testing.T) {
 		t.Fatal(err)
 	}
 	text, _ := os.ReadFile(path)
-	want := `command="/usr/local/bin/bedrock git serve begamin dragon-writer",restrict ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJbl2PAEEDEdOcJbAgHmimw2G6VM5yyT4XHNwMjpm8gV kyle@mac`
+	want := `command="/usr/local/bin/bedrock git serve almanac story-writer",restrict ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIF+qQxAXVc4qNikjONxkjauM3JrCgvgcwZnRD3EU40Rp owner@laptop`
 	if !strings.Contains(string(text), want) || !strings.Contains(string(text), "someone-else-by-hand") {
 		t.Fatalf("key file:\n%s", text)
 	}
 	again, err := ReadKeys(path)
-	if err != nil || len(again.Keys) != 1 || strings.Join(again.Keys[0].Apps, ",") != "begamin,dragon-writer" || len(again.Others) != 1 {
+	if err != nil || len(again.Keys) != 1 || strings.Join(again.Keys[0].Apps, ",") != "almanac,story-writer" || len(again.Others) != 1 {
 		t.Fatalf("%+v %v", again, err)
 	}
-	if !again.Deny("begamin", k.Fingerprint()) || !again.Deny("dragon-writer", pub) {
+	if !again.Deny("almanac", k.Fingerprint()) || !again.Deny("story-writer", pub) {
 		t.Fatal("deny didn't find the key")
 	}
-	if len(again.Keys) != 0 || again.Deny("begamin", k.Fingerprint()) {
+	if len(again.Keys) != 0 || again.Deny("almanac", k.Fingerprint()) {
 		t.Fatalf("a key with no apps must go: %+v", again.Keys)
 	}
 	for _, bad := range []string{"", "ssh-ed25519", "ssh-dss AAAA", "ssh-ed25519 not-base64!", "ssh-ed25519 AAAAB3NzaC1yc2EAAAADAQABAAABAQ"} {
@@ -75,11 +75,11 @@ func TestKeysAreBoundToTheirApps(t *testing.T) {
 
 func TestOnlyTheAllowedCommandsRun(t *testing.T) {
 	cases := map[string]Request{
-		"git-receive-pack 'begamin.git'":      {Receive, "begamin"},
-		"git-receive-pack '/begamin.git'":     {Receive, "begamin"},
-		"git receive-pack 'begamin'":          {Receive, "begamin"},
-		"git-upload-pack 'dragon-writer.git'": {Upload, "dragon-writer"},
-		"bedrock receive begamin":             {Tarball, "begamin"},
+		"git-receive-pack 'almanac.git'":     {Receive, "almanac"},
+		"git-receive-pack '/almanac.git'":    {Receive, "almanac"},
+		"git receive-pack 'almanac'":         {Receive, "almanac"},
+		"git-upload-pack 'story-writer.git'": {Upload, "story-writer"},
+		"bedrock receive almanac":            {Tarball, "almanac"},
 	}
 	for cmd, want := range cases {
 		got, err := ParseCommand(cmd)
@@ -87,13 +87,13 @@ func TestOnlyTheAllowedCommandsRun(t *testing.T) {
 			t.Errorf("%q: %+v %v", cmd, got, err)
 		}
 	}
-	for _, cmd := range []string{"", "bash", "git-receive-pack '../../etc.git'", "git-receive-pack 'Begamin.git'", "helios remove begamin", "git-receive-pack 'a b.git'", "scp -t /tmp"} {
+	for _, cmd := range []string{"", "bash", "git-receive-pack '../../etc.git'", "git-receive-pack 'Almanac.git'", "helios remove almanac", "git-receive-pack 'a b.git'", "scp -t /tmp"} {
 		if _, err := ParseCommand(cmd); err == nil {
 			t.Errorf("allowed %q", cmd)
 		}
 	}
 	req, _ := ParseCommand("git-receive-pack 'site.git'")
-	if err := req.Allowed([]string{"begamin"}); err == nil || !strings.Contains(err.Error(), "deploys begamin, not site") {
+	if err := req.Allowed([]string{"almanac"}); err == nil || !strings.Contains(err.Error(), "deploys almanac, not site") {
 		t.Fatalf("%v", err)
 	}
 }

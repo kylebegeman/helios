@@ -7,31 +7,31 @@ import (
 	"testing"
 )
 
-const site = `app: kylebegeman
-description: Kyle's site
+const site = `app: portfolio
+description: The owner's site
 owner: personal
 workloads:
   site:
     kind: static
     dir: dist
     routes:
-      - host: kylebegeman.com
-      - host: www.kylebegeman.com
+      - host: portfolio.example
+      - host: www.portfolio.example
   bakery:
     kind: web
     image: local/the-battered-baker:demo
     port: 8383
     routes:
-      - host: kylebegeman.com
-        path: /thebatteredbaker
+      - host: portfolio.example
+        path: /thebakery
     health:
       path: /
     resources:
       memory: 512m
 checks:
-  - url: https://kylebegeman.com/
-    contains: Kyle Begeman
-  - url: https://kylebegeman.com/kyle-begeman.vcf
+  - url: https://portfolio.example/
+    contains: Hello there
+  - url: https://portfolio.example/contact.vcf
     contains: "BEGIN:VCARD"
 `
 
@@ -40,16 +40,16 @@ func TestParsesASiteWithTwoWorkloads(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if m.App != "kylebegeman" || len(m.Workloads) != 2 || len(m.Checks) != 2 {
+	if m.App != "portfolio" || len(m.Workloads) != 2 || len(m.Checks) != 2 {
 		t.Fatalf("%+v", m)
 	}
 	if got := m.WorkloadNames(); strings.Join(got, ",") != "bakery,site" {
 		t.Fatalf("names %v", got)
 	}
-	if got := m.Hosts(); strings.Join(got, ",") != "kylebegeman.com,www.kylebegeman.com" {
+	if got := m.Hosts(); strings.Join(got, ",") != "portfolio.example,www.portfolio.example" {
 		t.Fatalf("hosts %v", got)
 	}
-	if m.Workloads["bakery"].Routes[0].NormalizedPath() != "/thebatteredbaker/" || m.Workloads["site"].Routes[0].NormalizedPath() != "/" {
+	if m.Workloads["bakery"].Routes[0].NormalizedPath() != "/thebakery/" || m.Workloads["site"].Routes[0].NormalizedPath() != "/" {
 		t.Fatal("paths")
 	}
 }
@@ -59,7 +59,7 @@ func TestLoadReadsHeliosYAML(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, FileName), []byte(site), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if m, err := Load(dir); err != nil || m.App != "kylebegeman" {
+	if m, err := Load(dir); err != nil || m.App != "portfolio" {
 		t.Fatalf("%v %+v", err, m)
 	}
 	if _, err := Load(t.TempDir()); err == nil {
@@ -109,9 +109,9 @@ func TestWorkloadForPicksTheLongestPrefix(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cases := map[string]string{"/": "site", "/about": "site", "/thebatteredbaker": "bakery", "/thebatteredbaker/": "bakery", "/thebatteredbaker/menu": "bakery", "/thebatteredbakery": "site"}
+	cases := map[string]string{"/": "site", "/about": "site", "/thebakery": "bakery", "/thebakery/": "bakery", "/thebakery/menu": "bakery", "/thebakeryy": "site"}
 	for path, want := range cases {
-		name, _, _, ok := m.RouteFor("kylebegeman.com", path)
+		name, _, _, ok := m.RouteFor("portfolio.example", path)
 		if !ok || name != want {
 			t.Errorf("%s: got %q (%v), want %q", path, name, ok, want)
 		}

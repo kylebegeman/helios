@@ -65,7 +65,7 @@ func registryWith(m *fakeMachine) kernel.Registry {
 func TestSetupPlansEveryStepAndSaysWhatEachWillChange(t *testing.T) {
 	m := freshUbuntu(t)
 	allowEverything(m)
-	view, notes := planSteps(t, m, Profile{Hostname: "personal-vps", SwapGiB: 4})
+	view, notes := planSteps(t, m, Profile{Hostname: "first-host", SwapGiB: 4})
 	want := []string{"packages", "hostname", "swap", "docker", "registry", "cloudflare-ranges", "edge", "security-updates", "journal", "ssh", "firewall", "fail2ban", "pushes", "time", "profile"}
 	var got []string
 	for _, st := range view.Steps {
@@ -87,7 +87,7 @@ func TestSetupPlansEveryStepAndSaysWhatEachWillChange(t *testing.T) {
 		t.Fatalf("planning changed the machine: %v", m.commands())
 	}
 	// The same input plans to the same digest, notes aside.
-	again, _ := planSteps(t, m, Profile{Hostname: "personal-vps", SwapGiB: 4})
+	again, _ := planSteps(t, m, Profile{Hostname: "first-host", SwapGiB: 4})
 	if again.Digest != view.Digest {
 		t.Fatal("plan digest must not depend on what the machine looks like")
 	}
@@ -97,7 +97,7 @@ func TestSetupAppliesInASafeOrderOnAFreshBox(t *testing.T) {
 	m := freshUbuntu(t)
 	allowEverything(m)
 	engine := kernel.New(openStore(t), registryWith(m), "test")
-	receipt, err := engine.Run(context.Background(), SetupKind, profileJSON(t, Profile{Hostname: "personal-vps", SwapGiB: 4, Timezone: "America/New_York"}), func(kernel.Event) {})
+	receipt, err := engine.Run(context.Background(), SetupKind, profileJSON(t, Profile{Hostname: "first-host", SwapGiB: 4, Timezone: "America/New_York"}), func(kernel.Event) {})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -133,22 +133,22 @@ func TestSetupAppliesInASafeOrderOnAFreshBox(t *testing.T) {
 		"/etc/apt/apt.conf.d/20auto-upgrades":       `Unattended-Upgrade "1"`,
 		"/etc/apt/apt.conf.d/52bedrock-unattended":  `Automatic-Reboot "false"`,
 		"/etc/fail2ban/jail.d/bedrock.conf":         "[sshd]",
-		"/etc/hosts":                                "127.0.1.1 personal-vps",
+		"/etc/hosts":                                "127.0.1.1 first-host",
 		"/etc/fstab":                                "/swapfile none swap sw 0 0",
-		ProfilePath:                                 `"hostname": "personal-vps"`,
+		ProfilePath:                                 `"hostname": "first-host"`,
 	} {
 		if !strings.Contains(m.read(path), want) {
 			t.Errorf("%s: want %q in %q", path, want, m.read(path))
 		}
 	}
-	index("hostnamectl set-hostname personal-vps")
+	index("hostnamectl set-hostname first-host")
 	index("timedatectl set-timezone America/New_York")
 	index("fallocate -l 4G /swapfile")
 	index("sshd -t")
 	index("useradd --system --user-group --create-home --home-dir /var/lib/bedrock-git --shell /bin/sh")
 	index("install -o bedrock -g bedrock -m 0600 /dev/null /var/lib/bedrock-git/.ssh/authorized_keys")
 	p, err := LoadProfile(m.env())
-	if err != nil || p.Hostname != "personal-vps" || p.SwapGiB != 4 {
+	if err != nil || p.Hostname != "first-host" || p.SwapGiB != 4 {
 		t.Fatalf("profile: %v %+v", err, p)
 	}
 }
@@ -159,15 +159,15 @@ func TestSetupOnASetUpBoxChangesNothingHeavy(t *testing.T) {
 	m.answers["dpkg-query *"] = "ca-certificates install ok installed\ncurl install ok installed\ngnupg install ok installed\nufw install ok installed\nfail2ban install ok installed\nunattended-upgrades install ok installed\njq install ok installed\ngit install ok installed\ndocker-ce install ok installed\ndocker-ce-cli install ok installed\ncontainerd.io install ok installed\ndocker-buildx-plugin install ok installed\ndocker-compose-plugin install ok installed\n"
 	m.write("/etc/docker/daemon.json", dockerDaemonJSON)
 	m.write(SSHDropIn, sshdHelios)
-	m.write("/etc/hosts", "127.0.0.1 localhost\n127.0.1.1 personal-vps\n")
-	_, notes := planSteps(t, m, Profile{Hostname: "personal-vps", SwapGiB: 4})
-	for name, note := range map[string]string{"packages": "all installed", "hostname": "already personal-vps", "swap": "already 4.0 GiB", "docker": "already 29.5.2", "registry": "already running", "ssh": "already keys only", "firewall": "already active", "fail2ban": "already active", "journal": "already capped", "security-updates": "already on"} {
+	m.write("/etc/hosts", "127.0.0.1 localhost\n127.0.1.1 first-host\n")
+	_, notes := planSteps(t, m, Profile{Hostname: "first-host", SwapGiB: 4})
+	for name, note := range map[string]string{"packages": "all installed", "hostname": "already first-host", "swap": "already 4.0 GiB", "docker": "already 29.5.2", "registry": "already running", "ssh": "already keys only", "firewall": "already active", "fail2ban": "already active", "journal": "already capped", "security-updates": "already on"} {
 		if notes[name] != note {
 			t.Errorf("%s note %q, want %q", name, notes[name], note)
 		}
 	}
 	engine := kernel.New(openStore(t), registryWith(m), "test")
-	receipt, err := engine.Run(context.Background(), SetupKind, profileJSON(t, Profile{Hostname: "personal-vps", SwapGiB: 4}), func(kernel.Event) {})
+	receipt, err := engine.Run(context.Background(), SetupKind, profileJSON(t, Profile{Hostname: "first-host", SwapGiB: 4}), func(kernel.Event) {})
 	if err != nil || receipt.Status != state.Succeeded {
 		t.Fatalf("%v %+v", err, receipt)
 	}
@@ -196,10 +196,10 @@ func TestSetupMovesAnOlderJournalCapAndRestartsJournaldOnce(t *testing.T) {
 	}
 	engine := kernel.New(openStore(t), registryWith(m), "test")
 	for i, note := range []string{"currently capped at 500M", "already capped"} {
-		if _, notes := planSteps(t, m, Profile{Hostname: "personal-vps", SwapGiB: 4}); notes["journal"] != note {
+		if _, notes := planSteps(t, m, Profile{Hostname: "first-host", SwapGiB: 4}); notes["journal"] != note {
 			t.Fatalf("setup %d: journal note %q, want %q", i+1, notes["journal"], note)
 		}
-		receipt, err := engine.Run(context.Background(), SetupKind, profileJSON(t, Profile{Hostname: "personal-vps", SwapGiB: 4}), func(kernel.Event) {})
+		receipt, err := engine.Run(context.Background(), SetupKind, profileJSON(t, Profile{Hostname: "first-host", SwapGiB: 4}), func(kernel.Event) {})
 		if err != nil || receipt.Status != state.Succeeded {
 			t.Fatalf("setup %d: %v %+v", i+1, err, receipt)
 		}
@@ -265,10 +265,10 @@ func TestSetupGivesAnOlderDockerDaemonTheAddressPoolsAndRestartsDockerOnce(t *te
 	}
 	engine := kernel.New(openStore(t), registryWith(m), "test")
 	for i, note := range []string{"Docker 29.5.2 restarts to take new daemon settings; live restore keeps containers running", "already 29.5.2"} {
-		if _, notes := planSteps(t, m, Profile{Hostname: "personal-vps", SwapGiB: 4}); notes["docker"] != note {
+		if _, notes := planSteps(t, m, Profile{Hostname: "first-host", SwapGiB: 4}); notes["docker"] != note {
 			t.Fatalf("setup %d: docker note %q, want %q", i+1, notes["docker"], note)
 		}
-		receipt, err := engine.Run(context.Background(), SetupKind, profileJSON(t, Profile{Hostname: "personal-vps", SwapGiB: 4}), func(kernel.Event) {})
+		receipt, err := engine.Run(context.Background(), SetupKind, profileJSON(t, Profile{Hostname: "first-host", SwapGiB: 4}), func(kernel.Event) {})
 		if err != nil || receipt.Status != state.Succeeded {
 			t.Fatalf("setup %d: %v %+v", i+1, err, receipt)
 		}
@@ -286,7 +286,7 @@ func TestSetupRefusesToLockYouOut(t *testing.T) {
 	allowEverything(m)
 	m.write("/root/.ssh/authorized_keys", "\n")
 	engine := kernel.New(openStore(t), registryWith(m), "test")
-	receipt, err := engine.Run(context.Background(), SetupKind, profileJSON(t, Profile{Hostname: "personal-vps"}), func(kernel.Event) {})
+	receipt, err := engine.Run(context.Background(), SetupKind, profileJSON(t, Profile{Hostname: "first-host"}), func(kernel.Event) {})
 	if err != nil {
 		t.Fatal(err)
 	}

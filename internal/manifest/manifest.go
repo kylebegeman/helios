@@ -40,7 +40,7 @@ type Manifest struct {
 	App string `yaml:"app" json:"app"`
 	// Description is one line about what the app is for.
 	Description string `yaml:"description,omitempty" json:"description,omitempty"`
-	// Owner is who the app belongs to, such as personal or braintreelabs.
+	// Owner is who the app belongs to, such as personal or studio.
 	Owner string `yaml:"owner,omitempty" json:"owner,omitempty"`
 	// Repo is where the source lives.
 	Repo string `yaml:"repo,omitempty" json:"repo,omitempty"`

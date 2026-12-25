@@ -110,12 +110,12 @@ func TestAScanNamesTheFilesAUserCantWriteAndCountsThemAll(t *testing.T) {
 
 func TestTheProblemReadsLikeWhatWentWrongOnTheMachine(t *testing.T) {
 	x := Unwritable{Count: 3, Examples: []Entry{
-		{Path: "begamin.sqlite", UID: 0, GID: 0, Mode: 0o644},
-		{Path: "begamin.sqlite-shm", UID: 0, GID: 0, Mode: 0o644},
-		{Path: "begamin.sqlite-wal", UID: 0, GID: 0, Mode: 0o644},
+		{Path: "almanac.sqlite", UID: 0, GID: 0, Mode: 0o644},
+		{Path: "almanac.sqlite-shm", UID: 0, GID: 0, Mode: 0o644},
+		{Path: "almanac.sqlite-wal", UID: 0, GID: 0, Mode: 0o644},
 	}}
 	got := x.Problem("web", User{UID: 10001, GID: 10001}, "data")
-	want := "web runs as 10001:10001 and can't write 3 files or directories in volume data, such as begamin.sqlite (0:0, 644), begamin.sqlite-shm (0:0, 644), begamin.sqlite-wal (0:0, 644)"
+	want := "web runs as 10001:10001 and can't write 3 files or directories in volume data, such as almanac.sqlite (0:0, 644), almanac.sqlite-shm (0:0, 644), almanac.sqlite-wal (0:0, 644)"
 	if got != want {
 		t.Fatalf("got  %q\nwant %q", got, want)
 	}

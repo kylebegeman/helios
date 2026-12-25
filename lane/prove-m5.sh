@@ -3,8 +3,8 @@
 # real, health watching with one email per outage, the app registry,
 # integration credentials, and traffic and resource signals.
 #
-# Needs the apps prove-m4.sh leaves behind (hello, site, begamin and
-# Dragon Writer). The mail sink (mailpit) and the S3 store (MinIO) are lane
+# Needs the apps prove-m4.sh leaves behind (hello, site, almanac and
+# Story Writer). The mail sink (mailpit) and the S3 store (MinIO) are lane
 # fixtures on the box, not managed by bedrock; on the real machines the
 # integrations point at a mail provider and Backblaze B2 instead.
 set -euo pipefail
@@ -13,8 +13,8 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lane/common.sh
 . "$here/common.sh"
 : "${LANE_DOMAIN:?set LANE_DOMAIN in the lane configuration; see ssh.env.example}"
-: "${LANE_DW_CHAPTERS:?set LANE_DW_CHAPTERS in the lane configuration; see ssh.env.example}"
-export LANE_DOMAIN LANE_DW_CHAPTERS
+: "${LANE_STORY_CHAPTERS:?set LANE_STORY_CHAPTERS in the lane configuration; see ssh.env.example}"
+export LANE_DOMAIN LANE_STORY_CHAPTERS
 run() { ssh "${ssh_opts[@]}" "$box" "$@"; }
 put() { scp -q "${scp_opts[@]}" "$1" "$box:$2"; }
 fetch() { curl -sS --max-time 30 "$@"; }
@@ -40,7 +40,7 @@ echo "== build and install"
 (cd "$here/.." && CGO_ENABLED=0 GOOS=linux GOARCH="$LANE_ARCH" go build -trimpath -o bin/bedrock-linux-$LANE_ARCH ./cmd/helios)
 put "$here/../bin/bedrock-linux-$LANE_ARCH" /usr/local/bin/bedrock.new
 run 'chmod 755 /usr/local/bin/bedrock.new && mv -f /usr/local/bin/bedrock.new /usr/local/bin/bedrock && bedrock daemon install >/dev/null && bedrock version'
-run 'bedrock ps' | grep -q dragon-writer || fail "run prove-m4.sh first; Dragon Writer isn't deployed"
+run 'bedrock ps' | grep -q story-writer || fail "run prove-m4.sh first; Story Writer isn't deployed"
 
 echo "== lane fixtures: a mail sink and an S3 store, neither managed by bedrock"
 run "docker rm -f lane-mailpit lane-minio >/dev/null 2>&1 || true; docker volume rm -f lane-minio >/dev/null 2>&1 || true
@@ -50,7 +50,7 @@ docker run -d --name lane-minio -p 127.0.0.1:9000:9000 -e MINIO_ROOT_USER=lane -
 sleep 3; curl -sf http://127.0.0.1:9000/minio/health/live >/dev/null && echo 'mail sink and S3 store up'"
 
 echo "== integrations: email to the sink, storage to the S3 store (values never leave the box)"
-run "printf 'smtp_host=127.0.0.1\nsmtp_port=1025\nfrom=bedrock@$LANE_DOMAIN\nto=kyle@$LANE_DOMAIN\n' | bedrock integration set email"
+run "printf 'smtp_host=127.0.0.1\nsmtp_port=1025\nfrom=bedrock@$LANE_DOMAIN\nto=owner@$LANE_DOMAIN\n' | bedrock integration set email"
 run "printf 'kind=s3\nendpoint=http://127.0.0.1:9000\nkey_id=lane\nkey=%s\nbucket_prefix=lane\n' \"\$(cat /root/.lane-minio-key)\" | bedrock integration set storage" 2>&1 | mask
 run 'bedrock integration list'
 
@@ -61,9 +61,9 @@ echo "== a test alert reaches the mail sink"
 run 'bedrock alerts test'
 mail_subjects | grep -q "test alert" || fail "the test alert didn't arrive"
 
-echo "== Dragon Writer gets a verify query for its drills (a redeploy; the build is cached)"
-run "cat > /srv/lane/dragon-writer/helios.yaml <<'EOF'
-app: dragon-writer
+echo "== Story Writer gets a verify query for its drills (a redeploy; the build is cached)"
+run "cat > /srv/lane/story-writer/helios.yaml <<'EOF'
+app: story-writer
 description: A writing app
 owner: personal
 workloads:
@@ -75,14 +75,14 @@ workloads:
         DATABASE_URL: postgres://build:build@localhost:5432/build
     port: 3000
     routes:
-      - host: dragonwriter.$LANE_DOMAIN
+      - host: storywriter.$LANE_DOMAIN
     env:
       NODE_ENV: production
       UPLOAD_DIR: /app/public/uploads
       MAX_UPLOAD_SIZE_MB: \"20\"
       EMAIL_DELIVERY_MODE: log
       ALLOW_PUBLIC_SIGNUP: \"false\"
-      NEXT_PUBLIC_APP_URL: https://dragonwriter.$LANE_DOMAIN
+      NEXT_PUBLIC_APP_URL: https://storywriter.$LANE_DOMAIN
     health:
       path: /
       timeout: 120s
@@ -100,13 +100,13 @@ data:
 backup:
   verify:
     sql: select count(*) from story_chapters
-    at_least: $LANE_DW_CHAPTERS
+    at_least: $LANE_STORY_CHAPTERS
 EOF"
-run 'bedrock deploy /srv/lane/dragon-writer --yes' | quiet | grep -v '^       | \(#\|=>\|npm\|added\|found\|>\|▲\|  \)' | tail -4
+run 'bedrock deploy /srv/lane/story-writer --yes' | quiet | grep -v '^       | \(#\|=>\|npm\|added\|found\|>\|▲\|  \)' | tail -4
 
-echo "== backups: Dragon Writer, begamin, hello, and the machine itself; the site has no data"
-run 'bedrock backup dragon-writer --yes' | quiet
-run 'bedrock backup begamin --yes' | quiet | tail -4
+echo "== backups: Story Writer, almanac, hello, and the machine itself; the site has no data"
+run 'bedrock backup story-writer --yes' | quiet
+run 'bedrock backup almanac --yes' | quiet | tail -4
 run 'bedrock backup hello --yes' | quiet | tail -4
 run 'bedrock backup site --yes' 2>&1 | tail -1 || true
 run 'bedrock backup bedrock --yes' | quiet | tail -4
@@ -115,18 +115,18 @@ run 'bedrock backups --json' | python3 -c '
 import json,sys
 runs=[r for r in json.load(sys.stdin) if r["kind"]=="backup" and r["ok"]]
 apps={r["app"] for r in runs}
-assert {"dragon-writer","begamin","hello","bedrock"} <= apps, apps
+assert {"story-writer","almanac","hello","bedrock"} <= apps, apps
 print("good backups:", ", ".join(sorted(apps)))'
 
-echo "== a drill: restore the latest snapshot beside Dragon Writer, start it on that data, verify, clean up"
-run 'bedrock drill dragon-writer --yes' | quiet
-run 'bedrock backups dragon-writer --limit 2'
-run 'bedrock backups dragon-writer --json' | python3 -c '
+echo "== a drill: restore the latest snapshot beside Story Writer, start it on that data, verify, clean up"
+run 'bedrock drill story-writer --yes' | quiet
+run 'bedrock backups story-writer --limit 2'
+run 'bedrock backups story-writer --json' | python3 -c '
 import json,os,sys
 runs=json.load(sys.stdin)
 drill=next(r for r in runs if r["kind"]=="drill")
 assert drill["ok"], drill
-assert "verify query "+os.environ["LANE_DW_CHAPTERS"] in drill["detail"], drill["detail"]
+assert "verify query "+os.environ["LANE_STORY_CHAPTERS"] in drill["detail"], drill["detail"]
 assert "web answered" in drill["detail"], drill["detail"]
 print("drill:", drill["detail"])'
 run 'docker ps -a --format "{{.Names}}" | grep -c drill || true' | grep -qx 0 || fail "the drill left containers behind"

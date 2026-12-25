@@ -37,7 +37,7 @@ type Entry struct {
 	Mode fs.FileMode `json:"mode"`
 }
 
-// String reads like begamin.sqlite (0:0, 644).
+// String reads like almanac.sqlite (0:0, 644).
 func (e Entry) String() string {
 	return fmt.Sprintf("%s (%d:%d, %o)", e.Path, e.UID, e.GID, e.Mode.Perm())
 }

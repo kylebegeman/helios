@@ -115,8 +115,8 @@ func TestABundleCannotBeImportedAsAnotherApp(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := target.ImportBundle("begamin", strings.NewReader(sealed)); err == nil {
-		t.Fatal("a bundle for notes must not import as begamin")
+	if _, err := target.ImportBundle("almanac", strings.NewReader(sealed)); err == nil {
+		t.Fatal("a bundle for notes must not import as almanac")
 	}
 }
 

@@ -14,9 +14,9 @@ import (
 
 func TestConfigGroupsByHostAndOrdersPrefixes(t *testing.T) {
 	cfg, err := Config([]Route{
-		{Host: "kylebegeman.com", Path: "/", Dial: "bedrock-kylebegeman-site-abc:8080"},
-		{Host: "kylebegeman.com", Path: "/thebatteredbaker/", Dial: "bedrock-kylebegeman-bakery-abc:8383"},
-		{Host: "www.kylebegeman.com", Path: "/", Dial: "bedrock-kylebegeman-site-abc:8080"},
+		{Host: "portfolio.example", Path: "/", Dial: "bedrock-portfolio-site-abc:8080"},
+		{Host: "portfolio.example", Path: "/thebakery/", Dial: "bedrock-portfolio-bakery-abc:8383"},
+		{Host: "www.portfolio.example", Path: "/", Dial: "bedrock-portfolio-site-abc:8080"},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -65,17 +65,17 @@ func TestConfigGroupsByHostAndOrdersPrefixes(t *testing.T) {
 		t.Fatalf("server: %+v", server)
 	}
 	first := server.Routes[0]
-	if first.Match[0].Host[0] != "kylebegeman.com" || !first.Terminal || first.Handle[0].Handler != "subroute" {
+	if first.Match[0].Host[0] != "portfolio.example" || !first.Terminal || first.Handle[0].Handler != "subroute" {
 		t.Fatalf("first route: %+v", first)
 	}
 	sub := first.Handle[0].Routes
-	if len(sub) != 2 || strings.Join(sub[0].Match[0].Path, ",") != "/thebatteredbaker,/thebatteredbaker/*" || sub[0].Handle[0].Upstreams[0].Dial != "bedrock-kylebegeman-bakery-abc:8383" {
+	if len(sub) != 2 || strings.Join(sub[0].Match[0].Path, ",") != "/thebakery,/thebakery/*" || sub[0].Handle[0].Upstreams[0].Dial != "bedrock-portfolio-bakery-abc:8383" {
 		t.Fatalf("prefix route first: %+v", sub[0])
 	}
-	if len(sub[1].Match) != 0 || sub[1].Handle[0].Upstreams[0].Dial != "bedrock-kylebegeman-site-abc:8080" {
+	if len(sub[1].Match) != 0 || sub[1].Handle[0].Upstreams[0].Dial != "bedrock-portfolio-site-abc:8080" {
 		t.Fatalf("catch-all last: %+v", sub[1])
 	}
-	if server.Routes[1].Match[0].Host[0] != "www.kylebegeman.com" {
+	if server.Routes[1].Match[0].Host[0] != "www.portfolio.example" {
 		t.Fatalf("second host: %+v", server.Routes[1])
 	}
 }

@@ -13,13 +13,13 @@ import (
 // of ordinary repository URLs correctly and always be one a manifest takes.
 func TestTheAppNameComesOutOfTheRepositoryURL(t *testing.T) {
 	for repo, want := range map[string]string{
-		"https://github.com/kylebegeman/dragon-writer":     "dragon-writer",
-		"https://github.com/kylebegeman/dragon-writer.git": "dragon-writer",
-		"https://github.com/kylebegeman/dragon-writer/":    "dragon-writer",
-		"git@github.com:kylebegeman/begamin.git":           "begamin",
-		"ssh://git@example.com:2222/team/My_Site.git":      "my-site",
-		"file:///srv/repos/notes.git":                      "notes",
-		"https://github.com/you/KyleBegeman.com":           "kylebegeman-com",
+		"https://github.com/example/story-writer":     "story-writer",
+		"https://github.com/example/story-writer.git": "story-writer",
+		"https://github.com/example/story-writer/":    "story-writer",
+		"git@github.com:example/almanac.git":          "almanac",
+		"ssh://git@example.com:2222/team/My_Site.git": "my-site",
+		"file:///srv/repos/notes.git":                 "notes",
+		"https://github.com/you/MyPortfolio.example":  "myportfolio-example",
 	} {
 		got := appNameFromRepo(repo)
 		if got != want {

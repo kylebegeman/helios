@@ -76,7 +76,7 @@ type Outcome struct {
 }
 
 // Depth is how many labels a host has below its zone: one for
-// api.begam.in in begam.in, two for api.lane.begam.in.
+// api.home.example in home.example, two for api.lane.home.example.
 func (o Outcome) Depth() int {
 	rest := strings.TrimSuffix(o.Host, "."+o.Zone)
 	if rest == o.Host || rest == "" {

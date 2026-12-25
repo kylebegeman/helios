@@ -27,27 +27,27 @@ import (
 // still point here, and helios dns audit says nothing answers for them.
 func TestDroppingARecordNoRouteHereKeeps(t *testing.T) {
 	ctx := context.Background()
-	const here = "187.127.249.208"
-	fake := cloudflaretest.New("t0ken", "begam.in")
+	const here = "203.0.113.208"
+	fake := cloudflaretest.New("t0ken", "home.example")
 	srv := httptest.NewServer(fake)
 	t.Cleanup(srv.Close)
-	fake.Seed(cloudflaretest.Record{Type: "A", Name: "loom.begam.in", Content: here})
-	fake.Seed(cloudflaretest.Record{Type: "A", Name: "runner.loom.begam.in", Content: here})
-	fake.Seed(cloudflaretest.Record{Type: "A", Name: "*.loom.begam.in", Content: here})
-	fake.Seed(cloudflaretest.Record{Type: "A", Name: "*.pr.begam.in", Content: here})
-	fake.Seed(cloudflaretest.Record{Type: "A", Name: "hello.begam.in", Content: here})
-	fake.Seed(cloudflaretest.Record{Type: "A", Name: "old.begam.in", Content: here})
-	fake.Seed(cloudflaretest.Record{Type: "A", Name: "site.begam.in", Content: "198.51.100.20", Comment: "helios: site on " + here})
+	fake.Seed(cloudflaretest.Record{Type: "A", Name: "loom.home.example", Content: here})
+	fake.Seed(cloudflaretest.Record{Type: "A", Name: "runner.loom.home.example", Content: here})
+	fake.Seed(cloudflaretest.Record{Type: "A", Name: "*.loom.home.example", Content: here})
+	fake.Seed(cloudflaretest.Record{Type: "A", Name: "*.pr.home.example", Content: here})
+	fake.Seed(cloudflaretest.Record{Type: "A", Name: "hello.home.example", Content: here})
+	fake.Seed(cloudflaretest.Record{Type: "A", Name: "old.home.example", Content: here})
+	fake.Seed(cloudflaretest.Record{Type: "A", Name: "site.home.example", Content: "198.51.100.20", Comment: "helios: site on " + here})
 
 	store, err := state.Open(filepath.Join(t.TempDir(), "state.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer store.Close()
-	seedManifest(t, store, "hello", `{"app":"hello","workloads":{"web":{"kind":"web","image":"x","port":80,"routes":[{"host":"hello.begam.in"}]}}}`)
-	// A previous revision routes old.begam.in: a rollback would want it.
+	seedManifest(t, store, "hello", `{"app":"hello","workloads":{"web":{"kind":"web","image":"x","port":80,"routes":[{"host":"hello.home.example"}]}}}`)
+	// A previous revision routes old.home.example: a rollback would want it.
 	old := state.Revision{App: "hello", ID: "r0", Status: state.RevisionPrevious, CreatedAt: time.Now().Add(-time.Hour).UTC(),
-		Manifest: json.RawMessage(`{"app":"hello","workloads":{"web":{"kind":"web","image":"x","port":80,"routes":[{"host":"old.begam.in"},{"host":"a.pr.begam.in"}]}}}`)}
+		Manifest: json.RawMessage(`{"app":"hello","workloads":{"web":{"kind":"web","image":"x","port":80,"routes":[{"host":"old.home.example"},{"host":"a.pr.home.example"}]}}}`)}
 	if err := store.SaveRevision(ctx, old); err != nil {
 		t.Fatal(err)
 	}
@@ -57,28 +57,28 @@ func TestDroppingARecordNoRouteHereKeeps(t *testing.T) {
 		_, err := d.Plan(ctx, json.RawMessage(`{"host":"`+host+`"}`))
 		return err
 	}
-	if err := plan("loom.begam.in"); err == nil || !strings.Contains(err.Error(), "needs the cloudflare integration") {
+	if err := plan("loom.home.example"); err == nil || !strings.Contains(err.Error(), "needs the cloudflare integration") {
 		t.Fatalf("without the integration: %v", err)
 	}
 	if _, _, err := integration.Set(sec, integration.CloudflareName, map[string]string{"token": "t0ken", "api": srv.URL + "/client/v4"}); err != nil {
 		t.Fatal(err)
 	}
 	for host, want := range map[string]string{
-		"hello.begam.in":  "hello routes hello.begam.in on this machine",
-		"old.begam.in":    "hello routes old.begam.in on this machine",
-		"*.pr.begam.in":   "*.pr.begam.in covers a.pr.begam.in, which hello routes",
-		"site.begam.in":   "names 198.51.100.20, not this machine",
-		"gone.begam.in":   "has no A or AAAA record",
-		"not a host":      "isn't a hostname",
-		"*.*.begam.in":    "isn't a hostname",
-		"loom.example.io": "no zone",
+		"hello.home.example": "hello routes hello.home.example on this machine",
+		"old.home.example":   "hello routes old.home.example on this machine",
+		"*.pr.home.example":  "*.pr.home.example covers a.pr.home.example, which hello routes",
+		"site.home.example":  "names 198.51.100.20, not this machine",
+		"gone.home.example":  "has no A or AAAA record",
+		"not a host":         "isn't a hostname",
+		"*.*.home.example":   "isn't a hostname",
+		"loom.example.io":    "no zone",
 	} {
 		if err := plan(host); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: %v, want %q", host, err, want)
 		}
 	}
 
-	p, err := d.Plan(ctx, json.RawMessage(`{"host":"Loom.Begam.in."}`))
+	p, err := d.Plan(ctx, json.RawMessage(`{"host":"Loom.Home.Example."}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,7 +89,7 @@ func TestDroppingARecordNoRouteHereKeeps(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if !strings.Contains(out.String(), "loom.begam.in's A 187.127.249.208 record deleted") {
+	if !strings.Contains(out.String(), "loom.home.example's A 203.0.113.208 record deleted") {
 		t.Fatalf("output: %q", out.String())
 	}
 	var left []string
@@ -98,10 +98,10 @@ func TestDroppingARecordNoRouteHereKeeps(t *testing.T) {
 	}
 	// The wildcard over it and the name below it stay: each goes by its
 	// own name only.
-	if got := strings.Join(left, " "); got != "*.loom.begam.in *.pr.begam.in hello.begam.in old.begam.in runner.loom.begam.in site.begam.in" {
+	if got := strings.Join(left, " "); got != "*.loom.home.example *.pr.home.example hello.home.example old.home.example runner.loom.home.example site.home.example" {
 		t.Fatalf("left: %s", got)
 	}
-	if err := plan("*.loom.begam.in"); err != nil {
+	if err := plan("*.loom.home.example"); err != nil {
 		t.Fatalf("a wildcard no route falls under, named: %v", err)
 	}
 }

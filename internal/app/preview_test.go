@@ -10,25 +10,25 @@ import (
 )
 
 const parentYAML = `
-app: kylebegeman
-description: kylebegeman.com, the front door
-repo: github.com/kylebegeman/kylebegeman.com
+app: portfolio
+description: portfolio.example, the front door
+repo: github.com/example/portfolio
 workloads:
   web:
     kind: web
     image: local/site:1
     port: 8000
     routes:
-      - host: kylebegeman.com
+      - host: portfolio.example
         dns: proxied
-      - host: www.kylebegeman.com
+      - host: www.portfolio.example
         dns: proxied
   bakery:
     kind: web
     image: local/bakery:1
     port: 8001
     routes:
-      - host: bakery.kylebegeman.com
+      - host: bakery.portfolio.example
 data:
   postgres:
     version: "17"
@@ -36,8 +36,8 @@ backup:
   schedule: "0 3 * * *"
   verify: {sql: "select count(*) from pages", at_least: 1}
 checks:
-  - url: https://kylebegeman.com/
-    contains: Kyle
+  - url: https://portfolio.example/
+    contains: Welcome
 `
 
 func parent(t *testing.T) *manifest.Manifest {
@@ -52,7 +52,7 @@ func parent(t *testing.T) *manifest.Manifest {
 // The guard is the only thing that makes seeding a preview from production
 // data defensible, so it is not optional and cannot be absent.
 func TestEveryPreviewRouteIsBehindASignIn(t *testing.T) {
-	p, err := PreviewOf(parent(t), "feature/new-nav", "preview.begam.in")
+	p, err := PreviewOf(parent(t), "feature/new-nav", "preview.home.example")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,20 +78,20 @@ func TestAPreviewRewritesCompatibleChecksAndReportsUnsupportedOnes(t *testing.T)
 	m := parent(t)
 	m.Checks = append(m.Checks,
 		manifest.Check{URL: "https://external.example.com/", Context: manifest.CheckEdge},
-		manifest.Check{URL: "https://kylebegeman.com:8443/"},
-		manifest.Check{URL: "https://bakery.kylebegeman.com/orders?q=new", Context: manifest.CheckEdge, HeadersFromSecrets: map[string]string{"Cookie": "CHECK_COOKIE"}},
+		manifest.Check{URL: "https://portfolio.example:8443/"},
+		manifest.Check{URL: "https://bakery.portfolio.example/orders?q=new", Context: manifest.CheckEdge, HeadersFromSecrets: map[string]string{"Cookie": "CHECK_COOKIE"}},
 	)
-	p, skipped, err := PreviewOfWithReport(m, "feature/new-nav", "preview.begam.in")
+	p, skipped, err := PreviewOfWithReport(m, "feature/new-nav", "preview.home.example")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(p.Checks) != 2 || len(skipped) != 2 {
 		t.Fatalf("checks %+v, skipped %+v", p.Checks, skipped)
 	}
-	if p.Checks[0].URL != "https://feature-new-nav.kylebegeman.preview.begam.in/" || p.Checks[0].Contains != "Kyle" {
+	if p.Checks[0].URL != "https://feature-new-nav.portfolio.preview.home.example/" || p.Checks[0].Contains != "Welcome" {
 		t.Fatal(p.Checks[0])
 	}
-	if p.Checks[1].URL != "https://feature-new-nav.bakery.preview.begam.in/orders?q=new" || p.Checks[1].HeadersFromSecrets["Cookie"] != "CHECK_COOKIE" {
+	if p.Checks[1].URL != "https://feature-new-nav.bakery.preview.home.example/orders?q=new" || p.Checks[1].HeadersFromSecrets["Cookie"] != "CHECK_COOKIE" {
 		t.Fatal(p.Checks[1])
 	}
 	p.Checks[1].HeadersFromSecrets["Cookie"] = "OTHER"
@@ -104,7 +104,7 @@ func TestAPreviewRewritesCompatibleChecksAndReportsUnsupportedOnes(t *testing.T)
 }
 
 func TestAPreviewIsNotBackedUp(t *testing.T) {
-	p, err := PreviewOf(parent(t), "main", "preview.begam.in")
+	p, err := PreviewOf(parent(t), "main", "preview.home.example")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -119,7 +119,7 @@ func TestAPreviewIsNotBackedUp(t *testing.T) {
 // An app and its www alias collapse onto one preview hostname, and two
 // genuinely different hostnames must not.
 func TestHostnamesCollapseOnlyWhenTheyAreTheSameThing(t *testing.T) {
-	p, err := PreviewOf(parent(t), "nav", "preview.begam.in")
+	p, err := PreviewOf(parent(t), "nav", "preview.home.example")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,11 +129,11 @@ func TestHostnamesCollapseOnlyWhenTheyAreTheSameThing(t *testing.T) {
 			hosts = append(hosts, r.Host)
 		}
 	}
-	// kylebegeman.com and www.kylebegeman.com are one site; bakery is not.
+	// portfolio.example and www.portfolio.example are one site; bakery is not.
 	want := map[string]bool{
-		"nav.kylebegeman.preview.begam.in": true,
-		"nav.www.preview.begam.in":         true,
-		"nav.bakery.preview.begam.in":      true,
+		"nav.portfolio.preview.home.example": true,
+		"nav.www.preview.home.example":       true,
+		"nav.bakery.preview.home.example":    true,
 	}
 	if len(hosts) != 3 {
 		t.Fatalf("got %v", hosts)
@@ -151,8 +151,8 @@ func TestAPreviewsNameIsStableAndFitsAManifest(t *testing.T) {
 	for _, branch := range []string{
 		"main", "feature/new-nav", "Feature/New_Nav", "renovate/some-extremely-long-dependency-bump-branch-name-that-goes-on",
 	} {
-		first := previewName("kylebegeman", branch)
-		if first != previewName("kylebegeman", branch) {
+		first := previewName("portfolio", branch)
+		if first != previewName("portfolio", branch) {
 			t.Fatalf("%s: the name is not stable", branch)
 		}
 		if len(first) > maxAppName {
@@ -163,8 +163,8 @@ func TestAPreviewsNameIsStableAndFitsAManifest(t *testing.T) {
 		}
 	}
 	// Two long branches of one app must not land on the same preview.
-	a := previewName("kylebegeman", "renovate/bump-the-first-extremely-long-dependency-name-here")
-	b := previewName("kylebegeman", "renovate/bump-the-second-extremely-long-dependency-name-here")
+	a := previewName("portfolio", "renovate/bump-the-first-extremely-long-dependency-name-here")
+	b := previewName("portfolio", "renovate/bump-the-second-extremely-long-dependency-name-here")
 	if a == b {
 		t.Fatalf("two branches collided on %q", a)
 	}
@@ -185,10 +185,10 @@ func TestBranchNamesBecomeHostnameLabels(t *testing.T) {
 }
 
 func TestPreviewRefusesWhatCannotBeAHostname(t *testing.T) {
-	if _, err := PreviewOf(parent(t), "///", "preview.begam.in"); err == nil {
+	if _, err := PreviewOf(parent(t), "///", "preview.home.example"); err == nil {
 		t.Fatal("a branch with nothing usable in it must be refused")
 	}
-	for _, domain := range []string{"", "not a domain", "preview", "https://preview.begam.in"} {
+	for _, domain := range []string{"", "not a domain", "preview", "https://preview.home.example"} {
 		if _, err := PreviewOf(parent(t), "main", domain); err == nil {
 			t.Fatalf("%q must be refused as a preview domain", domain)
 		}
@@ -199,7 +199,7 @@ func TestPreviewRefusesWhatCannotBeAHostname(t *testing.T) {
 // across intact.
 func TestAPreviewKeepsWhatMakesItTheSameApp(t *testing.T) {
 	src := parent(t)
-	p, err := PreviewOf(src, "nav", "preview.begam.in")
+	p, err := PreviewOf(src, "nav", "preview.home.example")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -215,11 +215,11 @@ func TestAPreviewKeepsWhatMakesItTheSameApp(t *testing.T) {
 	if p.Repo != src.Repo {
 		t.Fatal("the preview lost the repository")
 	}
-	if !strings.Contains(p.Description, "kylebegeman") || !strings.Contains(p.Description, "nav") {
+	if !strings.Contains(p.Description, "portfolio") || !strings.Contains(p.Description, "nav") {
 		t.Fatalf("the description says nothing useful: %q", p.Description)
 	}
 	// The parent's own routes must be exactly as they were.
-	if src.Workloads["web"].Routes[0].Host != "kylebegeman.com" || src.Workloads["web"].Routes[0].Auth != manifest.AuthNone {
+	if src.Workloads["web"].Routes[0].Host != "portfolio.example" || src.Workloads["web"].Routes[0].Auth != manifest.AuthNone {
 		t.Fatal("deriving a preview changed the parent")
 	}
 }
@@ -247,11 +247,11 @@ func TestAPreviewSharesNothingWithItsParent(t *testing.T) {
 }
 
 func TestAPreviewSaysWhatItPreviewsWhateverItIsCalled(t *testing.T) {
-	p, err := PreviewOf(parent(t), "feature/new-nav", "preview.begam.in")
+	p, err := PreviewOf(parent(t), "feature/new-nav", "preview.home.example")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.Preview == nil || p.Preview.Of != "kylebegeman" || p.Preview.Branch != "feature/new-nav" {
+	if p.Preview == nil || p.Preview.Of != "portfolio" || p.Preview.Branch != "feature/new-nav" {
 		t.Fatalf("preview block: %+v", p.Preview)
 	}
 	// The mark survives the round trip a deploy makes of it.
@@ -260,7 +260,7 @@ func TestAPreviewSaysWhatItPreviewsWhateverItIsCalled(t *testing.T) {
 		t.Fatal(err)
 	}
 	back, err := manifest.Parse(body)
-	if err != nil || back.Preview == nil || back.Preview.Of != "kylebegeman" {
+	if err != nil || back.Preview == nil || back.Preview.Of != "portfolio" {
 		t.Fatalf("%v %+v", err, back)
 	}
 	// An app whose name merely looks like a preview's is not one.

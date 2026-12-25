@@ -25,8 +25,8 @@ PROOFS = {
     "m2": {"title": "Host setup, reboot, and upgrade rollback", "needs": "fresh Ubuntu/Debian; package-network access", "timeout": 1800},
     "m3": {"title": "Deploy, certificates, rollback, and failed checks", "needs": "m2; public wildcard DNS and reachable ports 80/443", "dns": True, "timeout": 1200},
     "m4": {"title": "Secrets, cron, one-offs, and private restore fixtures", "needs": "m3; --staging with sanitized sources and matching archives", "dns": True, "private": True, "timeout": 1800},
-    "m5": {"title": "Backups, restore drills, email, and monitoring", "needs": "m4 apps; LANE_DW_CHAPTERS", "dns": True, "timeout": 1800},
-    "m6": {"title": "Git push, isolation, DNS, and webhooks", "needs": "m5 apps; LANE_BEGAMIN_REPO; public wildcard DNS", "dns": True, "timeout": 1800},
+    "m5": {"title": "Backups, restore drills, email, and monitoring", "needs": "m4 apps; LANE_STORY_CHAPTERS", "dns": True, "timeout": 1800},
+    "m6": {"title": "Git push, isolation, DNS, and webhooks", "needs": "m5 apps; LANE_ALMANAC_REPO; public wildcard DNS", "dns": True, "timeout": 1800},
     "signed": {"title": "Signed-commit deploys over push, and the box's own git verifying them", "needs": "m2; no public DNS", "timeout": 1500},
     "originpull": {"title": "Authenticated origin pulls at the edge, against a stand-in for Cloudflare", "needs": "m2; no public DNS", "timeout": 1800},
     "peer": {"title": "Peer summary listener, keys and the Mac observer", "needs": "m2; no public DNS", "timeout": 900},
@@ -75,7 +75,7 @@ def remote(config: str, script: str, timeout: int = 60) -> subprocess.CompletedP
 
 
 def configuration(config: str) -> dict:
-    result = subprocess.run(["bash", "-c", '. "$1/common.sh"; python3 - <<\'PY\'\nimport json,os\nkeys=["LANE_PROVIDER","LANE_ID","HOST","PORT","LANE_ARCH","LANE_DOMAIN","LANE_ZONE","LANE_SITE_URL","LANE_BEGAMIN_REPO","LANE_DW_CHAPTERS","LANE_VM_IMAGE","LANE_OS_IMAGE_SHA256"]\nprint(json.dumps({k:os.environ.get(k, "") for k in keys}))\nPY', "lane", str(HERE)],
+    result = subprocess.run(["bash", "-c", '. "$1/common.sh"; python3 - <<\'PY\'\nimport json,os\nkeys=["LANE_PROVIDER","LANE_ID","HOST","PORT","LANE_ARCH","LANE_DOMAIN","LANE_ZONE","LANE_SITE_URL","LANE_ALMANAC_REPO","LANE_STORY_CHAPTERS","LANE_VM_IMAGE","LANE_OS_IMAGE_SHA256"]\nprint(json.dumps({k:os.environ.get(k, "") for k in keys}))\nPY', "lane", str(HERE)],
                             env={**os.environ, "LANE_CONFIG": config, "BASH_ENV": ""}, text=True, capture_output=True, timeout=60)
     if result.returncode:
         raise RuntimeError(result.stderr.strip() or "Disposable target guard failed")
@@ -96,22 +96,22 @@ def prerequisites(args, settings: dict) -> list[str]:
         if proof == "m4":
             stage = Path(args.staging) if args.staging else None
             if stage is None:
-                problems.append("m4: pass --staging containing sanitized src/{begamin,dragon-writer} and archives")
+                problems.append("m4: pass --staging containing sanitized src/{almanac,story-writer} and archives")
             else:
-                for name in ("src/begamin/Dockerfile", "src/dragon-writer/Dockerfile", "archives/begamin-data.tar.gz"):
+                for name in ("src/almanac/Dockerfile", "src/story-writer/Dockerfile", "archives/almanac-data.tar.gz"):
                     if not (stage / name).is_file():
                         problems.append(f"m4: staging is missing {name}")
-                for pattern in ("dragon_writer_*.dump", "uploads_*.tar.gz"):
+                for pattern in ("story_writer_*.dump", "uploads_*.tar.gz"):
                     if len(list((stage / "archives").glob(pattern))) != 1:
                         problems.append(f"m4: staging requires exactly one archives/{pattern}")
                 if any(p.name == ".env" or p.name.startswith(".env.") for p in (stage / "src").rglob("*")):
                     problems.append("m4: staging sources contain an .env file; sanitize fixture sources first")
-        if proof in ("m4", "m5") and not settings.get("LANE_DW_CHAPTERS", "").isdigit():
-            problems.append(f"{proof}: LANE_DW_CHAPTERS must name the expected fixture record count")
+        if proof in ("m4", "m5") and not settings.get("LANE_STORY_CHAPTERS", "").isdigit():
+            problems.append(f"{proof}: LANE_STORY_CHAPTERS must name the expected fixture record count")
         if proof in ("m4", "m6") and not settings.get("LANE_SITE_URL"):
             problems.append(f"{proof}: LANE_SITE_URL is required")
-        if proof == "m6" and not Path(settings.get("LANE_BEGAMIN_REPO", "/nonexistent")).is_dir():
-            problems.append("m6: LANE_BEGAMIN_REPO must point at the explicitly provided fixture repository")
+        if proof == "m6" and not Path(settings.get("LANE_ALMANAC_REPO", "/nonexistent")).is_dir():
+            problems.append("m6: LANE_ALMANAC_REPO must point at the explicitly provided fixture repository")
         if proof == "cloudflare" and not args.real_cloudflare:
             problems.append("cloudflare: pass --real-cloudflare to authorize real DNS fixture mutations")
     return problems
@@ -265,7 +265,7 @@ def main() -> int:
             if proof in ("m5", "m6") and "m4" not in preceding:
                 ready = remote(args.config, "bedrock ps --json")
                 names = {row["app"] for row in json.loads(ready.stdout)} if ready.returncode == 0 else set()
-                if not {"hello", "site", "begamin", "dragon-writer"}.issubset(names):
+                if not {"hello", "site", "almanac", "story-writer"}.issubset(names):
                     report["problems"].append(f"{proof}: m4 fixture apps are missing; select m3 m4 first")
             if proof == "m7" and "storage" not in args.setup and "m5" not in preceding:
                 ready = remote(args.config, "bedrock integration list --json")

@@ -32,8 +32,8 @@ print("cloudflare set", cf["at"][:16], "with no API override")'
 echo "== what the real zone says about every routed host"
 run 'bedrock dns'
 
-echo "== begamin deploys and keeps its two records in the real zone"
-run 'bedrock deploy /srv/lane/begamin --yes' | quiet | grep -E "api\.|go\.|succeeded|failed"
+echo "== almanac deploys and keeps its two records in the real zone"
+run 'bedrock deploy /srv/lane/almanac --yes' | quiet | grep -E "api\.|go\.|succeeded|failed"
 for h in api.$LANE_DOMAIN go.$LANE_DOMAIN; do
   v=$(verdict $h); echo "-- $h: $v"; [[ "$v" == ok ]] || fail "$h's record isn't bedrock's in the real zone"
 done
@@ -47,11 +47,11 @@ run "sed -i '/dnstest.$LANE_DOMAIN/,+1d' /srv/lane/hello/helios.yaml && bedrock 
 audit_mentions dnstest.$LANE_DOMAIN && fail "dnstest.$LANE_DOMAIN's record outlived its route"
 echo "-- the audit finds nothing left of dnstest.$LANE_DOMAIN"
 
-echo "== removing begamin removes its records; deploying it again brings them back"
-run 'bedrock remove begamin --yes' | quiet | grep -E "record|forgotten"
-for h in api.$LANE_DOMAIN go.$LANE_DOMAIN; do audit_mentions $h && fail "$h's record outlived begamin"; done
+echo "== removing almanac removes its records; deploying it again brings them back"
+run 'bedrock remove almanac --yes' | quiet | grep -E "record|forgotten"
+for h in api.$LANE_DOMAIN go.$LANE_DOMAIN; do audit_mentions $h && fail "$h's record outlived almanac"; done
 echo "-- the audit finds neither record"
-run 'bedrock deploy /srv/lane/begamin --yes' | quiet | grep -E "made|succeeded|failed"
+run 'bedrock deploy /srv/lane/almanac --yes' | quiet | grep -E "made|succeeded|failed"
 [[ "$(verdict api.$LANE_DOMAIN)" == ok ]] || fail "api.$LANE_DOMAIN's record didn't come back"
 echo "-- from the outside: $(fetch -o /dev/null -w '%{http_code}' https://api.$LANE_DOMAIN/healthz) at https://api.$LANE_DOMAIN/healthz"
 

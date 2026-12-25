@@ -16,7 +16,7 @@ const here = "203.0.113.10"
 
 func setup(t *testing.T) (*Manager, *cloudflaretest.Server) {
 	t.Helper()
-	fake := cloudflaretest.New("t0ken", "begam.in", "example.com")
+	fake := cloudflaretest.New("t0ken", "home.example", "example.com")
 	srv := httptest.NewServer(fake)
 	t.Cleanup(srv.Close)
 	cf := cloudflare.New("t0ken")
@@ -27,27 +27,27 @@ func setup(t *testing.T) (*Manager, *cloudflaretest.Server) {
 func TestRecordsAreMadeKeptUpdatedAndRemoved(t *testing.T) {
 	ctx := context.Background()
 	m, fake := setup(t)
-	out, err := m.Ensure(ctx, "begamin", "api.lane.begam.in", manifest.DNSDirect, false)
+	out, err := m.Ensure(ctx, "almanac", "api.lane.home.example", manifest.DNSDirect, false)
 	if err != nil || out.Action != "made" {
 		t.Fatalf("%+v %v", out, err)
 	}
 	recs := fake.Records()
-	if len(recs) != 1 || recs[0].Content != here || recs[0].Proxied || recs[0].Comment != "bedrock: begamin on bedrock-lane" || recs[0].Type != "A" {
+	if len(recs) != 1 || recs[0].Content != here || recs[0].Proxied || recs[0].Comment != "bedrock: almanac on bedrock-lane" || recs[0].Type != "A" {
 		t.Fatalf("%+v", recs)
 	}
-	if out, _ := m.Ensure(ctx, "begamin", "api.lane.begam.in", manifest.DNSDirect, false); out.Action != "kept" {
+	if out, _ := m.Ensure(ctx, "almanac", "api.lane.home.example", manifest.DNSDirect, false); out.Action != "kept" {
 		t.Fatalf("second ensure: %+v", out)
 	}
-	if out, _ := m.Ensure(ctx, "begamin", "api.lane.begam.in", manifest.DNSProxied, false); out.Action != "updated" || !fake.Records()[0].Proxied {
+	if out, _ := m.Ensure(ctx, "almanac", "api.lane.home.example", manifest.DNSProxied, false); out.Action != "updated" || !fake.Records()[0].Proxied {
 		t.Fatalf("to proxied: %+v %+v", out, fake.Records())
 	}
 	// Someone's hand-made record for another host stays untouched.
-	fake.Seed(cloudflaretest.Record{Type: "A", Name: "www.begam.in", Content: "203.0.113.9"})
-	removed, _, err := m.Remove(ctx, "begamin", []string{"api.lane.begam.in", "www.begam.in"}, nil)
-	if err != nil || strings.Join(removed, ",") != "api.lane.begam.in" {
+	fake.Seed(cloudflaretest.Record{Type: "A", Name: "www.home.example", Content: "203.0.113.9"})
+	removed, _, err := m.Remove(ctx, "almanac", []string{"api.lane.home.example", "www.home.example"}, nil)
+	if err != nil || strings.Join(removed, ",") != "api.lane.home.example" {
 		t.Fatalf("removed %v %v", removed, err)
 	}
-	if recs := fake.Records(); len(recs) != 1 || recs[0].Name != "www.begam.in" {
+	if recs := fake.Records(); len(recs) != 1 || recs[0].Name != "www.home.example" {
 		t.Fatalf("left: %+v", recs)
 	}
 }
@@ -55,20 +55,20 @@ func TestRecordsAreMadeKeptUpdatedAndRemoved(t *testing.T) {
 func TestARecordElsewhereIsNeverTakenSilently(t *testing.T) {
 	ctx := context.Background()
 	m, fake := setup(t)
-	fake.Seed(cloudflaretest.Record{Type: "A", Name: "dragonwriter.begam.in", Content: "198.51.100.20", Comment: "bedrock: dragon-writer on braintreelabs"})
-	_, err := m.Ensure(ctx, "dragon-writer", "dragonwriter.begam.in", manifest.DNSDirect, false)
-	if !errors.Is(err, ErrElsewhere) || !strings.Contains(err.Error(), "198.51.100.20 (dragon-writer on braintreelabs)") || !strings.Contains(err.Error(), "helios dns point dragonwriter.begam.in") {
+	fake.Seed(cloudflaretest.Record{Type: "A", Name: "storywriter.home.example", Content: "198.51.100.20", Comment: "bedrock: story-writer on second-host"})
+	_, err := m.Ensure(ctx, "story-writer", "storywriter.home.example", manifest.DNSDirect, false)
+	if !errors.Is(err, ErrElsewhere) || !strings.Contains(err.Error(), "198.51.100.20 (story-writer on second-host)") || !strings.Contains(err.Error(), "helios dns point storywriter.home.example") {
 		t.Fatalf("%v", err)
 	}
 	// The other machine's record must not be removed by this machine.
-	if removed, _, _ := m.Remove(ctx, "dragon-writer", []string{"dragonwriter.begam.in"}, nil); len(removed) != 0 {
+	if removed, _, _ := m.Remove(ctx, "story-writer", []string{"storywriter.home.example"}, nil); len(removed) != 0 {
 		t.Fatal("removed another machine's record")
 	}
-	out, err := m.Ensure(ctx, "dragon-writer", "dragonwriter.begam.in", manifest.DNSDirect, true)
+	out, err := m.Ensure(ctx, "story-writer", "storywriter.home.example", manifest.DNSDirect, true)
 	if err != nil || out.Action != "updated" {
 		t.Fatalf("point: %+v %v", out, err)
 	}
-	if r := fake.Records()[0]; r.Content != here || r.Comment != "bedrock: dragon-writer on bedrock-lane" {
+	if r := fake.Records()[0]; r.Content != here || r.Comment != "bedrock: story-writer on bedrock-lane" {
 		t.Fatalf("%+v", r)
 	}
 }
@@ -76,11 +76,11 @@ func TestARecordElsewhereIsNeverTakenSilently(t *testing.T) {
 func TestACNAMEBlocksUntilPointed(t *testing.T) {
 	ctx := context.Background()
 	m, fake := setup(t)
-	fake.Seed(cloudflaretest.Record{Type: "CNAME", Name: "go.begam.in", Content: "old.example.net"})
-	if _, err := m.Ensure(ctx, "begamin", "go.begam.in", manifest.DNSDirect, false); err == nil || !strings.Contains(err.Error(), "CNAME") {
+	fake.Seed(cloudflaretest.Record{Type: "CNAME", Name: "go.home.example", Content: "old.example.net"})
+	if _, err := m.Ensure(ctx, "almanac", "go.home.example", manifest.DNSDirect, false); err == nil || !strings.Contains(err.Error(), "CNAME") {
 		t.Fatalf("%v", err)
 	}
-	if out, err := m.Ensure(ctx, "begamin", "go.begam.in", manifest.DNSDirect, true); err != nil || out.Action != "made" {
+	if out, err := m.Ensure(ctx, "almanac", "go.home.example", manifest.DNSDirect, true); err != nil || out.Action != "made" {
 		t.Fatalf("%+v %v", out, err)
 	}
 	if recs := fake.Records(); len(recs) != 1 || recs[0].Type != "A" {
@@ -91,17 +91,17 @@ func TestACNAMEBlocksUntilPointed(t *testing.T) {
 func TestLookAndAudit(t *testing.T) {
 	ctx := context.Background()
 	m, fake := setup(t)
-	if _, err := m.Ensure(ctx, "begamin", "api.lane.begam.in", manifest.DNSDirect, false); err != nil {
+	if _, err := m.Ensure(ctx, "almanac", "api.lane.home.example", manifest.DNSDirect, false); err != nil {
 		t.Fatal(err)
 	}
-	fake.Seed(cloudflaretest.Record{Type: "A", Name: "*.lane.begam.in", Content: here})
-	fake.Seed(cloudflaretest.Record{Type: "A", Name: "begam.in", Content: here})
-	fake.Seed(cloudflaretest.Record{Type: "A", Name: "old.lane.begam.in", Content: here, Comment: "bedrock: gone on bedrock-lane"})
-	fake.Seed(cloudflaretest.Record{Type: "A", Name: "hello.lane.begam.in", Content: "198.51.100.7"})
+	fake.Seed(cloudflaretest.Record{Type: "A", Name: "*.lane.home.example", Content: here})
+	fake.Seed(cloudflaretest.Record{Type: "A", Name: "home.example", Content: here})
+	fake.Seed(cloudflaretest.Record{Type: "A", Name: "old.lane.home.example", Content: here, Comment: "bedrock: gone on bedrock-lane"})
+	fake.Seed(cloudflaretest.Record{Type: "A", Name: "hello.lane.home.example", Content: "198.51.100.7"})
 	routes := []Route{
-		{App: "begamin", Host: "api.lane.begam.in", Mode: manifest.DNSDirect},
-		{App: "hello", Host: "hello.lane.begam.in"},
-		{App: "site", Host: "site.lane.begam.in"},
+		{App: "almanac", Host: "api.lane.home.example", Mode: manifest.DNSDirect},
+		{App: "hello", Host: "hello.lane.home.example"},
+		{App: "site", Host: "site.lane.home.example"},
 		{App: "shop", Host: "shop.nowhere.test"},
 	}
 	statuses, err := m.Look(ctx, routes)
@@ -112,7 +112,7 @@ func TestLookAndAudit(t *testing.T) {
 	for _, s := range statuses {
 		verdicts[s.Host] = s.Verdict
 	}
-	if verdicts["api.lane.begam.in"] != "ok" || verdicts["hello.lane.begam.in"] != "points elsewhere" || verdicts["site.lane.begam.in"] != "covered by *.lane.begam.in, which points here" || verdicts["shop.nowhere.test"] != "not in a zone this token sees" {
+	if verdicts["api.lane.home.example"] != "ok" || verdicts["hello.lane.home.example"] != "points elsewhere" || verdicts["site.lane.home.example"] != "covered by *.lane.home.example, which points here" || verdicts["shop.nowhere.test"] != "not in a zone this token sees" {
 		t.Fatalf("%v", verdicts)
 	}
 	findings, err := m.Audit(ctx, routes)
@@ -123,22 +123,22 @@ func TestLookAndAudit(t *testing.T) {
 	for _, f := range findings {
 		lines = append(lines, f.Host+": "+f.What)
 		// Only a record pointing here with no route is one to drop.
-		if want := f.Host == "begam.in" || f.Host == "old.lane.begam.in"; f.Droppable != want {
+		if want := f.Host == "home.example" || f.Host == "old.lane.home.example"; f.Droppable != want {
 			t.Errorf("%s droppable %v, want %v", f.Host, f.Droppable, want)
 		}
 	}
 	joined := strings.Join(lines, "\n")
 	for _, want := range []string{
-		"begam.in: points at this machine without a route: nothing answers for it",
-		"old.lane.begam.in: made by helios for gone on bedrock-lane, which no longer routes it",
-		"hello.lane.begam.in: routed by hello here but points at 198.51.100.7",
+		"home.example: points at this machine without a route: nothing answers for it",
+		"old.lane.home.example: made by helios for gone on bedrock-lane, which no longer routes it",
+		"hello.lane.home.example: routed by hello here but points at 198.51.100.7",
 		"shop.nowhere.test: routed by shop but in no zone this token sees",
 	} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("audit lacks %q:\n%s", want, joined)
 		}
 	}
-	for _, not := range []string{"*.lane.begam.in", "api.lane.begam.in:", "site.lane.begam.in"} {
+	for _, not := range []string{"*.lane.home.example", "api.lane.home.example:", "site.lane.home.example"} {
 		if strings.Contains(joined, not) {
 			t.Errorf("audit shouldn't mention %q:\n%s", not, joined)
 		}
@@ -146,8 +146,8 @@ func TestLookAndAudit(t *testing.T) {
 }
 
 func TestDepthBelowTheZone(t *testing.T) {
-	for host, want := range map[string]int{"api.begam.in": 1, "api.lane.begam.in": 2, "begam.in": 0} {
-		if got := (Outcome{Host: host, Zone: "begam.in"}).Depth(); got != want {
+	for host, want := range map[string]int{"api.home.example": 1, "api.lane.home.example": 2, "home.example": 0} {
+		if got := (Outcome{Host: host, Zone: "home.example"}).Depth(); got != want {
 			t.Errorf("%s: depth %d, want %d", host, got, want)
 		}
 	}
@@ -157,8 +157,8 @@ func TestARecordPointedElsewhereByHandStaysWhenTheAppLeaves(t *testing.T) {
 	ctx := context.Background()
 	m, fake := setup(t)
 	// helios's own comment is still on it, but someone moved it since.
-	fake.Seed(cloudflaretest.Record{Type: "A", Name: "site.begam.in", Content: "203.0.113.9", Comment: "bedrock: site on bedrock-lane"})
-	removed, _, err := m.Remove(ctx, "site", []string{"site.begam.in"}, nil)
+	fake.Seed(cloudflaretest.Record{Type: "A", Name: "site.home.example", Content: "203.0.113.9", Comment: "bedrock: site on bedrock-lane"})
+	removed, _, err := m.Remove(ctx, "site", []string{"site.home.example"}, nil)
 	if err != nil || len(removed) != 0 {
 		t.Fatalf("removed %v %v", removed, err)
 	}
@@ -170,12 +170,12 @@ func TestARecordPointedElsewhereByHandStaysWhenTheAppLeaves(t *testing.T) {
 func TestPointingSaysWhatItTookOutOfTheWay(t *testing.T) {
 	ctx := context.Background()
 	m, fake := setup(t)
-	fake.Seed(cloudflaretest.Record{Type: "CNAME", Name: "www.begam.in", Content: "begam.in"})
-	out, err := m.Ensure(ctx, "site", "www.begam.in", manifest.DNSDirect, true)
-	if err != nil || out.Action != "made" || strings.Join(out.Removed, ",") != "CNAME begam.in" {
+	fake.Seed(cloudflaretest.Record{Type: "CNAME", Name: "www.home.example", Content: "home.example"})
+	out, err := m.Ensure(ctx, "site", "www.home.example", manifest.DNSDirect, true)
+	if err != nil || out.Action != "made" || strings.Join(out.Removed, ",") != "CNAME home.example" {
 		t.Fatalf("%+v %v", out, err)
 	}
-	if !strings.Contains(out.String(), "removed CNAME begam.in") {
+	if !strings.Contains(out.String(), "removed CNAME home.example") {
 		t.Fatalf("the outcome doesn't say: %s", out)
 	}
 }
@@ -183,34 +183,34 @@ func TestPointingSaysWhatItTookOutOfTheWay(t *testing.T) {
 func TestADropTakesOnlyRecordsThatPointHereAtExactlyThatName(t *testing.T) {
 	ctx := context.Background()
 	m, fake := setup(t)
-	fake.Seed(cloudflaretest.Record{Type: "A", Name: "loom.begam.in", Content: here, Comment: "bedrock: loom on bedrock-lane"})
-	fake.Seed(cloudflaretest.Record{Type: "AAAA", Name: "loom.begam.in", Content: "2001:db8::1"})
-	fake.Seed(cloudflaretest.Record{Type: "TXT", Name: "loom.begam.in", Content: "v=spf1 -all"})
-	fake.Seed(cloudflaretest.Record{Type: "A", Name: "*.begam.in", Content: here})
-	fake.Seed(cloudflaretest.Record{Type: "A", Name: "mixed.begam.in", Content: here})
-	fake.Seed(cloudflaretest.Record{Type: "A", Name: "mixed.begam.in", Content: "198.51.100.20"})
+	fake.Seed(cloudflaretest.Record{Type: "A", Name: "loom.home.example", Content: here, Comment: "bedrock: loom on bedrock-lane"})
+	fake.Seed(cloudflaretest.Record{Type: "AAAA", Name: "loom.home.example", Content: "2001:db8::1"})
+	fake.Seed(cloudflaretest.Record{Type: "TXT", Name: "loom.home.example", Content: "v=spf1 -all"})
+	fake.Seed(cloudflaretest.Record{Type: "A", Name: "*.home.example", Content: here})
+	fake.Seed(cloudflaretest.Record{Type: "A", Name: "mixed.home.example", Content: here})
+	fake.Seed(cloudflaretest.Record{Type: "A", Name: "mixed.home.example", Content: "198.51.100.20"})
 	// helios's comment naming this machine, but pointed elsewhere since:
 	// where it points decides, not what it says.
-	fake.Seed(cloudflaretest.Record{Type: "A", Name: "moved.begam.in", Content: "198.51.100.20", Comment: "bedrock: moved on bedrock-lane"})
-	fake.Seed(cloudflaretest.Record{Type: "CNAME", Name: "www.begam.in", Content: "begam.in"})
+	fake.Seed(cloudflaretest.Record{Type: "A", Name: "moved.home.example", Content: "198.51.100.20", Comment: "bedrock: moved on bedrock-lane"})
+	fake.Seed(cloudflaretest.Record{Type: "CNAME", Name: "www.home.example", Content: "home.example"})
 
 	for host, want := range map[string]string{
-		"mixed.begam.in":    "names 198.51.100.20, not this machine",
-		"moved.begam.in":    "names 198.51.100.20, not this machine",
-		"www.begam.in":      "is a CNAME to begam.in",
-		"nothing.begam.in":  "has no A or AAAA record",
-		"shop.nowhere.test": "no zone",
+		"mixed.home.example":   "names 198.51.100.20, not this machine",
+		"moved.home.example":   "names 198.51.100.20, not this machine",
+		"www.home.example":     "is a CNAME to home.example",
+		"nothing.home.example": "has no A or AAAA record",
+		"shop.nowhere.test":    "no zone",
 	} {
 		if _, err := m.Droppable(ctx, host, nil); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: %v, want %q", host, err, want)
 		}
 	}
 
-	d, err := m.Droppable(ctx, "loom.begam.in", nil)
+	d, err := m.Droppable(ctx, "loom.home.example", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if d.String() != "A 203.0.113.10 (bedrock: loom on bedrock-lane), AAAA 2001:db8::1" || d.Zone != "begam.in" {
+	if d.String() != "A 203.0.113.10 (bedrock: loom on bedrock-lane), AAAA 2001:db8::1" || d.Zone != "home.example" {
 		t.Fatalf("%+v: %s", d, d)
 	}
 	dropped, err := m.DropRecords(ctx, d)
@@ -225,12 +225,12 @@ func TestADropTakesOnlyRecordsThatPointHereAtExactlyThatName(t *testing.T) {
 	for _, r := range fake.Records() {
 		left = append(left, r.Type+" "+r.Name)
 	}
-	if got := strings.Join(left, ", "); got != "A *.begam.in, TXT loom.begam.in, A mixed.begam.in, A mixed.begam.in, A moved.begam.in, CNAME www.begam.in" {
+	if got := strings.Join(left, ", "); got != "A *.home.example, TXT loom.home.example, A mixed.home.example, A mixed.home.example, A moved.home.example, CNAME www.home.example" {
 		t.Fatalf("left: %s", got)
 	}
 
 	// The wildcard goes only by its own name.
-	d, err = m.Droppable(ctx, "*.begam.in", nil)
+	d, err = m.Droppable(ctx, "*.home.example", nil)
 	if err != nil || len(d.Records) != 1 {
 		t.Fatalf("%+v %v", d, err)
 	}
@@ -239,13 +239,13 @@ func TestADropTakesOnlyRecordsThatPointHereAtExactlyThatName(t *testing.T) {
 func TestADropStopsWhenTheRecordMovedSinceThePlan(t *testing.T) {
 	ctx := context.Background()
 	m, fake := setup(t)
-	seeded := fake.Seed(cloudflaretest.Record{Type: "A", Name: "loom.begam.in", Content: here})
-	d, err := m.Droppable(ctx, "loom.begam.in", nil)
+	seeded := fake.Seed(cloudflaretest.Record{Type: "A", Name: "loom.home.example", Content: here})
+	d, err := m.Droppable(ctx, "loom.home.example", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	// Pointed at the new machine between the plan and the apply.
-	if err := m.CF.Update(ctx, seeded.ZoneID, cloudflare.Record{ID: seeded.ID, Type: "A", Name: "loom.begam.in", Content: "198.51.100.20"}); err != nil {
+	if err := m.CF.Update(ctx, seeded.ZoneID, cloudflare.Record{ID: seeded.ID, Type: "A", Name: "loom.home.example", Content: "198.51.100.20"}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := m.DropRecords(ctx, d); err == nil || !strings.Contains(err.Error(), "changed since the plan") {

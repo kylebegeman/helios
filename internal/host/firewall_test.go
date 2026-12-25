@@ -31,7 +31,7 @@ func cloudflareRegistry(m *fakeMachine, s Setup) kernel.Registry {
 }
 
 func cloudflareProfile() Profile {
-	return Profile{Hostname: "personal-vps", SwapGiB: 4, WebFrom: WebFromCloudflare}
+	return Profile{Hostname: "first-host", SwapGiB: 4, WebFrom: WebFromCloudflare}
 }
 
 const statusOpen = `Status: active
@@ -266,12 +266,12 @@ func TestSetupOpensTheWebAgainAndForgetsCloudflaresRules(t *testing.T) {
 	allowEverything(m)
 	m.answers["ufw status"] = statusOpen
 	m.answers["ufw status numbered"] = statusOpen
-	_, notes := planSteps(t, m, Profile{Hostname: "personal-vps", SwapGiB: 4})
+	_, notes := planSteps(t, m, Profile{Hostname: "first-host", SwapGiB: 4})
 	if notes["firewall"] != "the web is open only to Cloudflare" {
 		t.Fatalf("note %q", notes["firewall"])
 	}
 	engine := kernel.New(openStore(t), registryWith(m), "test")
-	if receipt, err := engine.Run(context.Background(), SetupKind, profileJSON(t, Profile{Hostname: "personal-vps", SwapGiB: 4}), func(kernel.Event) {}); err != nil || receipt.Status != state.Succeeded {
+	if receipt, err := engine.Run(context.Background(), SetupKind, profileJSON(t, Profile{Hostname: "first-host", SwapGiB: 4}), func(kernel.Event) {}); err != nil || receipt.Status != state.Succeeded {
 		t.Fatalf("%v %+v", err, receipt)
 	}
 	var deleted []string
@@ -291,12 +291,12 @@ func TestOpeningTheWebAgainTakesTheGuardAway(t *testing.T) {
 	m.write(webGuardScriptPath, webGuardScript(testRanges.All(), edgePorts))
 	m.write(webGuardUnitPath, webGuardUnit)
 	m.answers["iptables -S BEDROCK-WEB"] = "-N BEDROCK-WEB\n-A BEDROCK-WEB -j DROP\n"
-	_, notes := planSteps(t, m, Profile{Hostname: "personal-vps", SwapGiB: 4})
+	_, notes := planSteps(t, m, Profile{Hostname: "first-host", SwapGiB: 4})
 	if notes["firewall"] != "the web is open only to Cloudflare" {
 		t.Fatalf("note %q", notes["firewall"])
 	}
 	engine := kernel.New(openStore(t), registryWith(m), "test")
-	if receipt, err := engine.Run(context.Background(), SetupKind, profileJSON(t, Profile{Hostname: "personal-vps", SwapGiB: 4}), func(kernel.Event) {}); err != nil || receipt.Status != state.Succeeded {
+	if receipt, err := engine.Run(context.Background(), SetupKind, profileJSON(t, Profile{Hostname: "first-host", SwapGiB: 4}), func(kernel.Event) {}); err != nil || receipt.Status != state.Succeeded {
 		t.Fatalf("%v %+v", err, receipt)
 	}
 	cmds := m.commands()
@@ -392,7 +392,7 @@ func TestEveryMachineKeepsCloudflaresRangesWithoutDependingOnThem(t *testing.T) 
 	m := freshUbuntu(t)
 	allowEverything(m)
 	engine := kernel.New(openStore(t), registryWith(m), "test")
-	receipt, err := engine.Run(context.Background(), SetupKind, profileJSON(t, Profile{Hostname: "personal-vps"}), func(kernel.Event) {})
+	receipt, err := engine.Run(context.Background(), SetupKind, profileJSON(t, Profile{Hostname: "first-host"}), func(kernel.Event) {})
 	if err != nil || receipt.Status != state.Succeeded {
 		t.Fatalf("%v %+v", err, receipt)
 	}
@@ -404,7 +404,7 @@ func TestEveryMachineKeepsCloudflaresRangesWithoutDependingOnThem(t *testing.T) 
 	allowEverything(m)
 	down := Setup{CloudflareRanges: rangesFrom(cloudflare.Ranges{}, errors.New("no route to host"))}
 	engine = kernel.New(openStore(t), cloudflareRegistry(m, down), "test")
-	receipt, err = engine.Run(context.Background(), SetupKind, profileJSON(t, Profile{Hostname: "personal-vps"}), func(kernel.Event) {})
+	receipt, err = engine.Run(context.Background(), SetupKind, profileJSON(t, Profile{Hostname: "first-host"}), func(kernel.Event) {})
 	if err != nil || receipt.Status != state.Succeeded {
 		t.Fatalf("a list that cannot be read must not stop setup: %v %+v", err, receipt)
 	}

@@ -30,7 +30,7 @@ func withStdin(t *testing.T, text string, stateDir string, args ...string) (stri
 
 func TestIntegrationsAreSetFromStdinAndListedWithoutValues(t *testing.T) {
 	stateDir := t.TempDir()
-	out, errOut, code := withStdin(t, "smtp_host=127.0.0.1\nsmtp_port=1025\nfrom=bedrock@lane\nto=kyle@lane\n", stateDir, "integration", "set", "email")
+	out, errOut, code := withStdin(t, "smtp_host=127.0.0.1\nsmtp_port=1025\nfrom=bedrock@lane\nto=owner@lane\n", stateDir, "integration", "set", "email")
 	if code != 0 || !strings.Contains(out, "email set") {
 		t.Fatalf("code %d, out %q, err %q", code, out, errOut)
 	}
@@ -75,23 +75,23 @@ func TestIntegrationsAreSetFromStdinAndListedWithoutValues(t *testing.T) {
 
 func TestWatchesAreKept(t *testing.T) {
 	stateDir := t.TempDir()
-	_, errOut, code := run(t, stateDir, "watch", "add", "core.begam.in")
+	_, errOut, code := run(t, stateDir, "watch", "add", "core.home.example")
 	if code != 1 || !strings.Contains(errOut, "must start with https://") {
 		t.Fatalf("code %d, err %q", code, errOut)
 	}
-	out, _, code := run(t, stateDir, "watch", "add", "https://core.begam.in/healthz")
-	if code != 0 || !strings.Contains(out, "watching https://core.begam.in/healthz") {
+	out, _, code := run(t, stateDir, "watch", "add", "https://core.home.example/healthz")
+	if code != 0 || !strings.Contains(out, "watching https://core.home.example/healthz") {
 		t.Fatalf("code %d, out %q", code, out)
 	}
 	out, _, _ = run(t, stateDir, "watch")
-	if !strings.Contains(out, "https://core.begam.in/healthz (since ") {
+	if !strings.Contains(out, "https://core.home.example/healthz (since ") {
 		t.Fatalf("list: %q", out)
 	}
-	out, _, code = run(t, stateDir, "watch", "remove", "https://core.begam.in/healthz")
+	out, _, code = run(t, stateDir, "watch", "remove", "https://core.home.example/healthz")
 	if code != 0 || !strings.Contains(out, "no longer watching") {
 		t.Fatalf("code %d, out %q", code, out)
 	}
-	_, errOut, code = run(t, stateDir, "watch", "remove", "https://core.begam.in/healthz")
+	_, errOut, code = run(t, stateDir, "watch", "remove", "https://core.home.example/healthz")
 	if code != 1 || !strings.Contains(errOut, "wasn't being watched") {
 		t.Fatalf("code %d, err %q", code, errOut)
 	}

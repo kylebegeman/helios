@@ -18,7 +18,7 @@ type Route struct {
 	// Path is a normalized prefix ending in "/"; "/" is the catch-all.
 	Path string
 	// Dial is the upstream as Caddy reaches it on the edge network, such as
-	// bedrock-kylebegeman-site-3f2a9c:8080, or a Unix socket (unix//path)
+	// bedrock-portfolio-site-3f2a9c:8080, or a Unix socket (unix//path)
 	// for helios's own endpoints.
 	Dial string
 	// Guard, when set, is asked about every request before the upstream

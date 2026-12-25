@@ -8,9 +8,9 @@ output and Python caches), OS, architecture, selected results, transcripts
 and failure diagnostics.
 A preflight failure is **blocked**, never a passing proof.
 
-The historical Hostinger machine became production. `hostinger.env` is no
+The lane's first machine became production, and its settings file is no
 longer read by proofs or reset. `BEDROCK_LANE_DESTROY` cannot override a
-safety refusal. No command here buys a VPS or contacts that historical target.
+safety refusal. No command here buys a VPS or contacts that machine.
 
 ## Local Linux VM
 
@@ -93,7 +93,7 @@ prerequisite.
 ## Existing dedicated SSH machine
 
 A disposable VPS or independently provisioned VM works without any provider
-API or Hostinger CLI. Copy [ssh.env.example](ssh.env.example) outside the
+API or CLI. Copy [ssh.env.example](ssh.env.example) outside the
 repo and supply the address, SSH key and independently verified/pinned host
 key file. Set `LANE_DISPOSABLE=true` and generate a new identity:
 
@@ -148,9 +148,9 @@ locally created QEMU machine.
 | `m1` | Daemon killed during a journaled operation; systemd restarts and resumes it | Fresh root SSH Linux/systemd machine |
 | `m2` | Host setup, doctor, reconcile, maintenance reboot, failed/good upgrade | Ubuntu/Debian and package downloads; runs independently of `m1` |
 | `m3` | Static/web deploys, certificates, revisions, rollback, failed check, DNS diagnosis | `m2`; public wildcard DNS to target, ports 80/443 reachable |
-| `m4` | Revision-pinned secrets, cron, one-offs, restore private-shaped apps | `m3`; `--staging`, `LANE_SITE_URL`, expected `LANE_DW_CHAPTERS` |
+| `m4` | Revision-pinned secrets, cron, one-offs, restore private-shaped apps | `m3`; `--staging`, `LANE_SITE_URL`, expected `LANE_STORY_CHAPTERS` |
 | `m5` | Backups, drills, restoration, email outage signals | `m4`'s apps and expected chapter count |
-| `m6` | Git push, app isolation, DNS stand-in, webhook, remote deploy | `m5`'s apps; explicit `LANE_BEGAMIN_REPO`, `LANE_SITE_URL` |
+| `m6` | Git push, app isolation, DNS stand-in, webhook, remote deploy | `m5`'s apps; explicit `LANE_ALMANAC_REPO`, `LANE_SITE_URL` |
 | `signed` | The daemon on its own and reconcile on its own, each from a stock 755 root:root `/etc/bedrock`, make it 715 root:bedrock, so the push user passes through to the signing policy without listing it; a signed pushed tip deploys and names its signer; unsigned, unknown-key, GPG and other-namespace tips and uploaded trees are refused with nothing built; an app without the policy deploys as before; the gitdeploy signing and webhook tests on the guest's git and OpenSSH | `m2`; no public DNS |
 | `originpull` | Required origin pull refused until a CA is trusted; the minted leaf is a year's client certificate in a new file; optional checks a presented certificate and logs its name; required takes only the minted leaf, redirects port 80 and answers a mismatched name with 421; a `dns: direct` host beside it unchanged; `forget` keeps a required host's last CA; rotation without a gap; the edge restored without `origin_pull` | `m2`; no public DNS |
 | `peer` | The daemon's peer listener on loopback answers only a registered key, with 401 and `Helios-Peer` otherwise, serves the summary with every field, takes a pushed view with 204 and serves none of the daemon's API; a Mac-style observer in a second state directory reads it and pushes its view, and finds its summary refused with the daemon stopped; `peer ls` shows names and public URLs only; neither the journal nor `helios alerts --json` names the port or the listen address | `m2`; no public DNS |
@@ -175,8 +175,8 @@ lane/prove.sh --config /absolute/path/to/lane.env --setup storage m7
 lane/setup-fixtures.sh storage email    # requires LANE_CONFIG when not the local VM
 ```
 
-`m4` staging contains `src/begamin`, `src/dragon-writer`, and `archives/` with
-`begamin-data.tar.gz`, exactly one `dragon_writer_*.dump` and exactly one
+`m4` staging contains `src/almanac`, `src/story-writer`, and `archives/` with
+`almanac-data.tar.gz`, exactly one `story_writer_*.dump` and exactly one
 `uploads_*.tar.gz`. Use sanitized, dedicated fixture data and sources without
 `.env` files. These historical private-shaped proofs are optional and their
 absence is reported distinctly; ordinary local checks and `m1` do not need

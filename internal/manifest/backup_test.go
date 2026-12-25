@@ -5,14 +5,14 @@ import (
 	"testing"
 )
 
-const withDataApp = `app: dragon-writer
+const withDataApp = `app: story-writer
 workloads:
   web:
     kind: web
     image: local/dw:1
     port: 3000
     routes:
-      - host: dragonwriter.begam.in
+      - host: storywriter.home.example
 data:
   postgres:
     version: "16"
@@ -77,7 +77,7 @@ workloads:
 backup:
   schedule: "0 3 * * *"
 `, "keeps no data"},
-		{strings.Replace(withDataApp, "app: dragon-writer", "app: helios", 1), "a name helios uses for itself"},
+		{strings.Replace(withDataApp, "app: story-writer", "app: helios", 1), "a name helios uses for itself"},
 	}
 	for _, c := range cases {
 		_, err := Parse([]byte(c.yaml))

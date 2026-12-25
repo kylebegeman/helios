@@ -20,27 +20,27 @@ import (
 
 const scrape1 = `# HELP caddy_http_requests_total Counter of HTTP(S) requests made.
 # TYPE caddy_http_requests_total counter
-caddy_http_requests_total{handler="subroute",host="hello.lane.begam.in",server="helios"} 10
-caddy_http_request_duration_seconds_count{code="200",handler="subroute",host="hello.lane.begam.in",method="GET",server="helios"} 8
-caddy_http_request_duration_seconds_count{code="502",handler="subroute",host="hello.lane.begam.in",method="GET",server="helios"} 2
-caddy_http_request_duration_seconds_sum{code="200",handler="subroute",host="hello.lane.begam.in",method="GET",server="helios"} 0.4
-caddy_http_request_duration_seconds_bucket{code="200",handler="subroute",host="hello.lane.begam.in",method="GET",server="helios",le="0.05"} 6
-caddy_http_request_duration_seconds_bucket{code="200",handler="subroute",host="hello.lane.begam.in",method="GET",server="helios",le="0.25"} 8
-caddy_http_request_duration_seconds_bucket{code="200",handler="subroute",host="hello.lane.begam.in",method="GET",server="helios",le="+Inf"} 8
-caddy_http_response_size_bytes_sum{code="200",handler="subroute",host="hello.lane.begam.in",method="GET",server="helios"} 800
+caddy_http_requests_total{handler="subroute",host="hello.lane.home.example",server="helios"} 10
+caddy_http_request_duration_seconds_count{code="200",handler="subroute",host="hello.lane.home.example",method="GET",server="helios"} 8
+caddy_http_request_duration_seconds_count{code="502",handler="subroute",host="hello.lane.home.example",method="GET",server="helios"} 2
+caddy_http_request_duration_seconds_sum{code="200",handler="subroute",host="hello.lane.home.example",method="GET",server="helios"} 0.4
+caddy_http_request_duration_seconds_bucket{code="200",handler="subroute",host="hello.lane.home.example",method="GET",server="helios",le="0.05"} 6
+caddy_http_request_duration_seconds_bucket{code="200",handler="subroute",host="hello.lane.home.example",method="GET",server="helios",le="0.25"} 8
+caddy_http_request_duration_seconds_bucket{code="200",handler="subroute",host="hello.lane.home.example",method="GET",server="helios",le="+Inf"} 8
+caddy_http_response_size_bytes_sum{code="200",handler="subroute",host="hello.lane.home.example",method="GET",server="helios"} 800
 caddy_http_requests_total{handler="subroute",host="nobody.example",server="helios"} 99
-caddy_http_requests_total{handler="reverse_proxy",host="hello.lane.begam.in",server="helios"} 1000
+caddy_http_requests_total{handler="reverse_proxy",host="hello.lane.home.example",server="helios"} 1000
 `
 
-const scrape2 = `caddy_http_requests_total{handler="subroute",host="hello.lane.begam.in",server="helios"} 25
-caddy_http_request_duration_seconds_count{code="200",handler="subroute",host="hello.lane.begam.in",method="GET",server="helios"} 22
-caddy_http_request_duration_seconds_count{code="502",handler="subroute",host="hello.lane.begam.in",method="GET",server="helios"} 3
-caddy_http_request_duration_seconds_count{code="503",handler="subroute",host="hello.lane.begam.in",method="POST",server="helios"} 2
-caddy_http_request_duration_seconds_sum{code="200",handler="subroute",host="hello.lane.begam.in",method="GET",server="helios"} 1.9
-caddy_http_request_duration_seconds_bucket{code="200",handler="subroute",host="hello.lane.begam.in",method="GET",server="helios",le="0.05"} 16
-caddy_http_request_duration_seconds_bucket{code="200",handler="subroute",host="hello.lane.begam.in",method="GET",server="helios",le="0.25"} 22
-caddy_http_request_duration_seconds_bucket{code="200",handler="subroute",host="hello.lane.begam.in",method="GET",server="helios",le="+Inf"} 22
-caddy_http_response_size_bytes_sum{code="200",handler="subroute",host="hello.lane.begam.in",method="GET",server="helios"} 2000
+const scrape2 = `caddy_http_requests_total{handler="subroute",host="hello.lane.home.example",server="helios"} 25
+caddy_http_request_duration_seconds_count{code="200",handler="subroute",host="hello.lane.home.example",method="GET",server="helios"} 22
+caddy_http_request_duration_seconds_count{code="502",handler="subroute",host="hello.lane.home.example",method="GET",server="helios"} 3
+caddy_http_request_duration_seconds_count{code="503",handler="subroute",host="hello.lane.home.example",method="POST",server="helios"} 2
+caddy_http_request_duration_seconds_sum{code="200",handler="subroute",host="hello.lane.home.example",method="GET",server="helios"} 1.9
+caddy_http_request_duration_seconds_bucket{code="200",handler="subroute",host="hello.lane.home.example",method="GET",server="helios",le="0.05"} 16
+caddy_http_request_duration_seconds_bucket{code="200",handler="subroute",host="hello.lane.home.example",method="GET",server="helios",le="0.25"} 22
+caddy_http_request_duration_seconds_bucket{code="200",handler="subroute",host="hello.lane.home.example",method="GET",server="helios",le="+Inf"} 22
+caddy_http_response_size_bytes_sum{code="200",handler="subroute",host="hello.lane.home.example",method="GET",server="helios"} 2000
 `
 
 func TestParsesPrometheusText(t *testing.T) {
@@ -49,7 +49,7 @@ func TestParsesPrometheusText(t *testing.T) {
 		t.Fatalf("parsed %d series", len(series))
 	}
 	first := series[0]
-	if first.Name != "caddy_http_requests_total" || first.Labels["host"] != "hello.lane.begam.in" || first.Value != 10 {
+	if first.Name != "caddy_http_requests_total" || first.Labels["host"] != "hello.lane.home.example" || first.Value != 10 {
 		t.Fatalf("%+v", first)
 	}
 	if series[4].Labels["le"] != "0.05" || series[4].Value != 6 {
@@ -66,7 +66,7 @@ func TestTrafficRollsUpDeltasAfterPriming(t *testing.T) {
 	defer store.Close()
 	now := time.Date(2026, 9, 19, 16, 30, 0, 0, time.UTC)
 	s := &Sampler{Store: store, Log: func(string, ...any) {}}
-	hosts := map[string]string{"hello.lane.begam.in": "hello"}
+	hosts := map[string]string{"hello.lane.home.example": "hello"}
 	if err := s.traffic(ctx, now, ParseMetrics(scrape1), hosts); err != nil {
 		t.Fatal(err)
 	}

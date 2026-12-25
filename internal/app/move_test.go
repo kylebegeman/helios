@@ -13,12 +13,12 @@ import (
 // up separately read different buckets, so a target left to its own storage
 // finds nothing and reports an app with no data rather than a failed move.
 func TestCheckRefusesAHandoffThisMachineCannotRead(t *testing.T) {
-	h := &Handoff{App: "dragon-writer", HasData: true, Bucket: "kbquark-dragon-writer", Snapshot: "8406de91"}
-	err := h.Check("dragon-writer", &integration.Storage{BucketPrefix: "kbbedrock"})
+	h := &Handoff{App: "story-writer", HasData: true, Bucket: "fleetold-story-writer", Snapshot: "8406de91"}
+	err := h.Check("story-writer", &integration.Storage{BucketPrefix: "fleetnew"})
 	if err == nil {
 		t.Fatal("a bucket this machine cannot read must be refused")
 	}
-	for _, want := range []string{"kbquark-dragon-writer", "kbbedrock-dragon-writer", "same storage integration"} {
+	for _, want := range []string{"fleetold-story-writer", "fleetnew-story-writer", "same storage integration"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Fatalf("the error should say %q: %v", want, err)
 		}
@@ -26,8 +26,8 @@ func TestCheckRefusesAHandoffThisMachineCannotRead(t *testing.T) {
 }
 
 func TestCheckPassesWhenBothMachinesReadTheSameBucket(t *testing.T) {
-	h := &Handoff{App: "dragon-writer", HasData: true, Bucket: "kb-dragon-writer", Snapshot: "8406de91"}
-	if err := h.Check("dragon-writer", &integration.Storage{BucketPrefix: "kb"}); err != nil {
+	h := &Handoff{App: "story-writer", HasData: true, Bucket: "fleet-story-writer", Snapshot: "8406de91"}
+	if err := h.Check("story-writer", &integration.Storage{BucketPrefix: "fleet"}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -41,14 +41,14 @@ func TestAnAppWithNoDataMovesWithoutStorage(t *testing.T) {
 }
 
 func TestCheckRefusesTheWrongApp(t *testing.T) {
-	h := &Handoff{App: "dragon-writer", HasData: false}
-	if err := h.Check("begamin", nil); err == nil {
+	h := &Handoff{App: "story-writer", HasData: false}
+	if err := h.Check("almanac", nil); err == nil {
 		t.Fatal("a handoff for another app must be refused")
 	}
 }
 
 func TestCheckRefusesAnIncompleteHandoff(t *testing.T) {
-	st := &integration.Storage{BucketPrefix: "kb"}
+	st := &integration.Storage{BucketPrefix: "fleet"}
 	for name, h := range map[string]*Handoff{
 		"no app":      {HasData: false},
 		"no bucket":   {App: "a", HasData: true, Snapshot: "s"},
@@ -69,9 +69,9 @@ func TestCheckRefusesAnIncompleteHandoff(t *testing.T) {
 // rather than read as an empty one.
 func TestAHandoffSurvivesBeingWrittenAndRead(t *testing.T) {
 	h := &Handoff{
-		App: "dragon-writer", From: "personal-vps", Bucket: "kb-dragon-writer",
+		App: "story-writer", From: "first-host", Bucket: "fleet-story-writer",
 		Snapshot: "8406de91", HasData: true,
-		Hosts: []string{"dragonwriter.begam.in"}, Repo: "github.com/kylebegeman/dragon-writer",
+		Hosts: []string{"storywriter.home.example"}, Repo: "github.com/example/story-writer",
 		Revision: "20260921-012329",
 	}
 	var buf bytes.Buffer
