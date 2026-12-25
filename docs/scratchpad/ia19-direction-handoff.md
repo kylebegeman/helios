@@ -1,6 +1,6 @@
 # IA-19 direction handoff
 
-For the owner of `loom-platform/docs/direction.md`. Kyle routes this note;
+For the owner of the platform's direction document. Kyle routes this note;
 nothing in helios edits that file.
 
 ## What changed
@@ -15,26 +15,28 @@ peer's dead-man signals: stale backups, overdue restore drills and alert legs
 that have delivered nothing in 8 days.
 
 Peer watch can't cover everything down at once: when every server is down,
-none is left to page, and the Mac never sends. IA-02's UptimeRobot covers
-that case.
+none is left to page, and the Mac never sends. IA-02's outside uptime service
+covers that case.
 
 ## Replacement text
 
-Where `direction.md` describes the external heartbeat as open or planned,
-replace it with:
+Where the direction document describes the external heartbeat as open or
+planned, replace it with:
 
 > IA-19 is Slice 1's external heartbeat. Servers that run Helios watch each
 > other over the mesh, their edges and their public URLs, and one healthy
 > machine pages when another is down or its Helios has stopped. A Mac adds a
-> view and never pages. IA-02's UptimeRobot covers everything down at once.
+> view and never pages. IA-02's outside uptime service covers everything down
+> at once.
 
-Where it assigns "everything down" to IA-19, assign it to IA-02's UptimeRobot.
+Where it assigns "everything down" to IA-19, assign it to IA-02's outside
+uptime service.
 
 ## Where
 
-The design cites `docs/direction.md` lines 438, 935 and 943. Those lines were
-not checked: `loom-platform` is not part of this checkout. Confirm each one
-says what the replacement assumes before editing.
+The design cites lines 438, 935 and 943 of the direction document. Those
+lines were not checked: the document is not part of this checkout. Confirm
+each one says what the replacement assumes before editing.
 
 ## In helios
 

@@ -112,7 +112,7 @@ was contacted, and no public DNS, paid provider or deployment infrastructure
 was changed.
 
 Rollout evidence, release artifacts, downloaded copies, CI proof reports and
-upgrade receipts are retained outside the repository at:
-`/Users/kyle/Developer/lanes/bedrock/main/space/tmp/bedrock-release-20261011`.
-This is a verified disposable binary upgrade and state-preservation proof;
-the full product and two-host proof boundaries described above still apply.
+upgrade receipts are retained outside the repository in a private scratch
+folder. This is a verified disposable binary upgrade and state-preservation
+proof; the full product and two-host proof boundaries described above still
+apply.

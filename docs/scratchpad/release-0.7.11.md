@@ -32,11 +32,9 @@ All nine uploaded assets matched their local SHA-256 and GitHub metadata before
 publication. Release 0.7.11 is published under `kylebegeman/helios`.
 
 Both known live hosts upgraded through 0.7.10 to Helios 0.7.11 using exact reviewed
-plan digests and pinned AMD64 binaries. Successful receipts are
-`op-20261015-182619-xiw2k` (braintreelabs) and
-`op-20261015-182716-dprvr` (personal-vps). All 11 active apps report healthy;
-both edges are OK, and no alerts are open. Data/secret identities and Corbelo's
-production hold remain intact. The personal site and Packrat subsequently
-deployed their renamed manifests through their existing webhooks. See the
-[rollout record](../operations/helios-rename-plan.md) for consumer changes,
-verification evidence and supported compatibility identities.
+plan digests and pinned AMD64 binaries. Both have a successful receipt. All 11
+active apps report healthy; both edges are OK, and no alerts are open. Data/secret
+identities and the shop app's production hold remain intact. The personal site and
+Pantry subsequently deployed their renamed manifests through their existing
+webhooks. See the [rollout record](../operations/helios-rename-plan.md) for
+consumer changes, verification evidence and supported compatibility identities.

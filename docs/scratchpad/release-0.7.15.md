@@ -69,9 +69,9 @@ in 0.7.16.
 
 ## Rollout
 
-Pending. Kyle upgrades the hosts. personal-vps goes straight to the newest
-release before the Library drill at 06:10 UTC on 25 October 2026. Each host uses
-the published platform checksum and a fresh inspected plan:
+Pending. Kyle upgrades the hosts. The first host goes straight to the newest
+release before a data app's drill at 06:10 UTC on 25 October 2026. Each host
+uses the published platform checksum and a fresh inspected plan:
 
 ```sh
 helios upgrade --version 0.7.15 --sha256 <platform-checksum> --plan
@@ -87,7 +87,7 @@ and `/etc/bedrock/git` 750 root:bedrock. Then, per host:
 - remove IA-02's `helios-alert-canary.timer` and `.service` if they were
   installed, because the daemon now runs the weekly test
 - turn signed deploys on per app with `helios git signers add <name> <key>` and
-  `helios git require-signed <app>`, packrat first
+  `helios git require-signed <app>`, pantry first
 
 Correction (20 October 2026): the restarted 0.7.15 daemon makes only
 `/etc/bedrock/git` 750 root:bedrock, and leaves a stock 755 root:root

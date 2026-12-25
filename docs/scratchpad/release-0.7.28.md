@@ -33,7 +33,7 @@ starts every app's routes again, as a deploy's own load does.
 ## Upgrade
 
 0.7.27 to 0.7.28 crosses no lock-path boundary. On each live target,
-**personal-vps** and **braintreelabs**, capture
+**the first host** and **the second host**, capture
 `helios upgrade --version 0.7.28 --plan`, inspect it, then apply its exact
 `--digest`.
 

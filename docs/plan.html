@@ -88,7 +88,7 @@
   </header>
 
   <div class="delivered">
-    <p><strong>This plan is finished, and the ladder it stood on is gone.</strong> 0.7 shipped: both machines run Bedrock, Loom Core is deployed and enrolled, the personal sites are live, backups and alerts are on, and OVH runs braintreelabs.io.</p>
+    <p><strong>This plan is finished, and the ladder it stood on is gone.</strong> 0.7 shipped: both machines run Bedrock, Loom Core is deployed and enrolled, the personal sites are live, backups and alerts are on, and the second machine runs studio.example.</p>
     <p>The releases after it were planned as 0.8 wires Loom, 0.9 opens the launchpad, 1.0 keeps the promise. That ladder was abandoned on September 21, 2026. Bedrock stays on 0.7.x and ships one feature per patch release, for the reasons in the <a href="direction.html">direction</a>. The 0.8 and 0.9 contents were not delivered and were not cancelled; they went back to <a href="ideas.html">Ideas</a> to be picked on merit rather than by their place in a sequence.</p>
     <p>Everything below is kept as the record of how 0.7 was actually built. It is not a description of what happens next.</p>
   </div>
@@ -134,7 +134,7 @@
       <table>
         <thead><tr><th>Release</th><th>Goal</th><th>Items</th></tr></thead>
         <tbody>
-          <tr><td class="k">0.7</td><td>Run the personal machine. The personal sites and Loom on Bedrock, backups and alerts on, and OVH set up as the business machine running braintreelabs.io.</td><td class="items">20 21 22 23 24 25 26 27 28 29 33a 36 37 · 1 2 3 4 6 7 8 9 10 11 12 14 15 16 18 19</td></tr>
+          <tr><td class="k">0.7</td><td>Run the personal machine. The personal sites and Loom on Bedrock, backups and alerts on, and the second machine set up as the business machine running studio.example.</td><td class="items">20 21 22 23 24 25 26 27 28 29 33a 36 37 · 1 2 3 4 6 7 8 9 10 11 12 14 15 16 18 19</td></tr>
           <tr><td class="k">0.8</td><td><strong>Abandoned.</strong> Wire Loom. Enrollment, the fleet view, alerts as push, the Core's lifecycle from the app, agent approvals, Loom sign-in for routes.</td><td class="items">32 33b 34 35</td></tr>
           <tr><td class="k">0.9</td><td><strong>Abandoned.</strong> Open the launchpad. Launch, previews, graduate.</td><td class="items">30 31</td></tr>
           <tr><td class="k">1.0</td><td><strong>Abandoned as a date.</strong> Stable manifest and API, upgrade guarantees, a security review, docs. Still the bar for 1.0 whenever it is called; no longer a release that work is aimed at.</td><td class="items"></td></tr>
@@ -152,7 +152,7 @@
       <div class="ms">
         <div class="ms-head"><span class="id">M0</span><h3>Repo and lane</h3><span class="chip">Small</span><span class="chip items">36</span></div>
         <dl>
-          <dt>Builds</dt><dd>The repo renamed to <code>bedrock</code>; the Python code archived on a branch <code>ophelia-0.6</code> and a tag; a Go scaffold with build, vet and test in CI; the test lane, which rents an hourly VM (or resets the Hostinger box), installs the binary and runs a smoke; the blueprint, ideas and this plan moved into <code>docs/</code>.</dd>
+          <dt>Builds</dt><dd>The repo renamed to <code>bedrock</code>; the Python code archived on a branch <code>ophelia-0.6</code> and a tag; a Go scaffold with build, vet and test in CI; the test lane, which rents an hourly VM (or resets the first machine), installs the binary and runs a smoke; the blueprint, ideas and this plan moved into <code>docs/</code>.</dd>
           <dt>Proof</dt><dd><code>bedrock version</code> runs on a fresh VM the lane created.</dd>
         </dl>
       </div>
@@ -177,7 +177,7 @@
         <div class="ms-head"><span class="id">M3</span><h3>First apps</h3><span class="chip">Large</span><span class="chip items">22 · 23 · 2 · 7 · 8 · 6</span></div>
         <dl>
           <dt>Builds</dt><dd>The manifest and its converter, static and web workloads, the Caddy edge, builds into the registry, certificate readiness, verify checks, readable names, the everyday commands, log and resource defaults, real rollback.</dd>
-          <dt>Live</dt><dd>kylebegeman.com and the Battered Baker (its image loaded from the Dropbox archive) on a test hostname.</dd>
+          <dt>Live</dt><dd>portfolio.example and the bakery demo (its image loaded from the archive) on a test hostname.</dd>
           <dt>Proof</dt><dd>Deploy, verify, roll back, each with a receipt; a wrong DNS record is reported in plain words.</dd>
         </dl>
       </div>
@@ -186,8 +186,8 @@
         <div class="ms-head"><span class="id">M4</span><h3>Data</h3><span class="chip">Large</span><span class="chip items">26 · 27 · 10 · 12</span></div>
         <dl>
           <dt>Builds</dt><dd>The secrets store, managed Postgres and object storage, cron and <code>run</code>, deploy from a backup.</dd>
-          <dt>Live</dt><dd>begamin with its data volume from the archive, and Dragon Writer on Postgres 16 restored from the July 5 backup, on test hostnames.</dd>
-          <dt>Proof</dt><dd>Olive's 24 chapters count; <code>bedrock run</code> executes a migration; a rollback restores the previous secrets version.</dd>
+          <dt>Live</dt><dd>almanac with its data volume from the archive, and Story Writer on Postgres 16 restored from the July 5 backup, on test hostnames.</dd>
+          <dt>Proof</dt><dd>Story Writer's 24 chapters count; <code>bedrock run</code> executes a migration; a rollback restores the previous secrets version.</dd>
         </dl>
       </div>
 
@@ -203,7 +203,7 @@
         <div class="ms-head"><span class="id">M6</span><h3>DNS, isolation, git</h3><span class="chip">Medium</span><span class="chip items">11 · 28 · 29</span></div>
         <dl>
           <dt>Builds</dt><dd>Cloudflare records from the manifest, isolation defaults and the exposure report, push-to-deploy.</dd>
-          <dt>Proof</dt><dd><code>git push bedrock main</code> deploys begamin; its record appears and disappears with the app; no app can reach another's network.</dd>
+          <dt>Proof</dt><dd><code>git push bedrock main</code> deploys almanac; its record appears and disappears with the app; no app can reach another's network.</dd>
         </dl>
       </div>
 
@@ -211,29 +211,29 @@
         <div class="ms-head"><span class="id">M7</span><h3>Loom Core and moving day</h3><span class="chip">Large</span><span class="chip items">33a · 37</span></div>
         <dl>
           <dt>Builds</dt><dd>One Loom manifest (Core, processor, Runner, data) replacing the four Ophelia manifests and the data-authority scripts; <code>loom core create</code> keeps its host-key pinning, DNS check and owner code and drives Bedrock for the rest; the moving-day tooling.</dd>
-          <dt>Proof</dt><dd>A Core created on the test bed passes CORE-02's verification and the Mac connects to it. Then moving day, below.</dd>
+          <dt>Proof</dt><dd>A Core created on the test bed passes Loom's own verification and the Mac connects to it. Then moving day, below.</dd>
         </dl>
       </div>
 
     </div>
-    <p class="muted">0.7 ships when the personal machine runs kylebegeman.com, begamin and Dragon Writer with Loom on Bedrock, backups and alerts on, and OVH is set up as the business machine with braintreelabs.io on it.</p>
+    <p class="muted">0.7 ships when the personal machine runs portfolio.example, almanac and Story Writer with Loom on Bedrock, backups and alerts on, and the second machine is set up as the business machine with studio.example on it.</p>
   </section>
 
   <section>
     <div class="eyebrow">Moving day</div>
     <h2>The sequence, and who does each step</h2>
     <ol class="steps">
-      <li><span class="who me">Claude</span>Before anything is wiped, clear the lane's DNS records: <code>bedrock dns audit</code>, then <code>bedrock remove</code> each lane app that still keeps one. begamin holds <code>api.lane.begam.in</code> and <code>go.lane.begam.in</code> in the real zone. <span class="who kyle">Kyle</span>Decide whether <code>*.lane.begam.in</code> stays.</li>
-      <li><span class="who kyle">Kyle</span>Reinstall the Hostinger box with Ubuntu 24.04 and the <code>bagel-box-deploy</code> key. <span class="who me">Claude</span>Run <code>bedrock host setup</code>, which installs the published 0.7.0 release after verifying its checksum.</li>
-      <li><span class="who me">Claude</span>Deploy the personal apps on test hostnames from their <code>bedrock-manifest</code> branches and the Dropbox archives: kylebegeman.com, begamin and Dragon Writer. Run a drill for each and check every page. Dragon Writer needs one <code>npm run db:migrate</code> after its restore, to record migrations 0018 to 0020 that reached the schema through <code>drizzle-kit push</code>; it applies nothing new.</li>
-      <li><span class="who kyle">Kyle</span>Switch the three sites' DNS records, one at a time. <span class="who me">Claude</span>Verify each, then stop the OVH copies. Nothing is deleted yet.</li>
-      <li><span class="who me">Claude</span>Create a Core on a test hostname with <code>--same-host-runner</code>, walk the first run, tear it down. The old Core on OVH stays live throughout. Then, in one sitting: take the old Core's final archive with its services stopped, to Dropbox, and stop it. <span class="who kyle">Kyle</span>Point <code>core.begam.in</code> at Hostinger. <span class="who me">Claude</span>Create the final Core at <code>core.begam.in</code>. <span class="who kyle">Kyle</span>Enroll the Mac with the owner code and your passkey. The hostname has to be final before the Mac enrolls, because device secrets are keyed to it. Loom is down for the few hours in between. That's the fresh start.</li>
-      <li><span class="who me">Claude</span>Take the final OVH archive. <span class="who kyle">Kyle</span>Reinstall OVH. <span class="who me">Claude</span>Run <code>bedrock host setup</code> as the business machine, then deploy braintreelabs.io there from its <code>bedrock-manifest</code> branch. Its zone is not on Cloudflare and its record still names the lapsed Spaceship VPS, so <span class="who kyle">Kyle</span>either moves the zone to Cloudflare, after which both routes become <code>dns: direct</code>, or repoints the A record at Spaceship by hand. Until 0.9, products deploy there with <code>bedrock deploy</code>.</li>
+      <li><span class="who me">Claude</span>Before anything is wiped, clear the lane's DNS records: <code>bedrock dns audit</code>, then <code>bedrock remove</code> each lane app that still keeps one. almanac holds <code>api.lane.home.example</code> and <code>go.lane.home.example</code> in the real zone. <span class="who kyle">Kyle</span>Decide whether <code>*.lane.home.example</code> stays.</li>
+      <li><span class="who kyle">Kyle</span>Reinstall the first machine with Ubuntu 24.04 and the deploy key. <span class="who me">Claude</span>Run <code>bedrock host setup</code>, which installs the published 0.7.0 release after verifying its checksum.</li>
+      <li><span class="who me">Claude</span>Deploy the personal apps on test hostnames from their <code>bedrock-manifest</code> branches and the archives: portfolio.example, almanac and Story Writer. Run a drill for each and check every page. Story Writer needs one <code>npm run db:migrate</code> after its restore, to record migrations 0018 to 0020 that reached the schema through <code>drizzle-kit push</code>; it applies nothing new.</li>
+      <li><span class="who kyle">Kyle</span>Switch the three sites' DNS records, one at a time. <span class="who me">Claude</span>Verify each, then stop the copies on the second machine. Nothing is deleted yet.</li>
+      <li><span class="who me">Claude</span>Create a Core on a test hostname with <code>--same-host-runner</code>, walk the first run, tear it down. The old Core on the second machine stays live throughout. Then, in one sitting: take the old Core's final archive with its services stopped, copy it off the machine, and stop the Core. <span class="who kyle">Kyle</span>Point <code>core.home.example</code> at the first machine. <span class="who me">Claude</span>Create the final Core at <code>core.home.example</code>. <span class="who kyle">Kyle</span>Enroll the Mac with the owner code and your passkey. The hostname has to be final before the Mac enrolls, because device secrets are keyed to it. Loom is down for the few hours in between. That's the fresh start.</li>
+      <li><span class="who me">Claude</span>Take the second machine's final archive. <span class="who kyle">Kyle</span>Reinstall the machine. <span class="who me">Claude</span>Run <code>bedrock host setup</code> as the business machine, then deploy studio.example there from its <code>bedrock-manifest</code> branch. Its zone is not on Cloudflare and its record still names a lapsed VPS, so <span class="who kyle">Kyle</span>either moves the zone to Cloudflare, after which both routes become <code>dns: direct</code>, or repoints the A record by hand where the zone is now. Until 0.9, products deploy there with <code>bedrock deploy</code>.</li>
       <li><span class="who kyle">Kyle</span>Delete the read-only Backblaze key.</li>
     </ol>
     <p class="muted"><strong>The Runner shares the Core's machine.</strong> Two machines with roles, and no spare, so <code>loom core create</code> runs with <code>--same-host-runner</code>. That knowingly accepts the P1 finding: a privileged container beside the Core's data is not a hard boundary. It holds while Kyle is the Runner's only user. Move it to its own host when a third machine exists or Loom gains other users.</p>
-    <p class="muted"><strong>Battered Baker is not in this sequence.</strong> The demo at <code>kylebegeman.com/thebatteredbaker</code> has no source anywhere; its app archive holds only Ophelia deployment metadata. Everything that survives is in <code>~/Dropbox/Archives/Servers 2026-09-18/lumen-vps/</code>: the database, empty uploads, the app folder, and the image <code>local/the-battered-baker:demo</code>, whose tar is the only copy. Bringing it back means <code>docker load</code> and a manifest with <code>image:</code> instead of <code>build:</code>. It cannot be rebuilt, so decide whether it returns at all.</p>
-    <p class="muted">The Spaceship machines that earlier drafts said to retire are gone: that account lapsed and they were never archived. Dragon Writer's data survived only because it came from its Backblaze bucket.</p>
+    <p class="muted"><strong>The bakery demo is not in this sequence.</strong> The demo at <code>portfolio.example/thebakery</code> has no source anywhere; its app archive holds only Ophelia deployment metadata. Everything that survives is in the archive of September 18, 2026: the database, empty uploads, the app folder, and the image <code>local/the-bakery:demo</code>, whose tar is the only copy. Bringing it back means <code>docker load</code> and a manifest with <code>image:</code> instead of <code>build:</code>. It cannot be rebuilt, so decide whether it returns at all.</p>
+    <p class="muted">The older machines that earlier drafts said to retire are gone: their account lapsed and they were never archived. Story Writer's data survived only because it came from its Backblaze bucket.</p>
   </section>
 
   <section>
@@ -243,16 +243,16 @@
       <div class="box">
         <h3>In 0.7</h3>
         <ul>
-          <li><code>packages/core-provisioning</code> keeps connect, host-key trust, the DNS check and the owner code; its prepare, build, manifest and deploy steps become calls to <code>bedrock</code>.</li>
-          <li><code>deploy/ophelia/</code> (58 files, about 12,000 lines) is deleted after moving day, along with the Ophelia pin in <code>toolchain.json</code>.</li>
+          <li>The provisioning package keeps connect, host-key trust, the DNS check and the owner code; its prepare, build, manifest and deploy steps become calls to <code>bedrock</code>.</li>
+          <li>The Ophelia deploy folder (58 files, about 12,000 lines) is deleted after moving day, along with the Ophelia version pin.</li>
           <li>The Runner is declared as a privileged workload in the Loom manifest.</li>
-          <li>CORE-05, the fresh start, is moving day.</li>
+          <li>The Core's fresh start is moving day.</li>
         </ul>
       </div>
       <div class="box">
         <h3>Planned for 0.8, not happening</h3>
         <ul>
-          <li>CORE-03 (set up a new Core from the app) and CORE-04 (upgrade, rollback, status and backups from the app), both built on an enrollment link that is no longer being built.</li>
+          <li>Setting up a new Core from the app, and its upgrade, rollback, status and backups from the app, both built on an enrollment link that is no longer being built.</li>
           <li>A Fleet view: machines, apps, health, deploys, backups, drills, alerts, logs, approvals. <a href="ideas.html#i32">Tabled</a>, with the reasoning recorded.</li>
           <li>Alerts become push notifications. Alerts stay email.</li>
           <li>Two Core endpoints for Loom sign-in on routes (35), and approval records for agent-run operations (34).</li>
@@ -288,8 +288,8 @@
     <div class="eyebrow">Sources</div>
     <ul>
       <li><a href="ideas.html">Bedrock Ideas</a> (items 1 to 37) and the <a href="blueprint.html">blueprint</a></li>
-      <li>Loom's core-provisioning charter (CORE-01 to CORE-06), <code>packages/core-provisioning/</code> and <code>deploy/ophelia/</code></li>
-      <li>The September 18 server audit and the Dragon Writer recovery</li>
+      <li>Loom's charter for provisioning a Core, its provisioning package and its Ophelia deploy folder</li>
+      <li>The September 18 server audit and the Story Writer recovery</li>
     </ul>
   </footer>
 </main>

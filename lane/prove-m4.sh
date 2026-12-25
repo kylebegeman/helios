@@ -147,7 +147,7 @@ if [[ -n "${LANE_STORY_DRAWING:-}" ]]; then
 fi
 
 echo "== the restored data, counted in the database"
-run "bedrock psql story-writer -- -tAc \"select (select count(*) from story_chapters where archived_at is null) || ' chapters, ' || (select count(*) from stories) || ' stories, ' || (select count(*) from oc_characters) || ' characters'\""
+run "bedrock psql story-writer -- -tAc \"select (select count(*) from story_chapters where archived_at is null) || ' chapters, ' || (select count(*) from stories) || ' stories'\""
 chapters=$(run "bedrock psql story-writer -- -tAc 'select count(*) from story_chapters'")
 [[ "$chapters" == "$LANE_STORY_CHAPTERS" ]] || { echo "M4 NOT proven: expected $LANE_STORY_CHAPTERS chapters, got $chapters" >&2; exit 1; }
 

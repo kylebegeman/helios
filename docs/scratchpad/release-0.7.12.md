@@ -133,12 +133,10 @@ recreated for the focused rehearsal.
 Live, 2026-10-15, with each host idle and no open alerts beforehand, and
 the pending OS reboot on both left in place:
 
-- personal-vps: plan digest `f908481213d8171041a6e53f`, upgraded in 15.2s
-  (`op-20261015-193304-3vxgq`). All 10 apps healthy and no open alerts
-  afterwards. A manual `loom-identity` backup, the app whose retention hung
-  on 2026-10-15, took a 4.5 MB snapshot in 6.1s and finished retention
-  (forget, then bounded prune, removing 1 old snapshot) in 9.4s, with no
-  deferral.
-- braintreelabs: same plan digest, upgraded in 15.2s
-  (`op-20261015-193347-jzhpr`). Its app is healthy and there are no open
-  alerts.
+- First host: upgraded by plan digest in 15.2s. All 10 apps healthy and no
+  open alerts afterwards. A manual backup of the sign-in app, the app whose
+  retention hung on 2026-10-15, took a 4.5 MB snapshot in 6.1s and finished
+  retention (forget, then bounded prune, removing 1 old snapshot) in 9.4s,
+  with no deferral.
+- Second host: same plan digest, upgraded in 15.2s. Its app is healthy and
+  there are no open alerts.

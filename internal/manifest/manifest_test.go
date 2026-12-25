@@ -19,7 +19,7 @@ workloads:
       - host: www.portfolio.example
   bakery:
     kind: web
-    image: local/the-battered-baker:demo
+    image: local/the-bakery:demo
     port: 8383
     routes:
       - host: portfolio.example

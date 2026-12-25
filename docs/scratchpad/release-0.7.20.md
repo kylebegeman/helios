@@ -3,8 +3,8 @@
 This patch lets the machine backup run when an app with data has `backup.off`.
 Since 0.7.19, the machine recovery catalog refused every such machine, because
 it required a pinned data backup from any app with data, including one whose
-backups are intentionally off. On personal-vps, loom-vault has `backup.off`, so
-no machine backup has succeeded since 21 October 2026.
+backups are intentionally off. On the first host, the secrets app has
+`backup.off`, so no machine backup has succeeded since 21 October 2026.
 
 - The machine backup pins no data for an app whose backups are off, leaves it
   out of the free-space precheck and says so in its output. When such an app's
@@ -29,11 +29,12 @@ text is unchanged, so plan digests and resumed operations still match.
 `--json ps` keep their shapes. Older builds already refuse a machine snapshot
 catalog made by a newer version.
 
-The coordinated live target is **personal-vps only**. Capture
+The coordinated live target is **the first host only**. Capture
 `helios upgrade --version 0.7.20 --plan`, inspect its candidate identity and all
 steps, then apply only that plan's exact `--digest`. Afterwards, run
 `helios backup helios --plan` and apply its digest. The output should say that
-loom-vault's backups are off and the machine backup keeps none of its data.
+the secrets app's backups are off and the machine backup keeps none of its
+data.
 
 ## Verification and publication
 

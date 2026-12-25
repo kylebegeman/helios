@@ -31,8 +31,8 @@ const Namespace = "helios-release"
 // it can be signed by the new key alone, and the old one leaves both lists
 // the same way.
 var releaseKeys = []string{
-	// 1Password SSH key item "Helios release signing", created 20 October
-	// 2026; its private half never leaves 1Password.
+	// Created 20 October 2026. Its private half never leaves the key holder's
+	// password manager.
 	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAII5gDPjs3p6bg31HowOcZKt4PBxDUIUULQoO6z6Gdt10 Helios release signing",
 }
 

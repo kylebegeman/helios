@@ -308,14 +308,14 @@ inspection, not independent live or blocked-socket verification.
 | Runtime/host/provider packages on patched toolchain | Passed: `go test ./internal/docker ./internal/host ./internal/edge ./internal/restic ./internal/dns ./internal/cloudflare ./internal/release` |
 | Benchmark smoke | Passed: `make bench-smoke BENCH_OUT=bin/benchmarks/improvement-20261021`, 71 cases, one iteration/sample; fixture validation only, no measured speedup claim |
 | Supported static builds | Passed again at `f68d616`: `CGO_ENABLED=0 go build -trimpath` for Linux AMD64, Linux ARM64 and Darwin ARM64 |
-| Final repository gate | Passed again at `f68d616`: `make check`; 107 lane safeguards, gofmt, `go vet ./...`, full `go test ./...` across all 33 packages. Log `/tmp/helios-improve-check-startup-final.log`. The `e7ef02b` proof-repair gate also passed in `/tmp/helios-improve-check-with-proof-fix.log`. Earlier final Go-source gate: `/tmp/helios-improve-check-final.log`; earlier uncached app 43.594s, CLI 30.969s, watch 134.935s in `/tmp/helios-improve-check-complete.log` |
+| Final repository gate | Passed again at `f68d616`: `make check`; 107 lane safeguards, gofmt, `go vet ./...`, full `go test ./...` across all 33 packages. Log `helios-improve-check-startup-final.log`. The `e7ef02b` proof-repair gate also passed in `helios-improve-check-with-proof-fix.log`. Earlier final Go-source gate: `helios-improve-check-final.log`; earlier uncached app 43.594s, CLI 30.969s, watch 134.935s in `helios-improve-check-complete.log` |
 | Final proof-harness gate | Passed for `e7ef02b`: `make lane-check`, all 107 safeguards including 18 focused operation/reboot/crash regressions |
 | Final daemon race and startup checks | Passed at `f68d616`: `go test -race ./internal/daemon -count=1 -timeout=120s` (32.506s); `go vet ./internal/daemon`; focused startup/cancellation tests and the `0.7.0-broken` startup-refusal test |
-| Final app/state race gate | Passed: `go test -race ./internal/app ./internal/state -count=1`; app 80.651s, state 8.854s. Log `/tmp/helios-improve-app-state-race.log` |
+| Final app/state race gate | Passed: `go test -race ./internal/app ./internal/state -count=1`; app 80.651s, state 8.854s. Log `helios-improve-app-state-race.log` |
 | Report quality | Passed: 83 local references including 58 fragment links; all eight proposal labels match. Desktop/mobile preview and filter/details interactions pass; muted text contrast is at least 5.84:1 in tested light/dark themes, with no horizontal overflow |
 | Schema acceptance | Passed: `uv run --with jsonschema --with PyYAML schema/test_schema.py`, 13 cases |
 | Scoped race checks | Passed: secrets/integration/gitdeploy, state/kernel/compat, signals/mail/UI, peer, daemon/watch panic/lifecycle and health/schedule regressions; exact scopes below |
-| Linux systemd argument boundary | Passed: `systemd-analyze verify` plus execution of six disposable oneshot units using the emitted command format, covering literal spaces, quotes, `%`, `$` and backslash paths. Local regression executes the actual rendered command and checks argument boundaries and PID preservation. Log `/tmp/helios-improve-systemd-execution.log` |
+| Linux systemd argument boundary | Passed: `systemd-analyze verify` plus execution of six disposable oneshot units using the emitted command format, covering literal spaces, quotes, `%`, `$` and backslash paths. Local regression executes the actual rendered command and checks argument boundaries and PID preservation. Log `helios-improve-systemd-execution.log` |
 | Disposable Linux daemon recovery | Passed again with corrected assertions from `e7ef02b`: `lane/prove.sh --config "$PWD/bin/improvement-lane-20261021/lane.env" --artifacts "$PWD/bin/improvement-proof-m1-m2-bound-20261021" m1 m2`; m1 binds `op-20261021-201003-baga7`, interrupts its third step, resumes once and verifies six timestamp markers. Operation duration 32.8s; m2 result recorded separately |
 | Peer authorization and privacy acceptance | Passed on final source `f68d616`: unauthenticated/unknown-key 401, registered summary/view responses, no daemon API, Mac-style observer stop/restart recovery and no address/key leakage in checked output. Scenario 225.0s; final runner passed. Transcript `bin/improvement-proof-peer-journald-20261021/peer.log` |
 | Journald retention acceptance | Passed on `f68d616`: 1G/14-day host policy, retired revision logs after container removal, all 60 finished-job lines beyond the saved 40-line tail, and live Engine logs. Scenario 764.1s within its unchanged 900s budget. Final runner and diagnostics passed; `bin/improvement-proof-peer-journald-20261021/report.md` |
@@ -519,7 +519,7 @@ no historical or production host was used. Guest image SHA-256 is
 
 After the runner and final diagnostics exited, `LANE_VM_STATE="$PWD/bin/improvement-lane-20261021" lane/vm.sh down` passed its ownership/disposable checks and removed only
 `bedrock-lane-d6e99884a72827f9c2108bb6bd4c523b`, its network and generated
-SSH/config files. Cleanup log: `/tmp/helios-improve-cleanup.log`. Proof reports,
+SSH/config files. Cleanup log: `helios-improve-cleanup.log`. Proof reports,
 transcripts and image checksums remain in ignored `bin` artifacts. A future
 proof needs a fresh guarded target/config; the deleted guest config is no
 longer usable.
@@ -554,6 +554,6 @@ Both report formats accompany this handoff in a documentation commit.
 
 Final Git inventory contains one checkout, on this improvement branch. The
 branch is intentionally waiting for Kyle's review into `next`. The existing
-unmerged `feat/vault-backup-extract-20261021` branch belongs to separate work and
-was left untouched. There are no other worktrees or development processes
+unmerged branch for backup file extraction belongs to separate work and was
+left untouched. There are no other worktrees or development processes
 created by this pass waiting for cleanup.

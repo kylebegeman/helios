@@ -27,7 +27,7 @@ import (
 // still point here, and helios dns audit says nothing answers for them.
 func TestDroppingARecordNoRouteHereKeeps(t *testing.T) {
 	ctx := context.Background()
-	const here = "203.0.113.208"
+	const here = "203.0.113.10"
 	fake := cloudflaretest.New("t0ken", "home.example")
 	srv := httptest.NewServer(fake)
 	t.Cleanup(srv.Close)
@@ -89,7 +89,7 @@ func TestDroppingARecordNoRouteHereKeeps(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if !strings.Contains(out.String(), "loom.home.example's A 203.0.113.208 record deleted") {
+	if !strings.Contains(out.String(), "loom.home.example's A 203.0.113.10 record deleted") {
 		t.Fatalf("output: %q", out.String())
 	}
 	var left []string

@@ -1,8 +1,8 @@
 # Helios 0.7.21
 
 This patch makes the daily collection (`app.gc`) reclaim what it was leaving
-behind. On personal-vps the root disk reached 9% free on 3 November 2026
-(incident 58), although every nightly collection had reported success.
+behind. On the first host the root disk reached 9% free on 3 November 2026,
+although every nightly collection had reported success.
 
 - **Build cache.** Both prune passes now take `--all`. Without it BuildKit skips
   every record whose layers an image also holds. On the containerd image store
@@ -33,9 +33,9 @@ migration, data relocation or application redeployment is included.
 ## What still leaks
 
 - Images that revisions forgotten before this release recorded have no record
-  left, so this release does not collect them. On personal-vps they were removed
-  by hand on 3 November 2026. Registry tags of those revisions are collected,
-  because the registry step checks every revision-shaped tag.
+  left, so this release does not collect them. On the first host they were
+  removed by hand on 3 November 2026. Registry tags of those revisions are
+  collected, because the registry step checks every revision-shaped tag.
 - Release rehearsal tags (`rehearse-<rev>`), repositories of removed apps, and
   images of removed apps that Helios did not build. App removal still removes
   only the images Helios built.
@@ -47,7 +47,7 @@ migration, data relocation or application redeployment is included.
 `internal/cli`, `internal/version`, `internal/state` and `internal/kernel` are
 unchanged since 0.7.20.
 
-The coordinated live target is **personal-vps**. Capture
+The coordinated live target is **the first host**. Capture
 `helios upgrade --version 0.7.21 --plan`, inspect its candidate identity and all
 steps, then apply only that plan's exact `--digest`. Afterwards, run
 `helios gc --plan` and apply its digest. Expect the first run to print

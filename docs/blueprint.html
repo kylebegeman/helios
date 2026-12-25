@@ -112,7 +112,7 @@
   </header>
 
   <div class="historical">
-    <p><strong>The program described here is now called Bedrock.</strong> It was named Ophelia when this was written on September 18, 2026, then Quark, and it has been Bedrock since September 20, 2026. Every <code>ophelia</code> command below is <code>bedrock</code> today. The name Ophelia now refers only to the Python 0.6 line this replaced, archived on the <code>ophelia-0.6</code> branch. The text is left as written; for what is actually being built, see the <a href="direction.html">direction</a>.</p>
+    <p><strong>The program described here is now called Bedrock.</strong> It was named Ophelia when this was written on September 18, 2026, then Quark, and it has been Bedrock since September 20, 2026. Every <code>ophelia</code> command below is <code>bedrock</code> today. The name Ophelia now refers only to the Python 0.6 line this replaced, archived on the <code>ophelia-0.6</code> branch. The text is left as written, with example names for its apps and machines; for what is actually being built, see the <a href="direction.html">direction</a>.</p>
   </div>
 
   <section>
@@ -130,19 +130,19 @@
       </div>
       <div class="box personal">
         <div class="role">Personal</div>
-        <h3>Hostinger</h3>
+        <h3>The first machine</h3>
         <div class="spec">4 fast vCPU · 16 GB · 200 GB NVMe</div>
         <ul>
           <li>Loom Core</li>
-          <li>Dragon Writer</li>
-          <li>kylebegeman.com and the Battered Baker</li>
-          <li>begam.in</li>
+          <li>Story Writer</li>
+          <li>portfolio.example and the bakery demo</li>
+          <li>home.example</li>
           <li>Personal projects</li>
         </ul>
       </div>
       <div class="box">
-        <div class="role">BrainTreeLabs</div>
-        <h3>OVH</h3>
+        <div class="role">Business</div>
+        <h3>The second machine</h3>
         <div class="spec">6 vCPU · 12 GB · 100 GB</div>
         <ul>
           <li>The launchpad: new products go live here</li>
@@ -155,7 +155,7 @@
   <section>
     <div class="eyebrow">What 0.7 is</div>
     <h2>One Go program, a fraction of the size</h2>
-    <p>0.7 is a single <code>ophelia</code> program that works as both the command-line tool and the service running on each machine. It replaces about 80,000 lines of Python, plus the 12,000 lines of glue Loom wraps around Ophelia today (<code>run-cloud-deploy.sh</code> alone is 3,441). There's one app format, one layout on disk and one way to install.</p>
+    <p>0.7 is a single <code>ophelia</code> program that works as both the command-line tool and the service running on each machine. It replaces about 80,000 lines of Python, plus the 12,000 lines of glue Loom wraps around Ophelia today (its deploy script alone is 3,441). There's one app format, one layout on disk and one way to install.</p>
     <p>It keeps what worked: app manifests, the host service as the single authority on its machine, recorded releases with real rollback, Caddy at the edge, Docker underneath, and the outbound link to Loom.</p>
   </section>
 
@@ -166,9 +166,9 @@
       <table>
         <thead><tr><th>What happened</th><th>What 0.7 does</th></tr></thead>
         <tbody>
-          <tr><td class="what"><strong>Dragon Writer went down on July 5</strong>, and its backups stopped the same day. Nobody noticed for 75 days.</td><td>Every app gets health checks and a check that its backups are recent. Alerts reach Loom and your phone the same day.</td></tr>
-          <tr><td class="what"><strong>Olive's work survived</strong> only because Dragon Writer wrote its own backup script. Ophelia checks the off-site backup settings in an app's manifest but never runs them, so begam.in's settings do nothing.</td><td>Backups are built in, and they run. Any app with data gets scheduled off-site backups and a weekly restore drill that proves they open.</td></tr>
-          <tr><td class="what"><strong>Nobody knew what ran where:</strong> a forgotten Spaceship server, dead Vultr boxes, leftover apps.</td><td>A fleet inventory in Loom shows every machine, app and domain, with its last deploy, last backup and health.</td></tr>
+          <tr><td class="what"><strong>Story Writer went down on July 5</strong>, and its backups stopped the same day. Nobody noticed for 75 days.</td><td>Every app gets health checks and a check that its backups are recent. Alerts reach Loom and your phone the same day.</td></tr>
+          <tr><td class="what"><strong>One app's data survived</strong> only because the app wrote its own backup script. Ophelia checks the off-site backup settings in an app's manifest but never runs them, so home.example's settings do nothing.</td><td>Backups are built in, and they run. Any app with data gets scheduled off-site backups and a weekly restore drill that proves they open.</td></tr>
+          <tr><td class="what"><strong>Nobody knew what ran where:</strong> a forgotten server, dead boxes, leftover apps.</td><td>A fleet inventory in Loom shows every machine, app and domain, with its last deploy, last backup and health.</td></tr>
           <tr><td class="what"><strong>A fresh server needed Loom's own installer</strong>, because host setup was a deferred item on Ophelia's roadmap.</td><td><code>ophelia host setup</code> installs and maintains Docker, the firewall, swap, Caddy, a local image registry and OS updates. Running it again is always safe.</td></tr>
           <tr><td class="what"><strong>Retiring two apps took an hour</strong> of hand-archiving, and the deletes still had to be done by hand.</td><td><code>ophelia app retire</code> archives an app's data and config to cold storage, verifies the archive, removes the app and cleans up its DNS.</td></tr>
           <tr><td class="what"><strong>Loom carries workarounds</strong>: a 2,000-line rollback script that reaches into Ophelia's internals, a wait for the first certificate, and image-pull steps.</td><td>Rollback, certificate readiness and image handling are part of every deploy.</td></tr>
@@ -188,13 +188,13 @@
     <h2>What becomes possible</h2>
     <div class="groups">
       <div class="group">
-        <h3>The BrainTreeLabs launchpad</h3>
+        <h3>The business launchpad</h3>
         <ul>
           <li><b><code>ophelia launch</code></b><span>Take a product from a repo to live in one step: domain, certificate, database, backups and health checks.</span></li>
           <li><b>Preview deploys</b><span>Every branch gets its own throwaway subdomain, removed when the branch merges.</span></li>
           <li><b>Traction signals</b><span>Requests, resource use and storage per product over time: the evidence for deciding what graduates.</span></li>
           <li><b><code>ophelia graduate</code></b><span>Move a product and its data to its own machine with a restore drill, a cutover and a way back. These are Ophelia's specified but unbuilt major features 1 to 4.</span></li>
-          <li><b>Forge to launchpad</b><span>Products built in Loom's Forge deploy straight onto this machine.</span></li>
+          <li><b>Loom to launchpad</b><span>Products built in Loom deploy straight onto this machine.</span></li>
         </ul>
       </div>
       <div class="group">
@@ -254,7 +254,7 @@
         <tbody>
           <tr><td class="ver">0.7</td><td>Run the personal machine</td><td>Host setup; web, worker, static, scheduled and one-off workloads; builds from git with a local registry; certificate readiness; secrets store; backups with restore drills; health checks and alerts; deploy and rollback; retire. Loom installs through it. A test lane that wipes and rebuilds a real machine.</td></tr>
           <tr><td class="ver">0.8</td><td>See everything</td><td>Fleet view in Loom (inventory, health, logs, backups, deploys), DNS automation, managed Postgres, metrics.</td></tr>
-          <tr><td class="ver">0.9</td><td>Launch and graduate</td><td>Launch, preview deploys, traction signals, graduate, Forge integration, machines watching each other, maintenance windows.</td></tr>
+          <tr><td class="ver">0.9</td><td>Launch and graduate</td><td>Launch, preview deploys, traction signals, graduate, deploys of products built in Loom, machines watching each other, maintenance windows.</td></tr>
           <tr><td class="ver">1.0</td><td>Keep the promise</td><td>A stable app format and API, upgrade guarantees, a security review, docs.</td></tr>
           <tr><td class="ver">Later</td><td>AI workloads</td><td>The strategy's phase P5: agent and model workloads as a first-class app shape.</td></tr>
         </tbody>
@@ -268,9 +268,9 @@
     <ol class="decisions">
       <li>Build it in the same repository under the same name, or start a new one?<span class="pick">My pick: the same repo and name, with the Python code archived at 0.6.x.</span></li>
       <li>Where should alerts go: Loom push notifications, email, or a phone service such as Pushover?<span class="pick">My pick: Loom first, with email as a fallback.</span></li>
-      <li>Should Ophelia manage your Cloudflare DNS records using a zone-scoped API token?<span class="pick">My pick: yes, for begam.in and each product domain.</span></li>
+      <li>Should Ophelia manage your Cloudflare DNS records using a zone-scoped API token?<span class="pick">My pick: yes, for home.example and each product domain.</span></li>
       <li>Where should backups go: Backblaze B2 for every app, with a bucket per app or one bucket with a folder per app?<span class="pick">My pick: a bucket per app, so an app's keys can't reach another app's backups.</span></li>
-      <li>Build 0.7 before moving the personal apps, or move them now on 0.6 and migrate later?<span class="pick">My pick: build 0.7 first, and bring Dragon Writer back on today's OVH box in the meantime.</span></li>
+      <li>Build 0.7 before moving the personal apps, or move them now on 0.6 and migrate later?<span class="pick">My pick: build 0.7 first, and bring Story Writer back on today's second machine in the meantime.</span></li>
     </ol>
   </section>
 
@@ -278,8 +278,8 @@
     <div class="eyebrow">Sources</div>
     <ul>
       <li>Ophelia <code>docs/ROADMAP.md</code>, <code>docs/product/ophelia-platform-strategy.md</code>, <code>docs/features/portability-major-features.md</code>, <code>docs/daemon.md</code> and <code>docs/manifest-spec.md</code> on <code>next</code> (commit dc358e5), checked against <code>src/</code></li>
-      <li>Loom <code>deploy/ophelia/</code> (58 files, about 12,000 lines) and Ledger 2950, 2952, 2955 and 2965</li>
-      <li>The read-only server audit and Dragon Writer recovery on September 18, 2026</li>
+      <li>Loom's Ophelia deploy folder (58 files, about 12,000 lines) and four entries in its work ledger</li>
+      <li>The read-only server audit and Story Writer recovery on September 18, 2026</li>
     </ul>
   </footer>
 </main>

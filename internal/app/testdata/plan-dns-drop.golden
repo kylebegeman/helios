@@ -1,2 +1,2 @@
 target loom.home.example, resume
- 1 drop: delete loom.home.example's record in home.example (A 203.0.113.208), which points at this machine; no app here routes loom.home.example
+ 1 drop: delete loom.home.example's record in home.example (A 203.0.113.10), which points at this machine; no app here routes loom.home.example

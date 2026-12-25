@@ -177,7 +177,7 @@
         <dl>
           <dt>Summary</dt><dd><code>helios ps</code>, <code>helios logs &lt;app&gt; [workload]</code>, <code>helios exec</code> and <code>helios status</code>, with every container, network and volume named <code>bedrock-&lt;app&gt;-&lt;workload&gt;</code>.</dd>
           <dt>How it works</dt><dd>Revisions live in Helios's state, not in names; the new container takes the name when traffic switches. The commands are thin wrappers over Docker that resolve app and workload names.</dd>
-          <dt>Experience</dt><dd><code>helios logs dragon-writer web -f</code> instead of ssh, <code>docker ps</code> and copying <code>ophelia-loom-production-production-c1afaf88aaf5-core-api-1</code>. <code>helios status</code> shows apps, health, version, last deploy, certificate expiry and disk on one screen.</dd>
+          <dt>Experience</dt><dd><code>helios logs story-writer web -f</code> instead of ssh, <code>docker ps</code> and copying a name like <code>ophelia-&lt;app&gt;-production-production-&lt;id&gt;-&lt;workload&gt;-1</code>. <code>helios status</code> shows apps, health, version, last deploy, certificate expiry and disk on one screen.</dd>
           <dt>Why</dt><dd>These are the commands you run every day, and today they need Docker knowledge and long names.</dd>
           <dt>Unlocks</dt><dd>Everything else feels smaller once this exists. Loom's log view (32) uses the same name resolution.</dd>
         </dl>
@@ -199,7 +199,7 @@
         <dl>
           <dt>Summary</dt><dd>Any mutating command prints the exact changes and exits; <code>--yes</code> for scripts.</dd>
           <dt>How it works</dt><dd>Every operation is built as a plan (containers, files, DNS records, secret names, cron entries) before it's applied. <code>--plan</code> stops after building it and shows a diff.</dd>
-          <dt>Experience</dt><dd><code>helios deploy begamin --plan</code> shows the image, the routes, the DNS record it would create and the secrets it would inject, and changes nothing.</dd>
+          <dt>Experience</dt><dd><code>helios deploy almanac --plan</code> shows the image, the routes, the DNS record it would create and the secrets it would inject, and changes nothing.</dd>
           <dt>Why</dt><dd>Ophelia's dry run survives, without the confirmation-token ceremony around it.</dd>
           <dt>Unlocks</dt><dd>Plan digests are what approvals (34) bind to.</dd>
         </dl>
@@ -219,7 +219,7 @@
       <article class="item" id="i6">
         <div class="item-head"><div class="num">6</div><div><h3>Verification checks in the manifest</h3><div class="chips"><span class="chip">Small</span><span class="chip">Impact: Medium</span></div></div></div>
         <dl>
-          <dt>Summary</dt><dd>Keep kylebegeman.com's <code>verify</code> list and extend it: a URL returns a status, contains text, a JSON path equals a value, or answers within a time limit.</dd>
+          <dt>Summary</dt><dd>Keep portfolio.example's <code>verify</code> list and extend it: a URL returns a status, contains text, a JSON path equals a value, or answers within a time limit.</dd>
           <dt>How it works</dt><dd>Checks run after every deploy against the new revision before traffic switches, and again on a schedule as health.</dd>
           <dt>Experience</dt><dd>A deploy that renders the wrong page never goes live. You see "career-data: ok, 84 ms".</dd>
           <dt>Why</dt><dd>Only static v1 apps have this today, and it's the cheapest proof that a deploy did what it should.</dd>
@@ -231,7 +231,7 @@
         <div class="item-head"><div class="num">7</div><div><h3>Certificate readiness inside the deploy</h3><div class="chips"><span class="chip">Small</span><span class="chip">Impact: Medium</span></div></div></div>
         <dl>
           <dt>Summary</dt><dd>Before traffic switches to a new hostname, Helios waits until Caddy holds its certificate, with a clear status line.</dd>
-          <dt>How it works</dt><dd>Helios checks DNS first and then asks Caddy's admin API for the certificate state, so a wrong record reads "loom.begam.in points at 1.2.3.4; this machine is 5.6.7.8" instead of a five-minute timeout.</dd>
+          <dt>How it works</dt><dd>Helios checks DNS first and then asks Caddy's admin API for the certificate state, so a wrong record reads "loom.home.example points at 1.2.3.4; this machine is 5.6.7.8" instead of a five-minute timeout.</dd>
           <dt>Experience</dt><dd>The first deploy of a new domain works the first time.</dd>
           <dt>Why</dt><dd>Replaces Loom's certificate warm-up hack and the single-check race that caused rollbacks.</dd>
           <dt>Unlocks</dt><dd>Previews (30) create hostnames constantly and need this to be boring.</dd>
@@ -243,7 +243,7 @@
         <dl>
           <dt>Summary</dt><dd>Every container gets log rotation, a memory limit, CPU shares and a restart policy by default. Image builds run at low priority.</dd>
           <dt>How it works</dt><dd>Defaults in Helios, overridable per workload. Builds get a CPU weight and I/O priority below live workloads.</dd>
-          <dt>Experience</dt><dd>A build doesn't stall Dragon Writer, and a chatty app can't fill the disk with logs.</dd>
+          <dt>Experience</dt><dd>A build doesn't stall Story Writer, and a chatty app can't fill the disk with logs.</dd>
           <dt>Why</dt><dd>No Ophelia renderer sets log rotation, and Loom's builds share memory with your sites.</dd>
           <dt>Unlocks</dt><dd>Capacity signals (19) mean something once limits exist.</dd>
         </dl>
@@ -265,7 +265,7 @@
         <dl>
           <dt>Summary</dt><dd><code>kind: cron</code> with a schedule, overlap policy, timeout, missed-run catch-up and failure alerts. <code>helios run &lt;app&gt; -- &lt;cmd&gt;</code> for migrations and admin commands.</dd>
           <dt>How it works</dt><dd>Cron workloads are containers Helios starts on schedule with the app's image, env, secrets and network, journaled like deploys. <code>run</code> does the same once, streams output and records a receipt.</dd>
-          <dt>Experience</dt><dd>Dragon Writer's hourly backup becomes three lines of manifest. Loom's owner code is <code>helios run loom-core -- deployment-bootstrap issue</code>.</dd>
+          <dt>Experience</dt><dd>Story Writer's hourly backup becomes three lines of manifest. Loom's owner code is one <code>helios run</code> command.</dd>
           <dt>Why</dt><dd>Today those are a <code>while true; sleep</code> container and an improvised <code>docker run</code> on the data network.</dd>
           <dt>Unlocks</dt><dd>Backups (24) and drills are cron workloads themselves.</dd>
         </dl>
@@ -276,7 +276,7 @@
         <dl>
           <dt>Summary</dt><dd>Routes in the manifest create, verify and remove their DNS records. <code>helios dns audit</code> finds records that point nowhere.</dd>
           <dt>How it works</dt><dd>A zone-scoped token in the secrets store. Each route declares proxied or DNS-only. The deploy refuses when a record disagrees with the machine, and retiring an app removes its records.</dd>
-          <dt>Experience</dt><dd>No more Cloudflare dashboard trips. <code>begam.in</code> answering 525 would have shown up as "record without a route".</dd>
+          <dt>Experience</dt><dd>No more Cloudflare dashboard trips. <code>home.example</code> answering 525 would have shown up as "record without a route".</dd>
           <dt>Why</dt><dd>You said yes to this, and previews need to create hostnames on the fly.</dd>
           <dt>Unlocks</dt><dd>Previews and launch (30), graduate (31).</dd>
         </dl>
@@ -285,9 +285,9 @@
       <article class="item" id="i12">
         <div class="item-head"><div class="num">12</div><div><h3>Deploy from a backup</h3><div class="chips"><span class="chip">Small to Medium</span><span class="chip impact-high">Impact: High</span></div></div></div>
         <dl>
-          <dt>Summary</dt><dd><code>helios deploy dragon-writer --restore &lt;archive&gt;</code> seeds the database and volumes before the first start.</dd>
+          <dt>Summary</dt><dd><code>helios deploy story-writer --restore &lt;archive&gt;</code> seeds the database and volumes before the first start.</dd>
           <dt>How it works</dt><dd>The same restore path a drill uses, pointed at a local archive or a Backblaze snapshot, run before the app's first revision starts. The manifest's verify command confirms the data.</dd>
-          <dt>Experience</dt><dd>Dragon Writer's return to the final box is one command, and disaster recovery onto a fresh machine is the same command.</dd>
+          <dt>Experience</dt><dd>Story Writer's return to the final box is one command, and disaster recovery onto a fresh machine is the same command.</dd>
           <dt>Why</dt><dd>This week's restore was <code>psql</code> by hand.</dd>
           <dt>Unlocks</dt><dd>Depends on the backup format (24). Graduate (31) is this plus a cutover.</dd>
         </dl>
@@ -307,10 +307,10 @@
       <article class="item" id="i14">
         <div class="item-head"><div class="num">14</div><div><h3>App registry with purpose and provenance</h3><div class="chips"><span class="chip">Small</span><span class="chip">Impact: Medium</span></div></div></div>
         <dl>
-          <dt>Summary</dt><dd>Every app records its repository, a one-line purpose, its owner (personal or BrainTreeLabs), domains, last deploy (commit, who, when), last backup and machine.</dd>
+          <dt>Summary</dt><dd>Every app records its repository, a one-line purpose, its owner (personal or studio), domains, last deploy (commit, who, when), last backup and machine.</dd>
           <dt>How it works</dt><dd>Fields in the manifest plus facts Helios records. <code>helios ls</code> shows them, and anything running that Helios doesn't own is listed as unmanaged.</dd>
           <dt>Experience</dt><dd>One list answers "what runs where, and why", the question that took a day this week.</dd>
-          <dt>Why</dt><dd>A forgotten Spaceship server and five dead Vultr addresses in your SSH files.</dd>
+          <dt>Why</dt><dd>A forgotten server and five dead addresses in your SSH files.</dd>
           <dt>Unlocks</dt><dd>The fleet view (32) is this list across machines.</dd>
         </dl>
       </article>
@@ -342,7 +342,7 @@
         <dl>
           <dt>Summary</dt><dd>An app can have <code>staging</code> and <code>production</code>, on the same or different machines. <code>bedrock promote</code> moves the exact image digest and shows the config diff.</dd>
           <dt>How it works</dt><dd>Environments share one manifest with per-environment overrides. Promotion reuses the built image and runs the same verify checks.</dd>
-          <dt>Experience</dt><dd>Loom's staging-to-production flow without copying manifests. Dragon Writer's staging file becomes an override block.</dd>
+          <dt>Experience</dt><dd>Loom's staging-to-production flow without copying manifests. Story Writer's staging file becomes an override block.</dd>
           <dt>Why</dt><dd>Today's staging is a second copy of everything.</dd>
           <dt>Unlocks</dt><dd>Previews (30) are environments that appear and disappear.</dd>
         </dl>
@@ -364,7 +364,7 @@
         <dl>
           <dt>Summary</dt><dd>Requests per day, approximate visitors, p95 latency, CPU, memory and disk per app, kept as 90-day rollups.</dd>
           <dt>How it works</dt><dd>Parsed from Caddy's access logs and container stats by the daemon, stored locally, shown in <code>helios status</code> and Loom.</dd>
-          <dt>Experience</dt><dd>"begam.in: 1,200 requests a day, 40 MB, 2% CPU" beside every app.</dd>
+          <dt>Experience</dt><dd>"home.example: 1,200 requests a day, 40 MB, 2% CPU" beside every app.</dd>
           <dt>Why</dt><dd>Capacity warnings, and the evidence for graduating a product.</dd>
           <dt>Unlocks</dt><dd>Graduate (31) decisions and capacity alerts (25).</dd>
         </dl>
@@ -417,7 +417,7 @@
         <dl>
           <dt>Summary</dt><dd>Build from git on the host (or pull an image), start the new revision beside the old, gate on health, verify checks and certificate readiness, switch traffic atomically, record a receipt. <code>helios rollback</code> in seconds.</dd>
           <dt>How it works</dt><dd>Images build into the local registry and are pinned by digest. A revision bundles image, config and secrets version. Rollback re-points to the previous revision, including its secrets. N revisions are retained. Migrations are a gated step with a backup taken first.</dd>
-          <dt>Experience</dt><dd>Push, watch one line per step, done. If it's wrong: <code>helios rollback begamin</code>.</dd>
+          <dt>Experience</dt><dd>Push, watch one line per step, done. If it's wrong: <code>helios rollback almanac</code>.</dd>
           <dt>Why</dt><dd>Replaces the 3,441-line deploy script and the 2,034-line rollback script that imports Ophelia's internals, and takes GitHub Actions out of the path.</dd>
           <dt>Unlocks</dt><dd>Previews (30), promotion (17), the Core lifecycle (33).</dd>
         </dl>
@@ -428,8 +428,8 @@
         <dl>
           <dt>Summary</dt><dd>Every app with data gets scheduled backups to its own Backblaze bucket, freshness monitoring, and a scheduled restore drill that restores into a throwaway container and verifies the data.</dd>
           <dt>How it works</dt><dd>Postgres dumps and volume snapshots go into a restic repository (encrypted, deduplicated, with a retention policy). The drill restores the latest snapshot, starts the app in isolation, runs its verify command (row counts, file counts, a URL) and reports recovery point and recovery time. A failed drill alerts. <code>helios restore</code> for the real thing.</dd>
-          <dt>Experience</dt><dd>A weekly line in Loom: "Dragon Writer: backup 42 minutes ago, drill passed Sunday, 5,446 words in 24 chapters."</dd>
-          <dt>Why</dt><dd>Ophelia validated backup settings and never ran them. begam.in has none. Olive's work survived because the app wrote its own script.</dd>
+          <dt>Experience</dt><dd>A weekly line in Loom: "Story Writer: backup 42 minutes ago, drill passed Sunday, 5,446 words in 24 chapters."</dd>
+          <dt>Why</dt><dd>Ophelia validated backup settings and never ran them. home.example has none. One app's data survived because the app wrote its own script.</dd>
           <dt>Unlocks</dt><dd>Deploy from backup (12), graduate (31).</dd>
         </dl>
       </article>
@@ -439,7 +439,7 @@
         <dl>
           <dt>Summary</dt><dd>Continuous checks of every app and host, with alerts that reach you the same day.</dd>
           <dt>How it works</dt><dd>Workload health, verify URLs, certificate expiry, disk, memory and CPU, backup freshness, drill results, reboot-required and Helios version, each with hysteresis so nothing flaps. Routing to Loom push first, email as fallback, with dedupe, escalation and acknowledgment. Each machine also checks the other's public URLs from outside, through Cloudflare when proxied, so a dead host can't hide.</dd>
-          <dt>Experience</dt><dd>One notification: "dragonwriter.begam.in has returned 404 for 10 minutes." Then nothing until it changes.</dd>
+          <dt>Experience</dt><dd>One notification: "storywriter.home.example has returned 404 for 10 minutes." Then nothing until it changes.</dd>
           <dt>Why</dt><dd>75 days.</dd>
           <dt>Unlocks</dt><dd>The fleet view (32) is the same data at rest.</dd>
         </dl>
@@ -449,8 +449,8 @@
         <div class="item-head"><div class="num">26</div><div><h3>Encrypted secrets store</h3><div class="chips"><span class="chip">Medium to Large</span><span class="chip impact-high">Impact: High</span></div></div></div>
         <dl>
           <dt>Summary</dt><dd>Secrets are sealed on the host, scoped per app, set from stdin, a prompt or Loom, injected at start, versioned with revisions, and never in arguments, logs or backups.</dd>
-          <dt>How it works</dt><dd>A store keyed by the host identity with a recovery key printed once, for 1Password. Values are injected into containers through tmpfs env files. Reads are audited. Rollback restores the matching secrets version.</dd>
-          <dt>Experience</dt><dd><code>helios secret set begamin B2_KEY</code> prompts, nothing echoes, the next deploy has it.</dd>
+          <dt>How it works</dt><dd>A store keyed by the host identity with a recovery key printed once, for your password manager. Values are injected into containers through tmpfs env files. Reads are audited. Rollback restores the matching secrets version.</dd>
+          <dt>Experience</dt><dd><code>helios secret set almanac B2_KEY</code> prompts, nothing echoes, the next deploy has it.</dd>
           <dt>Why</dt><dd>Loom's bootstrap writes env files by hand today, and secrets end up inside backups.</dd>
           <dt>Unlocks</dt><dd>Integrations (15), managed data services (27).</dd>
         </dl>
@@ -462,7 +462,7 @@
           <dt>Summary</dt><dd><code>data.postgres: true</code> gives an app its own Postgres with a database, role and password in the secrets store, the URL injected, backups included and a major-version upgrade command. The same for Redis and an S3-compatible object store.</dd>
           <dt>How it works</dt><dd>One container per app per service, pinned major version, resource limits, on the app's data network only. Credentials are generated and rotated by Helios. Backups (24) know how to dump and restore each.</dd>
           <dt>Experience</dt><dd>Three lines of manifest replace a hand-run Postgres and a shared password.</dd>
-          <dt>Why</dt><dd>Dragon Writer needs Postgres 16, Ophelia v1 shared one password across apps, and Loom has object storage.</dd>
+          <dt>Why</dt><dd>Story Writer needs Postgres 16, Ophelia v1 shared one password across apps, and Loom has object storage.</dd>
           <dt>Unlocks</dt><dd>Launch (30) needs this to be one step.</dd>
         </dl>
       </article>
@@ -495,7 +495,7 @@
           <dt>Summary</dt><dd><code>bedrock launch &lt;repo&gt;</code> takes a product from repository to live: template detection, manifest, domain, DNS, certificate, database, backups, checks, first deploy. Every pushed branch gets a preview at <code>&lt;branch&gt;.&lt;app&gt;.preview.&lt;domain&gt;</code> with its own database copy, removed on merge or inactivity.</dd>
           <dt>How it works</dt><dd>Templates for Next.js, static, Go and Node services. Previews are ephemeral environments (17) seeded from the latest backup (24), with DNS (11) and certificates (7) handled. A size cap and an idle timeout keep them cheap.</dd>
           <dt>Experience</dt><dd>An idea on Monday is a URL on Monday. The business machine's whole purpose in two commands.</dd>
-          <dt>Why</dt><dd>The launchpad is why the OVH box exists.</dd>
+          <dt>Why</dt><dd>The launchpad is why the second machine exists.</dd>
           <dt>Unlocks</dt><dd>Traffic signals (19) and graduate (31) complete the lifecycle.</dd>
                   <dt>Shipped</dt><dd>Partly, in 0.7.6. <code>bedrock launch &lt;repo&gt;</code> takes a repository from nothing to running: fetch it, work out what it is, write the manifest it is missing, deploy it. What it will infer is deliberately narrow, because a wrong guess becomes a manifest somebody has to debug. Previews arrived in 0.7.7: <code>helios preview up</code> deploys a branch as an app beside the one it is a branch of, with its own empty database and every route behind a sign-in. They did not need ephemeral environments (17) after all; an app was already the right unit.</dd>
         </dl>
@@ -529,10 +529,10 @@
         <div class="item-head"><div class="num">33</div><div><h3>Loom Core's own lifecycle on Helios</h3><div class="chips"><span class="chip">Large</span><span class="chip impact-high">Impact: High</span></div></div></div>
         <dl>
           <dt>Summary</dt><dd>The Core, processor, Runner and data services become Helios apps. <code>loom core create</code> becomes host setup plus a deploy. Upgrade, rollback, backup and restore of the Core run through Helios, from the app, with no Actions.</dd>
-          <dt>How it works</dt><dd>One Loom manifest replaces the four Ophelia manifests and the data-authority scripts. The Runner is a declared privileged workload (28). CORE-03 and CORE-04 build on Helios's API instead of shell scripts. <code>deploy/ophelia/</code> is deleted.</dd>
+          <dt>How it works</dt><dd>One Loom manifest replaces the four Ophelia manifests and the data-authority scripts. The Runner is a declared privileged workload (28). Setting up and managing a Core from the app both build on Helios's API instead of shell scripts. Loom's Ophelia deploy folder is deleted.</dd>
           <dt>Experience</dt><dd>"Update Core" in the app does what a release does today.</dd>
-          <dt>Why</dt><dd>12,000 lines of glue, and CORE-02 to CORE-05 finish faster on one coherent base.</dd>
-          <dt>Unlocks</dt><dd>CORE-05, your fresh start.</dd>
+          <dt>Why</dt><dd>12,000 lines of glue, and Loom's remaining work on provisioning a Core finishes faster on one coherent base.</dd>
+          <dt>Unlocks</dt><dd>Your Core's fresh start.</dd>
         </dl>
       </article>
 
@@ -541,7 +541,7 @@
         <dl>
           <dt>Summary</dt><dd>Every command has <code>--json</code> and <code>--plan</code>. A plan has a digest. Applying requires that digest and, for production, an approval recorded in Loom. API tokens are scoped read-only, per app or per host.</dd>
           <dt>How it works</dt><dd>Plans and receipts are signed. An agent can inspect, propose and rehearse, and can apply only what a person approved.</dd>
-          <dt>Experience</dt><dd>A Loom agent says "I'd like to deploy begamin, here's the plan", you tap approve, it runs, and the receipt names both of you.</dd>
+          <dt>Experience</dt><dd>A Loom agent says "I'd like to deploy almanac, here's the plan", you tap approve, it runs, and the receipt names both of you.</dd>
           <dt>Why</dt><dd>Ophelia's strategy called this "delegate to agents". It's Loom's whole premise.</dd>
           <dt>Unlocks</dt><dd>Autonomous maintenance, and previews opened by agents.</dd>
         </dl>
@@ -563,7 +563,7 @@
         <div class="item-head"><div class="num">36</div><div><h3>Real-host test lane</h3><div class="chips"><span class="chip">Medium</span><span class="chip impact-high">Impact: High</span></div></div></div>
         <dl>
           <dt>Summary</dt><dd>Every release proves itself on a machine that's wiped and rebuilt: host setup, fixture apps, backup, drill, rollback, retire, self-upgrade, reboot.</dd>
-          <dt>How it works</dt><dd>A workflow rents an hourly VM (or resets the Hostinger box while it's the test bed) and runs the whole lifecycle with static, web-plus-Postgres and cron fixtures. A Docker lane in CI covers the rest.</dd>
+          <dt>How it works</dt><dd>A workflow rents an hourly VM (or resets the first machine while it's the test bed) and runs the whole lifecycle with static, web-plus-Postgres and cron fixtures. A Docker lane in CI covers the rest.</dd>
           <dt>Experience</dt><dd>A green check that means "this works on a real server", not "the unit tests pass".</dd>
           <dt>Why</dt><dd>Ophelia had no Docker or VPS lane, and the watchdog bug surfaced in production.</dd>
           <dt>Unlocks</dt><dd>Confidence to change anything.</dd>
@@ -632,9 +632,9 @@
   <footer class="sources">
     <div class="eyebrow">Sources</div>
     <ul>
-      <li>The <a href="blueprint.html">Helios blueprint</a> and the September 18 server audit and Dragon Writer recovery</li>
+      <li>The <a href="blueprint.html">Helios blueprint</a> and the September 18 server audit and Story Writer recovery</li>
       <li>Ophelia's roadmap, platform strategy (phases P0 to P5), portability features 1 to 8 and <code>src/</code> on <code>next</code> (commit dc358e5)</li>
-      <li>Loom's <code>deploy/ophelia/</code>, <code>packages/core-provisioning/</code> and the core-provisioning charter (CORE-01 to CORE-06)</li>
+      <li>Loom's Ophelia deploy folder, its provisioning package and its charter for provisioning a Core</li>
     </ul>
   </footer>
 </main>

@@ -13,7 +13,7 @@ import (
 // up separately read different buckets, so a target left to its own storage
 // finds nothing and reports an app with no data rather than a failed move.
 func TestCheckRefusesAHandoffThisMachineCannotRead(t *testing.T) {
-	h := &Handoff{App: "story-writer", HasData: true, Bucket: "fleetold-story-writer", Snapshot: "8406de91"}
+	h := &Handoff{App: "story-writer", HasData: true, Bucket: "fleetold-story-writer", Snapshot: "abcdef12"}
 	err := h.Check("story-writer", &integration.Storage{BucketPrefix: "fleetnew"})
 	if err == nil {
 		t.Fatal("a bucket this machine cannot read must be refused")
@@ -26,7 +26,7 @@ func TestCheckRefusesAHandoffThisMachineCannotRead(t *testing.T) {
 }
 
 func TestCheckPassesWhenBothMachinesReadTheSameBucket(t *testing.T) {
-	h := &Handoff{App: "story-writer", HasData: true, Bucket: "fleet-story-writer", Snapshot: "8406de91"}
+	h := &Handoff{App: "story-writer", HasData: true, Bucket: "fleet-story-writer", Snapshot: "abcdef12"}
 	if err := h.Check("story-writer", &integration.Storage{BucketPrefix: "fleet"}); err != nil {
 		t.Fatal(err)
 	}
@@ -52,13 +52,13 @@ func TestCheckRefusesAnIncompleteHandoff(t *testing.T) {
 	for name, h := range map[string]*Handoff{
 		"no app":      {HasData: false},
 		"no bucket":   {App: "a", HasData: true, Snapshot: "s"},
-		"no snapshot": {App: "a", HasData: true, Bucket: "kb-a"},
+		"no snapshot": {App: "a", HasData: true, Bucket: "fleet-a"},
 	} {
 		if err := h.Check("", st); err == nil {
 			t.Fatalf("%s: must be refused", name)
 		}
 	}
-	withData := &Handoff{App: "a", HasData: true, Bucket: "kb-a", Snapshot: "s"}
+	withData := &Handoff{App: "a", HasData: true, Bucket: "fleet-a", Snapshot: "s"}
 	if err := withData.Check("", nil); err == nil {
 		t.Fatal("no storage on this machine must be refused when there is data")
 	}
@@ -70,9 +70,9 @@ func TestCheckRefusesAnIncompleteHandoff(t *testing.T) {
 func TestAHandoffSurvivesBeingWrittenAndRead(t *testing.T) {
 	h := &Handoff{
 		App: "story-writer", From: "first-host", Bucket: "fleet-story-writer",
-		Snapshot: "8406de91", HasData: true,
+		Snapshot: "abcdef12", HasData: true,
 		Hosts: []string{"storywriter.home.example"}, Repo: "github.com/example/story-writer",
-		Revision: "20260921-012329",
+		Revision: "20260921-120000",
 	}
 	var buf bytes.Buffer
 	if err := WriteHandoff(&buf, h); err != nil {
@@ -90,7 +90,7 @@ func TestAHandoffSurvivesBeingWrittenAndRead(t *testing.T) {
 	for name, body := range map[string]string{
 		"empty":        "",
 		"not json":     "handoff",
-		"no app":       `{"bucket":"kb-a"}`,
+		"no app":       `{"bucket":"fleet-a"}`,
 		"another kind": `{"app":"a","unexpected":1}`,
 	} {
 		if _, err := ReadHandoff(strings.NewReader(body)); err == nil {
@@ -103,7 +103,7 @@ func TestAHandoffSurvivesBeingWrittenAndRead(t *testing.T) {
 // whole point is that it can be read and copied by hand.
 func TestAHandoffCarriesNoSecrets(t *testing.T) {
 	h := &Handoff{
-		App: "a", From: "m", Bucket: "kb-a", Snapshot: "s", HasData: true,
+		App: "a", From: "m", Bucket: "fleet-a", Snapshot: "s", HasData: true,
 		Hosts: []string{"a.example.com"}, Repo: "github.com/x/y", Revision: "r",
 	}
 	var buf bytes.Buffer

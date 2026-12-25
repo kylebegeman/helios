@@ -39,7 +39,7 @@ daemon restart and prevent retained older binaries from writing afterward. A
 restart alone does not drain direct CLI writers. See
 [compatibility and upgrades](../features/compatibility.md).
 
-The coordinated live target is **personal-vps only**. Other hosts are excluded.
+The coordinated live target is **the first host only**. Other hosts are excluded.
 Use the published signed checksums and exact reviewed platform bytes. Capture
 `helios upgrade --version 0.7.19 --plan`, inspect its candidate identity and all
 steps, then apply only that plan's exact `--digest`. Bind the readback to the
@@ -55,7 +55,7 @@ demonstrated a lost sender display name; integration, mail and CLI tests, the
 real SMTP watch regression, and affected vet checks pass with both contracts
 preserved. The merged source passes `make check`: all 107 lane safeguard tests,
 formatting, full vet and the complete Go test suite. Release artifacts, signed
-publication and the personal-vps upgrade remain pending their separate gates.
+publication and the first host's upgrade remain pending their separate gates.
 The cross-version regression reproduced a rejected 0.7.18 journal after its
 binary switch. Recovery now retains only that completed legacy switch
 description, with generic semantic and original-digest checks intact. Host and

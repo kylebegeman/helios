@@ -86,7 +86,7 @@ digests and the signature were verified again after publication.
 
 ## Rollout
 
-Pending. Kyle upgrades the hosts. personal-vps is upgraded on 21 October
+Pending. Kyle upgrades the hosts. The first host is upgraded on 21 October
 outside 02:55 to 05:00 UTC, once no operation is in flight. This is
 the last upgrade that leans on the pinned checksum alone: the running 0.7.15
 upgrader doesn't check `SHA256SUMS.sig`. Each host uses the published platform
@@ -106,13 +106,12 @@ re-running it. The restarted daemon makes `/etc/bedrock` root:bedrock with a
 group digit of 1.
 
 - Machine backup now keeps 10% of the disk free, as drills and rehearsals do,
-  and checks pins plus images before copying. On personal-vps that is 19.27 GiB
-  of 192.69 GiB. Library rollout 73 (op-20261020-172822-2lodu) left
-  library-backups out of backups with IA-09 step 2's `backup: false`. Counting
-  every image at its full reported size, the 22 October machine backup needs at
-  most 36.0 GiB (pins 9.46, images 7.2 and 0.1, and 19.27 for the tenth)
-  against 42.8 GiB free on 20 October after that rollout. A refusal names the
-  shortfall and leaves nothing staged.
+  and checks pins plus images before copying. On the first host that is 19.27
+  GiB of 192.69 GiB. A data app's rollout left one of its volumes out of backups
+  with IA-09 step 2's `backup: false`. Counting every image at its full reported
+  size, the 22 October machine backup needs at most 36.0 GiB (pins 9.46, images
+  7.2 and 0.1, and 19.27 for the tenth) against 42.8 GiB free on 20 October
+  after that rollout. A refusal names the shortfall and leaves nothing staged.
 - `host:machine-backup` starts warning 36 hours after the last good machine
   backup.
 - `origin_pull` stays off until a route sets it. Before setting `required`,
@@ -127,5 +126,5 @@ nothing and stop checking Cloudflare's certificate, so deploy those apps
 without it first. See
 [compatibility and upgrades](../features/compatibility.md).
 
-Credit op-20261020-033043-qo3q4 (personal-vps, 20 October) for the machine
-backup preflight.
+Credit an operation on the first host (20 October) for the machine backup
+preflight.

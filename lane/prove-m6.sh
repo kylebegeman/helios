@@ -179,8 +179,8 @@ for a in $apps; do
     if [ "$(probe "$from" "$ip" 2019)" = open ]; then echo "REACHED: $a -> the edge's admin at $ip:2019"; bad=1; fi
   done
 done
-dw=$(serving story-writer)
-[ "$(probe "$dw" bedrock-story-writer-postgres 5432)" = open ] || { echo "control: story-writer can't reach its own database"; bad=1; }
+sw=$(serving story-writer)
+[ "$(probe "$sw" bedrock-story-writer-postgres 5432)" = open ] || { echo "control: story-writer can't reach its own database"; bad=1; }
 echo "$tried attempts from every app at every other app's containers and the edge's admin API; $([ $bad = 0 ] && echo none got through || echo SOME GOT THROUGH)"
 echo "each app reached itself, its own database and the edge's web ports"
 exit $bad

@@ -77,7 +77,7 @@ which storage it can delete.
 
 1. Finish any move cutover. Check for active Helios operations, check app and
    backup health, and confirm the last successful machine backup on each host.
-   Upgrade **personal-vps** first and verify it before **braintreelabs**.
+   Upgrade **the first host** and verify it before **the second host**.
 2. On each host run `helios upgrade --version 0.7.30 --plan`, inspect the
    candidate and signer, then apply
    `helios upgrade --version 0.7.30 --digest <inspected-plan-digest>`. Check
@@ -143,7 +143,7 @@ signature checks. The tag resolves to the release commit.
 
 ## Rollout
 
-**personal-vps, 2 December 2026.** With zero operations open, the daemon
+**First host, 2 December 2026.** With zero operations open, the daemon
 and edge were healthy and all 17 apps reported healthy. All 12 apps with
 backups enabled had a successful recent backup. The machine backup finished
 at 03:42 UTC, the 05:00 storage sweep succeeded, and an app backup completed
@@ -151,8 +151,7 @@ at 11:21 UTC using the current B2 integration. The earlier report of HTTP 401
 on this host predates these successful checks.
 
 The inspected plan selected the published Linux amd64 digest above. Applying
-plan `9f91b92bc6392d405472bf1b` produced receipt
-`op-20261202-112841-ptkl7`. Stage, switch, restart and verify succeeded.
+that plan produced a receipt. Stage, switch, restart and verify succeeded.
 The receipt records the pinned release signer. At 11:29 UTC the installed
 version was `0.7.30 (75cdc91a0c01)`, the daemon was active, the edge check
 passed, all 17 apps were healthy, and zero operations were open. The only
@@ -160,7 +159,7 @@ doctor warning concerned available OS updates. Two existing webhook
 enrollments paused as expected. Both were re-enrolled later the same
 morning, as described under Webhooks below.
 
-**braintreelabs, 2 December 2026.** The first preflight held the host on
+**Second host, 2 December 2026.** The first preflight held the host on
 0.7.29. B2 returned HTTP 401 during the only backup-enabled app's 03:00 UTC
 backup and again during the 05:00 storage sweep. The 03:30 machine backup
 also failed. The operator rotated the two B2 credential fields using an
@@ -168,31 +167,28 @@ encrypted handoff to the destination. The destination kept its restic
 password, endpoint and bucket prefix.
 
 Both backups then succeeded against their existing repositories. The
-`corbelo-staging` backup finished at 11:49:38 UTC with snapshot
-`c6b818e5` and receipt `op-20261202-114921-d5kbn`. The machine backup
-finished at 11:50:59 UTC with snapshot `38d58535` and receipt
-`op-20261202-114938-szr23`. Both receipts and snapshot records were
-verified before the upgrade. The earlier storage-sweep warning was still
-open at the post-upgrade check.
+`shop-staging` backup finished at 11:49:38 UTC and the machine backup at
+11:50:59 UTC, each with a snapshot and a receipt. Both receipts and snapshot
+records were verified before the upgrade. The earlier storage-sweep warning
+was still open at the post-upgrade check.
 
 With zero operations open, the inspected plan selected the signed Linux
-amd64 build. Applying digest `9f91b92bc6392d405472bf1b` produced receipt
-`op-20261202-115227-4yy4t` at 11:52:43 UTC. It records the pinned release
-signer and success for staging, switching, restarting and verifying. The
-host reported `0.7.30 (75cdc91a0c01)`, an active daemon, a passing edge
-check, four healthy apps and zero open operations. The only doctor warning
-concerned available OS updates. This host has no webhook enrollments.
+amd64 build. Applying the same plan digest as on the first host produced a
+receipt at 11:52:43 UTC. It records the pinned release signer and success for
+staging, switching, restarting and verifying. The host reported
+`0.7.30 (75cdc91a0c01)`, an active daemon, a passing edge check, four healthy
+apps and zero open operations. The only doctor warning concerned available OS
+updates. This host has no webhook enrollments.
 
-**Webhooks.** Both personal-vps enrollments were re-enrolled at 11:58 UTC.
+**Webhooks.** Both enrollments on the first host were re-enrolled at 11:58 UTC.
 Enrollment needs a terminal, so `helios git webhook` ran under a
 pseudo-terminal on the host. Its secret and deploy key went straight into
 GitHub API calls and were never printed or written to disk.
 
-- `kylebegeman`: the repository had been renamed to
-  `kylebegeman/kylebegeman-dot-com`. Helios compares a push payload's
-  `ssh_url` with the enrolled repository, so the hook was enrolled with the
-  new SSH URL on branch `master`.
-- `packrat`: enrolled as `git@github.com:kylebegeman/packrat.git` on `main`.
+- `portfolio`: the repository had been renamed. Helios compares a push
+  payload's `ssh_url` with the enrolled repository, so the hook was enrolled
+  with the new SSH URL on branch `master`.
+- `pantry`: enrolled as `git@github.com:example/pantry.git` on `main`.
 
 For each repository, the existing push webhook received the new signing
 secret and a new read-only deploy key was added. The previous Helios deploy

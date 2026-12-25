@@ -48,7 +48,7 @@ data:
 secrets:
   generate:
     LOOM_CORE_API_PASSWORD: hex:32
-    LOOM_VAULT_KEY: base64:32
+    LOOM_STORE_KEY: base64:32
     MINIO_ROOT_USER: value:loom-root
     LOOM_RUNNER_ENROLLMENT_TOKEN: hex:32
   derive:
@@ -163,7 +163,7 @@ func TestCoreManifestMistakesAreNamed(t *testing.T) {
 		{"    init: deploy/postgres/init", "    init: ../etc", "inside the source"},
 		{"MINIO_ROOT_USER: value:loom-root", "MINIO_ROOT_USER: rot13:5", "isn't hex, base64"},
 		{"{LOOM_CORE_API_PASSWORD}@{postgres}", "{loom password}@{postgres}", "isn't a secret's name"},
-		{"LOOM_VAULT_KEY: base64:32", "LOOM_OBJECTS_URL: base64:32", "both generated and derived"},
+		{"LOOM_STORE_KEY: base64:32", "LOOM_OBJECTS_URL: base64:32", "both generated and derived"},
 		{"  processor:\n    kind: worker", "  processor:\n    kind: worker\n    order: 3", "order is for release workloads"},
 	}
 	for _, c := range cases {

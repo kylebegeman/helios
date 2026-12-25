@@ -79,8 +79,9 @@ formatting, vet and the full Go suite. Snapshot needed its own Git metadata
 because proof-report tests intentionally record repository provenance.
 
 Real m1 proof passed: daemon interruption resumed, six markers, exactly one
-interruption and two attempts for the interrupted step. Report:
-`/Users/kyle/Developer/lanes/bedrock/main/space/tmp/bedrock-proof-t7qeg71y/report.md`.
+interruption and two attempts for the interrupted step. Report, in a private
+scratch folder like the others named below:
+`bedrock-proof-t7qeg71y/report.md`.
 
 Current ownership: ergonomics owns machine recovery; operations owns safe moves;
 lane owns release rehearsal/rollback; platform owns product proof; root owns
@@ -94,7 +95,7 @@ Commit `a409cba`: named SSH targets, portable profiles, encrypted integration
 transfer, source/restore-file transport and journaled bootstrap. The exact
 staged snapshot passed `make check`, including formatting, vet, full Go tests
 and lane safeguards. Snapshot:
-`/Users/kyle/Developer/lanes/bedrock/main/space/tmp/bedrock-milestone3-x6hpgq8h`.
+`bedrock-milestone3-x6hpgq8h`.
 
 ## Milestone 4 integration decisions
 
@@ -125,7 +126,7 @@ Commit `7ae0003` contains the combined safety workflows and product/transfer
 proof runners. The checkout was clean after commit. The exact staged snapshot
 passed `make check`: 28 lane tests, formatting, vet and the complete Go suite,
 including the regenerated command-help and plan goldens. Snapshot:
-`/Users/kyle/Developer/lanes/bedrock/main/space/tmp/bedrock-milestone4-3arxooys`.
+`bedrock-milestone4-3arxooys`.
 
 Both static Linux builds (`amd64`, `arm64`) and the Linux ARM64 CLI test binary
 compile. The independent draft-2020-12 schema checks passed all 8 tests; README
@@ -150,7 +151,7 @@ and state/socket approval binding. Matching Darwin regressions also pass.
 Commit `0642a68` contains Linux terminal test hardening and the integrated
 verification record. Its exact staged snapshot passed `make check`, including
 28 lane safeguard tests, formatting, vet and the complete Go suite. Snapshot:
-`/Users/kyle/Developer/lanes/bedrock/main/space/tmp/bedrock-milestone5-jmpu5q62`.
+`bedrock-milestone5-jmpu5q62`.
 
 ## Final proof investigation and hardening
 
@@ -168,7 +169,7 @@ refusals, read-only host preflight, deploy and preview retention/cleanup.
 It then failed while validating the authenticated fixture because the proof
 used `checks[].timeout` instead of the supported `checks[].within` field.
 The CLI correctly refused the malformed manifest. Preserve that failed report:
-`/Users/kyle/Developer/lanes/bedrock/main/space/tmp/bedrock-product-final-0642a68/report.md`.
+`bedrock-product-final-0642a68/report.md`.
 The corrected proof must run again from a clean committed source.
 
 The final bounded documentation audit found three corrections: verify fresh
@@ -179,7 +180,7 @@ change runtime behavior.
 
 The corrected authenticated fixture validates through the current CLI. All six
 product and both transfer inline manifests validate with zero diagnostics:
-`/Users/kyle/Developer/lanes/bedrock/main/space/tmp/bedrock-proof-manifest-validation/results.json`.
+`bedrock-proof-manifest-validation/results.json`.
 Lane safeguard checks pass all 28 tests; shellcheck passes with the existing
 intentional `SC2016` exclusion. Live product and transfer verification remain
 pending for the next frozen milestone.
@@ -196,7 +197,7 @@ before any notes/data/release work when the independent storage fixture could
 not pull its pinned MinIO tag: the registry returned HTTP 401. Investigation
 also found missing `server /data` arguments in that fixture command. Preserve
 the report as a failed proof, not evidence of backup or recovery success:
-`/Users/kyle/Developer/lanes/bedrock/main/space/tmp/bedrock-product-final-26f465b/report.md`.
+`bedrock-product-final-26f465b/report.md`.
 A reproducible, independently ready storage fixture is required before rerun.
 
 All 26 local README and feature-document links and anchors resolve after the
@@ -233,7 +234,7 @@ verification note was added afterward; production source remains unchanged.
 The first clean `a399d47` product run failed before app stages because the
 source QEMU provider was killed by a confirmed Docker backend OOM (exit 137).
 The proof's SSH child exited 255, and the runner preserved a failed report:
-`/Users/kyle/Developer/lanes/bedrock/main/space/tmp/bedrock-product-final-a399d47/report.md`.
+`bedrock-product-final-a399d47/report.md`.
 Exact provider events/state and repair notes are in its `provider-diagnostics`
 directory. No product assertion failed in that run.
 
@@ -275,8 +276,8 @@ The clean `c33aeac` run passed checkpointed upgrade and the full pinned profile
 bootstrap, including identity and encrypted integration transfer. It was
 intentionally interrupted after bootstrap completed, before deploying further
 fixtures, when an independent shutdown preflight confirmed a fixture defect.
-The interrupted report and `interruption.md` are retained at
-`/Users/kyle/Developer/lanes/bedrock/main/space/tmp/bedrock-product-final-c33aeac`.
+The interrupted report and `interruption.md` are retained in
+`bedrock-product-final-c33aeac`.
 This partial run is not a passing product proof.
 
 Both original BusyBox PID 1 worker loops exited 137 after the actual default
@@ -318,8 +319,8 @@ Machine backup receipt `op-20261011-004423-eh4ku` captured snapshot
 `f195c346b5d09037bd59ef76f4fc9cb1b99a62524aa09b005bfa051f0aee8965`.
 Recovery rehearsal receipt `op-20261011-004526-q3dqw` passed fetch, resealing
 and recorded-image loading, then failed with `notes restored 8 of 6 files`.
-Retain the failed report and transcript at
-`/Users/kyle/Developer/lanes/bedrock/main/space/tmp/bedrock-product-final-6d10cd1`.
+Retain the failed report and transcript in
+`bedrock-product-final-6d10cd1`.
 This is not a passing recovery or full product proof.
 
 Pinned restic v0.19.1 source explains the exact discrepancy: a filtered restore
@@ -348,8 +349,8 @@ Exact fresh-target `--verify` restore of the failed machine snapshot succeeded
 with the same eight-versus-six counts and all 671 bytes restored. A repeated
 verified restore also succeeded with three skipped files, proving that retry
 progress counters are unsuitable for integrity comparisons. The metadata-only
-inventory, raw restore summaries and probe scripts are saved at
-`/Users/kyle/Developer/lanes/bedrock/main/space/tmp/bedrock-recovery-f195c346-evidence`.
+inventory, raw restore summaries and probe scripts are saved in
+`bedrock-recovery-f195c346-evidence`.
 Owned probe resources were cleaned; the original failed workspace is retained.
 
 Shared restores now require `--verify`; recovery and drills retain raw counters
@@ -363,7 +364,7 @@ Restic and app suites passed before integration. The corrected snapshot passed
 The corrected transfer cleanup assertion passed seven actual local checks:
 clean baseline, deliberate stopped-container/volume/network leaks each fail,
 and exact ownership-checked cleanup returns to success after each. Evidence:
-`/Users/kyle/Developer/lanes/bedrock/main/space/tmp/bedrock-transfer-provider-resources/cleanup-filter-probe-eb7d2810d231/report.md`.
+`bedrock-transfer-provider-resources/cleanup-filter-probe-eb7d2810d231/report.md`.
 Only this evidence note was added after the full check. Another clean frozen
 product proof and the two-machine proof remain required.
 
@@ -374,7 +375,7 @@ The full operational product proof passed on clean commit
 `39e93a56222dfa3dd7ffe598996a50c1ed7bf1b1`, source tree SHA-256
 `3b350ba4afaa3deaa1f86b89ecbabb1015c42b1f36b8e42c1c61ef4627a7ee76`.
 Report and independent transcript/receipt review:
-`/Users/kyle/Developer/lanes/bedrock/main/space/tmp/bedrock-product-final-39e93a5`.
+`bedrock-product-final-39e93a5`.
 It proves checkpointed upgrade and pinned bootstrap, identity/connection/source
 approval binding, source preflight, preview retention/cleanup, authenticated
 HTTPS and cross-origin refusal, real volume backups, scratch release rehearsal,
@@ -397,7 +398,7 @@ target transport failed, provider-local inspection established no active host,
 apt or dpkg writers and an expired operation lease. Only the positively owned
 proof group was stopped at that safe boundary. Preserve the failed report,
 client bootstrap journal, bindings and guest receipts:
-`/Users/kyle/Developer/lanes/bedrock/main/space/tmp/bedrock-transfer-final-39e93a5`.
+`bedrock-transfer-final-39e93a5`.
 This is infrastructure evidence, not a passing transfer proof.
 
 Installed QEMU 8.2.2 reserved approximately 1 GiB of executable translation
@@ -439,7 +440,7 @@ The fresh two-machine run failed at destination bootstrap verification before
 storage transfer, migration or recovery. The retained 1024 MiB destination
 reported 0.9 GiB `MemTotal`; doctor correctly refuses less than 2 GiB. Host
 setup and both reviewed-binary upgrades succeeded. Preserve the failed report:
-`/Users/kyle/Developer/lanes/bedrock/main/space/tmp/bedrock-transfer-final-d104afc`.
+`bedrock-transfer-final-d104afc`.
 The first target setup receipt also recovered successfully under its original
 ID, with one interruption, before canonical daemon restoration and this run.
 
@@ -579,7 +580,7 @@ identities and strict frozen inventory guards. Native input digests are
 24 hexadecimal characters; an external verifier's initial 64-character
 assumption was corrected by read-only review without replaying an upgrade.
 Transition artifacts:
-`/Users/kyle/Developer/lanes/bedrock/main/space/tmp/bedrock-inventory-transition-b9c31bf`.
+`bedrock-inventory-transition-b9c31bf`.
 
 The retained destination's actual `MemTotal` is 2,307,063,808 bytes, above
 doctor's 2 GiB minimum. Native doctor passed after the RAM repair and again
@@ -595,7 +596,7 @@ SHA-256
 The final transfer's retained proof-built Linux and macOS binaries match the
 reviewed checksums.
 Preflight report:
-`/Users/kyle/Developer/lanes/bedrock/main/space/tmp/bedrock-transfer-preflight-b9c31bf/report.json`.
+`bedrock-transfer-preflight-b9c31bf/report.json`.
 The checkout stayed unchanged throughout the final proof.
 
 ## Full two-machine transfer and recovery success
@@ -605,7 +606,7 @@ commit and preflight tree digest above, finishing at
 `2026-10-11T03:30:52.279268Z`. The transfer script ran for 1582.597 seconds.
 Both installed guest binaries match the reviewed ARM64 checksum.
 Report:
-`/Users/kyle/Developer/lanes/bedrock/main/space/tmp/bedrock-transfer-final-b9c31bf/report.md`.
+`bedrock-transfer-final-b9c31bf/report.md`.
 An independent read-only review verified the exact binaries, four public
 handoffs, native receipt digests, public readiness observations and final
 removal/resume ordering. It found no contradictory selected-flow result.
@@ -687,7 +688,7 @@ Focused recovery state tests and all four POSIX shell regressions passed.
 Final `make check` passed: **75 lane tests**, shell syntax/shellcheck,
 Python AST, formatting, vet and the full Go suite.
 Static Linux AMD64 and ARM64 builds passed from the clean correction commit:
-`/Users/kyle/Developer/lanes/bedrock/main/space/tmp/bedrock-final-build-7f17df1/report.json`.
+`bedrock-final-build-7f17df1/report.json`.
 
 The full live product proof remains bound to `39e93a5`, and the full live
 two-machine proof to `b9c31bf`. The final timestamp/assertion correction was
@@ -713,7 +714,7 @@ backup `op-20261011-033015-r6pi6` succeeded in all 3 steps at
 `03:31:34.229Z`, establishing its terminal boundary before provider cleanup.
 
 Classification artifacts:
-`/Users/kyle/Developer/lanes/bedrock/main/space/tmp/bedrock-transfer-final-b9c31bf-after-run`.
+`bedrock-transfer-final-b9c31bf-after-run`.
 Catalog associations are supported by target, time and matching error
 metadata; there is no direct backup/operation foreign key.
 Empty snapshot fields alone do not prove that no snapshot was captured.
@@ -742,14 +743,14 @@ a read-only postcondition confirmed completion, and source stop was not
 replayed. That capture limitation is preserved in the cleanup evidence.
 
 Cleanup evidence:
-`/Users/kyle/Developer/lanes/bedrock/main/space/tmp/bedrock-transfer-final-b9c31bf-after-run/provider-stop-evidence.json`.
+`bedrock-transfer-final-b9c31bf-after-run/provider-stop-evidence.json`.
 Final independent retained-evidence audit verified 22 successful in-run
 receipts and 112 successful steps:
-`/Users/kyle/Developer/lanes/bedrock/main/space/tmp/bedrock-transfer-final-b9c31bf-after-run/retained-evidence-review.md`.
+`bedrock-transfer-final-b9c31bf-after-run/retained-evidence-review.md`.
 The separate later metadata classification establishes the source scheduled
 backup's terminal success, beyond that audit's earlier sampled observation.
 Final platform summary:
-`/Users/kyle/Developer/lanes/bedrock/main/space/tmp/bedrock-transfer-final-b9c31bf-after-run/platform-proof-summary.json`.
+`bedrock-transfer-final-b9c31bf-after-run/platform-proof-summary.json`.
 The external operational handoff is updated; provider disks and evidence
 remain available for deliberate reuse.
 

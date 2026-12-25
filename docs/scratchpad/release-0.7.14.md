@@ -44,8 +44,8 @@ digests were verified again after publication.
 
 ## Rollout
 
-Pending. Kyle upgrades the hosts; personal-vps must run 0.7.14 before the
-Library drill at 06:10 UTC on 25 October 2026. Each host uses the published
+Pending. Kyle upgrades the hosts; the first host must run 0.7.14 before a data
+app's drill at 06:10 UTC on 25 October 2026. Each host uses the published
 platform checksum and a fresh inspected plan:
 
 ```sh

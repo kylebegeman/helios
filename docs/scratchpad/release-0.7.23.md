@@ -5,8 +5,8 @@ internet can't reach, and checks a published port range one port at a time.
 
 - A port published on a private address is no longer reported as open to
   anyone past ufw. Private addresses are loopback, private ranges, link-local
-  and carrier-grade NAT, including a tailnet address in 100.64.0.0/10. On
-  personal-vps, Loom Vault's port 8200 is published only on the machine's
+  and carrier-grade NAT, including a tailnet address in 100.64.0.0/10. On the
+  first host, the secrets app's port 8200 is published only on the machine's
   tailnet address, and every `helios doctor` run warned about it and asked
   for a ufw rule. 0.0.0.0, :: and public addresses still count.
 - Docker prints consecutive published ports as one range, such as
@@ -27,10 +27,11 @@ application redeployment is included.
 published-port probe and the README changed. `internal/api`, `internal/cli`,
 `internal/version`, `internal/state` and `internal/kernel` are unchanged.
 
-The live targets are **personal-vps** and **braintreelabs**. On each, capture
-`helios upgrade --version 0.7.23 --plan`, inspect its candidate identity and
-all steps, then apply only that plan's exact `--digest`. Afterwards,
-`helios doctor` on personal-vps should report no warning for port 8200.
+The live targets are **the first host** and **the second host**. On each,
+capture `helios upgrade --version 0.7.23 --plan`, inspect its candidate
+identity and all steps, then apply only that plan's exact `--digest`.
+Afterwards, `helios doctor` on the first host should report no warning for
+port 8200.
 
 ## Verification and publication
 

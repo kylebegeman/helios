@@ -80,7 +80,7 @@ var Definitions = []Definition{
 			{Name: "endpoint", Prompt: "S3 endpoint URL, for s3 only", Optional: true},
 			{Name: "key_id", Prompt: "key ID"},
 			{Name: "key", Prompt: "key", Secret: true},
-			{Name: "bucket_prefix", Prompt: "bucket name prefix, such as kb (buckets are prefix-app)"},
+			{Name: "bucket_prefix", Prompt: "bucket name prefix, such as fleet (buckets are prefix-app)"},
 			{Name: "password", Prompt: "backup encryption password; blank makes one the first time, then keep it with the recovery identity", Secret: true, Optional: true},
 		},
 	},
