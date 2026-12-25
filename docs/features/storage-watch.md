@@ -256,10 +256,12 @@ restore point. Helios then defers all retention. When restic proposes
 removing a foreign snapshot, Helios leaves it in place and defers pruning.
 Imported and missing capture records both require this care.
 
-Releases before 0.7.10 recorded only the first eight characters of an ID. Such
-a record counts for a snapshot taken at the recorded time, to the millisecond,
-when that time lies within the backup run and no other snapshot in the
-proposal starts with the same characters. Otherwise the snapshot is foreign.
+Releases before 0.7.10 recorded only the first eight characters of an ID, and a
+backup they resumed after a crash could record a snapshot another machine had
+taken. Such a record counts when the log of a backup on this machine names the
+same snapshot. It stands for the snapshot taken at the recorded time, to the
+millisecond, and only if no other snapshot in the proposal starts with the same
+characters. Otherwise the snapshot is foreign.
 
 After a successful retention decision Helios prunes even if it forgot zero
 snapshots. The ordinary prune rewrites at most 2 GB to keep backups short.

@@ -956,13 +956,14 @@ repository lock. When retention fails or runs out of time after a snapshot was
 taken, the snapshot is kept and the backup still counts as good:
 `helios backups` shows "retention deferred" with the reason (so does
 `helios status <app>` for an app's last good backup), and the next backup
-applies retention again. Helios only forgets snapshots it recorded capturing
-by full ID. Releases before 0.7.10 recorded an ID's first eight characters.
-Such a record counts for a snapshot taken during its run, at the recorded time
-to the millisecond, if no other ID under the policy starts with the same eight.
-If another machine's snapshot occupies a keep slot, Helios
-defers retention to preserve the local restore point. A foreign removal
-candidate stays in place and defers pruning. A successful retention check
+applies retention again. Helios only forgets snapshots it has on record as
+captured on this machine. Releases before 0.7.10 recorded an ID's first eight
+characters. Such a record counts when the log of a backup on this machine names
+the same snapshot, and stands for the one taken at the recorded time, to the
+millisecond, if no other ID under the policy starts with the same eight. If
+another machine's snapshot occupies a keep slot, Helios defers retention to
+preserve the local restore point. A foreign removal candidate stays in place
+and defers pruning. A successful retention check
 prunes even when it forgot nothing, rewriting at most 2 GB. Once a week per
 repository the prune after a backup runs without that cap, within the same
 1 hour limit, so a repository with a lot to reclaim is caught up in one run; a

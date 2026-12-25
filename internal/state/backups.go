@@ -177,33 +177,33 @@ func (s *Store) SnapshotsMade(ctx context.Context, app string, kinds ...string) 
 	return out, rows.Err()
 }
 
-// ShortCapture is a snapshot a run made that is on record only by the first
-// eight characters of its id, as releases before 0.7.10 recorded it.
+// ShortCapture is a snapshot a backup made that is on record only by the
+// first eight characters of its id, as releases before 0.7.10 recorded it.
 type ShortCapture struct {
 	Prefix string
 	// At is when the snapshot was taken, to the millisecond.
 	At time.Time
 }
 
-// ShortCaptures returns the snapshots that successful runs of the given
-// kinds made for an app on this machine and recorded by a short id. As in
-// SnapshotsMade, a run that a machine recovery imported does not count.
+// ShortCaptures returns the snapshots that an app's successful backups made
+// on this machine and recorded by a short id. As in SnapshotsMade, a run that
+// a machine recovery imported does not count. Eight characters could stand for
+// a snapshot nobody named, so each comes with the time the snapshot was taken,
+// and only both together say which one it was.
 //
-// Eight characters could stand for a snapshot nobody named, so each comes
-// with the time the snapshot was taken, and only both together say which one
-// it was. A run that one of those releases resumed after a crash could record
-// the newest snapshot in the repository instead of its own. A run therefore
-// counts only when its snapshot was taken between its start and its end.
-func (s *Store) ShortCaptures(ctx context.Context, app string, kinds ...string) ([]ShortCapture, error) {
-	if len(kinds) == 0 {
-		return nil, nil
-	}
-	args := []any{app, strings.Repeat("[0-9a-f]", 8)}
-	for _, kind := range kinds {
-		args = append(args, kind)
-	}
-	rows, err := s.db.QueryContext(ctx, `SELECT snapshot, snapshot_at FROM backup_runs WHERE app = ? AND imported = 0 AND ok = 1 AND snapshot GLOB ?
-		AND snapshot_at > 0 AND snapshot_at BETWEEN started_at AND finished_at AND kind IN (?`+strings.Repeat(", ?", len(kinds)-1)+`) ORDER BY id`, args...)
+// The run alone does not prove that it took the snapshot. A backup that one of
+// those releases resumed after a crash recorded the newest snapshot in the
+// repository, and another machine can have taken that one. What restic
+// answered to the backup is in the journal of its operation, and the journal
+// holds this machine's operations only. A run therefore counts only when a
+// backup of the app logged the same snapshot as its own.
+func (s *Store) ShortCaptures(ctx context.Context, app string) ([]ShortCapture, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT snapshot, snapshot_at FROM backup_runs r
+		WHERE app = ? AND kind = ? AND imported = 0 AND ok = 1 AND snapshot GLOB ? AND snapshot_at > 0
+		AND EXISTS (SELECT 1 FROM operations o JOIN steps t ON t.operation_id = o.id
+			WHERE o.kind = 'app.backup' AND json_extract(o.input, '$.app') = r.app
+			AND t.name = 'snapshot' AND instr(t.output, 'snapshot ' || r.snapshot || ': ') > 0)
+		ORDER BY id`, app, BackupRunBackup, strings.Repeat("[0-9a-f]", 8))
 	if err != nil {
 		return nil, err
 	}

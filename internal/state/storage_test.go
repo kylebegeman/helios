@@ -3,7 +3,9 @@ package state
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -371,10 +373,13 @@ func TestSnapshotsMadeCountsOnlySuccessfulRunsOfTheKindsAsked(t *testing.T) {
 }
 
 // A release before 0.7.10 recorded the first eight characters of a snapshot's
-// id. ShortCaptures answers with those and the snapshot's time, and only from
-// a run that can have taken the snapshot itself.
-func TestShortCapturesCountsOnlyRunsThatCanHaveTakenTheirSnapshot(t *testing.T) {
+// id, and a backup it resumed after a crash could record a snapshot another
+// machine had taken. ShortCaptures answers only with those a backup of the app
+// logged as its own, each with the time it was taken.
+func TestShortCapturesCountsOnlyWhatABackupLoggedAsItsOwn(t *testing.T) {
 	ctx := context.Background()
+	// journal is a step of an operation and what it printed.
+	type journal struct{ kind, app, step, output string }
 	record := func(t *testing.T, s *Store, r BackupRun) {
 		t.Helper()
 		id, err := s.StartBackupRun(ctx, r.App, r.Kind, r.StartedAt)
@@ -385,9 +390,22 @@ func TestShortCapturesCountsOnlyRunsThatCanHaveTakenTheirSnapshot(t *testing.T) 
 			t.Fatal(err)
 		}
 	}
-	captures := func(t *testing.T, s *Store, kinds ...string) []ShortCapture {
+	operations := 0
+	log := func(t *testing.T, s *Store, j journal) {
 		t.Helper()
-		got, err := s.ShortCaptures(ctx, "blog", kinds...)
+		operations++
+		op := NewOperation{ID: fmt.Sprintf("op-%d", operations), Kind: j.kind, Target: j.app, Input: json.RawMessage(`{"app":"` + j.app + `"}`),
+			Plan: json.RawMessage(`{}`), Recovery: "resume", StepNames: []string{"check", j.step}, CreatedAt: storageDay}
+		if err := s.CreateOperation(ctx, op); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.StepFinished(ctx, op.ID, 1, StepSucceeded, "", j.output, storageDay); err != nil {
+			t.Fatal(err)
+		}
+	}
+	captures := func(t *testing.T, s *Store) []ShortCapture {
+		t.Helper()
+		got, err := s.ShortCaptures(ctx, "blog")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -396,72 +414,85 @@ func TestShortCapturesCountsOnlyRunsThatCanHaveTakenTheirSnapshot(t *testing.T) 
 	// restic says when it took a snapshot to the nanosecond.
 	good := BackupRun{App: "blog", Kind: BackupRunBackup, OK: true, StartedAt: storageDay, FinishedAt: storageDay.Add(time.Minute),
 		Snapshot: "0123abcd", SnapshotAt: storageDay.Add(7*time.Second + 123456789*time.Nanosecond)}
+	own := func(r BackupRun) journal {
+		return journal{"app.backup", r.App, "snapshot", "paused web\nsnapshot " + r.Snapshot + ": 3 files, 30 B, 10 B new\nresumed web\n"}
+	}
 	for _, tc := range []struct {
-		name   string
-		change func(*BackupRun)
-		want   bool
+		name string
+		run  func(*BackupRun)
+		log  func(*journal)
+		want bool
 	}{
-		{"a backup", func(*BackupRun) {}, true},
-		{"a release checkpoint", func(r *BackupRun) { r.Kind = "release-checkpoint" }, true},
-		{"taken as the run began", func(r *BackupRun) { r.SnapshotAt = r.StartedAt }, true},
-		{"taken as the run ended", func(r *BackupRun) { r.SnapshotAt = r.FinishedAt }, true},
-		{"taken before the run began", func(r *BackupRun) { r.SnapshotAt = r.StartedAt.Add(-time.Millisecond) }, false},
-		{"taken after the run ended", func(r *BackupRun) { r.SnapshotAt = r.FinishedAt.Add(time.Millisecond) }, false},
-		{"no end", func(r *BackupRun) { r.FinishedAt = time.Time{} }, false},
-		{"no time", func(r *BackupRun) { r.SnapshotAt = time.Time{} }, false},
-		{"no time and no start", func(r *BackupRun) { r.SnapshotAt, r.StartedAt = time.Time{}, time.Time{} }, false},
-		{"failed", func(r *BackupRun) { r.OK = false }, false},
-		{"a drill", func(r *BackupRun) { r.Kind = BackupRunDrill }, false},
-		{"a restore", func(r *BackupRun) { r.Kind = BackupRunRestore }, false},
-		{"another app's", func(r *BackupRun) { r.App = "shop" }, false},
-		{"a full id", func(r *BackupRun) { r.Snapshot = strings.Repeat("0123abcd", 8) }, false},
-		{"seven characters", func(r *BackupRun) { r.Snapshot = "0123abc" }, false},
-		{"nine characters", func(r *BackupRun) { r.Snapshot = "0123abcde" }, false},
-		{"no snapshot", func(r *BackupRun) { r.Snapshot = "" }, false},
-		{"upper case", func(r *BackupRun) { r.Snapshot = "0123ABCD" }, false},
-		{"not hexadecimal", func(r *BackupRun) { r.Snapshot = "0123abcg" }, false},
+		{name: "a backup", want: true},
+		// The run of a resumed backup began after the snapshot was taken.
+		{name: "resumed, with its own snapshot", run: func(r *BackupRun) { r.SnapshotAt = r.StartedAt.Add(-time.Hour) }, want: true},
+		{name: "resumed, with another's snapshot", log: func(j *journal) { j.output = "snapshot fedcba98: 3 files, 30 B\n" }},
+		{name: "resumed, and its log broke off", log: func(j *journal) { j.output = "" }},
+		{name: "the log names an id that goes on", log: func(j *journal) { j.output = "snapshot 0123abcd0: 3 files, 30 B\n" }},
+		{name: "another app logged it", log: func(j *journal) { j.app = "shop" }},
+		{name: "another operation logged it", log: func(j *journal) { j.kind = "app.restore" }},
+		{name: "another step logged it", log: func(j *journal) { j.step = "retention" }},
+		{name: "no time", run: func(r *BackupRun) { r.SnapshotAt = time.Time{} }},
+		{name: "failed", run: func(r *BackupRun) { r.OK = false }},
+		{name: "a release checkpoint", run: func(r *BackupRun) { r.Kind = "release-checkpoint" }},
+		{name: "a drill", run: func(r *BackupRun) { r.Kind = BackupRunDrill }},
+		{name: "a restore", run: func(r *BackupRun) { r.Kind = BackupRunRestore }},
+		{name: "another app's", run: func(r *BackupRun) { r.App = "shop" }},
+		{name: "a full id", run: func(r *BackupRun) { r.Snapshot = strings.Repeat("0123abcd", 8) }},
+		{name: "seven characters", run: func(r *BackupRun) { r.Snapshot = "0123abc" }},
+		{name: "nine characters", run: func(r *BackupRun) { r.Snapshot = "0123abcde" }},
+		{name: "no snapshot", run: func(r *BackupRun) { r.Snapshot = "" }},
+		{name: "upper case", run: func(r *BackupRun) { r.Snapshot = "0123ABCD" }},
+		{name: "not hexadecimal", run: func(r *BackupRun) { r.Snapshot = "0123abcg" }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, run := open(t), good
-			tc.change(&run)
+			if tc.run != nil {
+				tc.run(&run)
+			}
+			logged := own(run)
+			if tc.log != nil {
+				tc.log(&logged)
+			}
 			record(t, s, run)
+			log(t, s, logged)
 			var want []ShortCapture
 			if tc.want {
 				want = []ShortCapture{{Prefix: "0123abcd", At: run.SnapshotAt.Truncate(time.Millisecond)}}
 			}
-			if got := captures(t, s, BackupRunBackup, "release-checkpoint"); !slices.Equal(got, want) {
+			if got := captures(t, s); !slices.Equal(got, want) {
 				t.Fatalf("short captures: %+v, want %+v", got, want)
 			}
 		})
 	}
 
-	// Each run of the kinds asked for answers, and still does once the app is
-	// removed. A run a machine recovery imported is another machine's.
+	// Each backup answers once, however often it was logged, and still does
+	// once the app is removed. A backup a machine recovery imported is another
+	// machine's, whatever this machine's own log says.
 	source := open(t)
-	later := good
-	later.Snapshot, later.Kind = "4567cdef", "release-checkpoint"
-	record(t, source, good)
-	record(t, source, later)
+	later, silent := good, good
+	later.Snapshot, silent.Snapshot = "4567cdef", "89ab0123"
+	for _, run := range []BackupRun{good, later, silent} {
+		record(t, source, run)
+	}
+	for _, logged := range []journal{own(later), own(good), own(good)} {
+		log(t, source, logged)
+	}
 	if err := source.RemoveApp(ctx, "blog"); err != nil {
 		t.Fatal(err)
 	}
-	if got := captures(t, source, BackupRunBackup, "release-checkpoint"); len(got) != 2 || got[0].Prefix != good.Snapshot || got[1].Prefix != later.Snapshot {
-		t.Fatalf("short captures of both kinds: %+v", got)
-	}
-	if got := captures(t, source, BackupRunBackup); len(got) != 1 || got[0].Prefix != good.Snapshot {
-		t.Fatalf("short captures of backups: %+v", got)
-	}
-	if got := captures(t, source); len(got) != 0 {
-		t.Fatalf("short captures of no kind: %+v", got)
+	if got := captures(t, source); len(got) != 2 || got[0].Prefix != good.Snapshot || got[1].Prefix != later.Snapshot {
+		t.Fatalf("short captures: %+v", got)
 	}
 	target := open(t)
 	if err := target.ImportMachineRecovery(ctx, source.Path(), "recovery-1", nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	if runs, err := target.BackupRuns(ctx, "blog", "", 10); err != nil || len(runs) != 2 {
+	log(t, target, own(good))
+	if runs, err := target.BackupRuns(ctx, "blog", "", 10); err != nil || len(runs) != 3 {
 		t.Fatalf("the imported runs are not in the history: %v %v", runs, err)
 	}
-	if got := captures(t, target, BackupRunBackup, "release-checkpoint"); len(got) != 0 {
+	if got := captures(t, target); len(got) != 0 {
 		t.Fatalf("the source machine's short captures count as made here: %+v", got)
 	}
 }

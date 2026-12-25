@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kylebegeman/helios/internal/kernel"
 	"github.com/kylebegeman/helios/internal/restic"
 	"github.com/kylebegeman/helios/internal/state"
 )
@@ -95,42 +96,47 @@ func TestBackupRetentionRequiresLocalCaptureOwnership(t *testing.T) {
 	}
 }
 
-// An installation from before 0.7.10 recorded its captures by a short prefix
-// and the time each was taken. Retention knows those snapshots as this
-// machine's, so it clears and prunes again. A run that names a snapshot from
-// before it began was resumed by such a release and may name any snapshot.
+// An installation from before 0.7.10 recorded its backups by a short prefix and
+// the time each was taken. Retention knows those snapshots as this machine's,
+// so it clears and prunes again. A backup such a release resumed may have
+// recorded another machine's snapshot, and its own log then names a different
+// one.
 func TestBackupRetentionClearsCapturesRecordedByAShortPrefix(t *testing.T) {
 	for _, machine := range []bool{false, true} {
 		for _, resumed := range []bool{false, true} {
-			t.Run(map[bool]string{false: "app", true: "machine"}[machine]+"/"+map[bool]string{false: "own captures", true: "resumed run"}[resumed], func(t *testing.T) {
+			t.Run(map[bool]string{false: "app", true: "machine"}[machine]+"/"+map[bool]string{false: "own captures", true: "another machine's"}[resumed], func(t *testing.T) {
 				b, raw := backupIdentityFixture(t, machine)
 				var in BackupInput
 				if err := json.Unmarshal(raw, &in); err != nil {
 					t.Fatal(err)
 				}
 				at := time.Now().UTC()
-				taken := func(digit string, days int, tags ...string) restic.Snapshot {
-					return restic.Snapshot{ID: strings.Repeat(digit, 64), Time: at.AddDate(0, 0, -days), Tags: tags}
+				taken := func(digit string, days int) restic.Snapshot {
+					return restic.Snapshot{ID: strings.Repeat(digit, 64), Time: at.AddDate(0, 0, -days)}
 				}
 				current, monthly, old, older := taken("b", 0), taken("1", 40), taken("2", 41), taken("3", 42)
-				checkpoint := taken("4", 43, restic.Tag, restic.ReleaseCheckpointTag)
-				for _, record := range []struct {
-					kind string
-					snap restic.Snapshot
-				}{{state.BackupRunBackup, monthly}, {state.BackupRunBackup, old}, {state.BackupRunBackup, older}, {releaseCheckpointRun, checkpoint}} {
-					began := record.snap.Time.Add(-time.Second)
-					if resumed && record.snap.ID == monthly.ID {
-						began = record.snap.Time.Add(time.Second)
-					}
-					id, err := b.Store.StartBackupRun(t.Context(), in.App, record.kind, began)
+				for _, snap := range []restic.Snapshot{monthly, old, older} {
+					id, err := b.Store.StartBackupRun(t.Context(), in.App, state.BackupRunBackup, snap.Time.Add(-time.Second))
 					if err != nil {
 						t.Fatal(err)
 					}
-					if err := b.Store.FinishBackupRun(t.Context(), id, state.BackupRun{OK: true, Snapshot: short(record.snap.ID), SnapshotAt: record.snap.Time, FinishedAt: began.Add(time.Minute)}); err != nil {
+					if err := b.Store.FinishBackupRun(t.Context(), id, state.BackupRun{OK: true, Snapshot: short(snap.ID), SnapshotAt: snap.Time, FinishedAt: snap.Time.Add(time.Minute)}); err != nil {
+						t.Fatal(err)
+					}
+					logged := short(snap.ID)
+					if resumed && snap.ID == monthly.ID {
+						logged = "99999999"
+					}
+					op := state.NewOperation{ID: "op-" + short(snap.ID), Kind: BackupKind, Target: in.App, Input: raw, Plan: json.RawMessage(`{}`),
+						Recovery: string(kernel.Resume), StepNames: []string{"snapshot"}, CreatedAt: snap.Time}
+					if err := b.Store.CreateOperation(t.Context(), op); err != nil {
+						t.Fatal(err)
+					}
+					if err := b.Store.StepFinished(t.Context(), op.ID, 0, state.StepSucceeded, "", "snapshot "+logged+": 3 files, 30 B\n", snap.Time); err != nil {
 						t.Fatal(err)
 					}
 				}
-				dryRun, err := json.Marshal([]map[string][]restic.Snapshot{{"keep": {current, monthly}, "remove": {old, checkpoint, older}}})
+				dryRun, err := json.Marshal([]map[string][]restic.Snapshot{{"keep": {current, monthly}, "remove": {old, older}}})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -143,17 +149,15 @@ func TestBackupRetentionClearsCapturesRecordedByAShortPrefix(t *testing.T) {
 				}
 				if resumed {
 					if len(forgets) != 1 || len(prunes) != 0 || !strings.Contains(last.Detail, RetentionDeferred) {
-						t.Fatalf("retention went on past a snapshot no run can have taken: %v %v %+v", forgets, prunes, last)
+						t.Fatalf("retention went on past a snapshot no backup logged as its own: %v %v %+v", forgets, prunes, last)
 					}
 					return
 				}
 				if len(forgets) != 2 || !slices.Equal(forgets[1], []string{"forget", "--json", old.ID, older.ID}) || len(prunes) != 1 || strings.Contains(last.Detail, RetentionDeferred) {
 					t.Fatalf("retention did not clear: forgot %v, pruned %v, run %+v\n%s", forgets, prunes, last, output)
 				}
-				for _, want := range []string{"removed 2 old snapshot(s)", "kept 1 older release checkpoint(s)"} {
-					if !strings.Contains(output, want) {
-						t.Fatalf("output lacks %q:\n%s", want, output)
-					}
+				if !strings.Contains(output, "removed 2 old snapshot(s)") {
+					t.Fatalf("output does not say what was removed:\n%s", output)
 				}
 			})
 		}

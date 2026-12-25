@@ -621,7 +621,7 @@ const forgetBatch = 100
 
 // Captured is what this machine has on record of the snapshots it took.
 type Captured struct {
-	// Full holds the snapshots recorded by their full ids.
+	// Full holds the ids on record. Only a full one can match a snapshot.
 	Full map[string]bool
 	// Short holds those a release before 0.7.10 recorded.
 	Short []ShortCapture
@@ -640,8 +640,9 @@ type policyGroup struct {
 	Remove []Snapshot `json:"remove"`
 }
 
-// among returns the full ids of the snapshots in the policy's result that
-// this machine took. A short capture stands for a snapshot that starts with
+// among returns the ids on record, and with them the full ids of those
+// snapshots in the policy's result that only a short capture proves this
+// machine took. A short capture stands for a snapshot that starts with
 // its eight characters and was taken in the same millisecond: a run records
 // the start restic reports, and restic gives the snapshot that same time.
 // When two snapshots in the result start with them, it stands for neither.

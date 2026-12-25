@@ -1046,7 +1046,7 @@ func (x *backingUp) forget(ctx context.Context, out io.Writer) (restic.Forgotten
 		return restic.Forgotten{}, fmt.Errorf("read local snapshot capture records: %w", err)
 	}
 	captured := restic.Captured{Full: made}
-	older, err := store.ShortCaptures(ctx, x.owner, snapshotRunKinds...)
+	older, err := store.ShortCaptures(ctx, x.owner)
 	if err != nil {
 		return restic.Forgotten{}, fmt.Errorf("read local snapshot capture records: %w", err)
 	}

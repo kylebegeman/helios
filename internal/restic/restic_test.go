@@ -369,7 +369,7 @@ func TestForgetTakesAShortCaptureOnlyForTheOneSnapshotItFits(t *testing.T) {
 	newest, whole := snap("aaaa1111", "09:00:00.5"), snap("bbbb2222", "08:00:00.25")
 	full := map[string]bool{newest.ID: true, whole.ID: true}
 	kept, old, older := snap("cccc3333", "03:00:07.123456789"), snap("dddd4444", "02:00:07.987654321"), snap("eeee5555", "01:00:07.000999999")
-	twin := snap("dddd4444ffff", "04:00:00")
+	twin, near := snap("dddd4444ffff", "04:00:00"), snap("dddd4445", "02:00:07.987654321")
 	checkpoint := snap("99990000", "00:30:00.75", ReleaseCheckpointTag)
 	const deferred, left = "the policy kept a snapshot without a full local capture record", "prune deferred"
 	for _, tc := range []struct {
@@ -399,6 +399,9 @@ func TestForgetTakesAShortCaptureOnlyForTheOneSnapshotItFits(t *testing.T) {
 			captured: Captured{full, []ShortCapture{short(old, 0)}},
 			forget:   []Snapshot{whole}, want: Forgotten{Snapshots: 1}, wantError: left},
 		{name: "another machine's that starts as a recorded one does", policy: []policyGroup{{Keep: []Snapshot{newest}, Remove: []Snapshot{old, twin, whole}}},
+			captured: Captured{full, []ShortCapture{short(old, 0)}},
+			forget:   []Snapshot{whole}, want: Forgotten{Snapshots: 1}, wantError: left},
+		{name: "another machine's of the recorded time that starts almost as a recorded one did", policy: []policyGroup{{Keep: []Snapshot{newest}, Remove: []Snapshot{near, whole}}},
 			captured: Captured{full, []ShortCapture{short(old, 0)}},
 			forget:   []Snapshot{whole}, want: Forgotten{Snapshots: 1}, wantError: left},
 		{name: "two that start the same, one kept", policy: []policyGroup{{Keep: []Snapshot{newest, twin}, Remove: []Snapshot{old}}},
