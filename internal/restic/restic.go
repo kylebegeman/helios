@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -618,6 +619,51 @@ var snapshotID = regexp.MustCompile(`^[0-9a-f]{64}$`)
 // command line far below any limit.
 const forgetBatch = 100
 
+// Captured is what this machine has on record of the snapshots it took.
+type Captured struct {
+	// Full holds the snapshots recorded by their full ids.
+	Full map[string]bool
+	// Short holds those a release before 0.7.10 recorded.
+	Short []ShortCapture
+}
+
+// ShortCapture is a snapshot on record by the first eight characters of its
+// id and the time it was taken, to the millisecond.
+type ShortCapture struct {
+	Prefix string
+	At     time.Time
+}
+
+// policyGroup is what the policy would do with one group of snapshots.
+type policyGroup struct {
+	Keep   []Snapshot `json:"keep"`
+	Remove []Snapshot `json:"remove"`
+}
+
+// among returns the full ids of the snapshots in the policy's result that
+// this machine took. A short capture stands for a snapshot that starts with
+// its eight characters and was taken in the same millisecond: a run records
+// the start restic reports, and restic gives the snapshot that same time.
+// When two snapshots in the result start with them, it stands for neither.
+func (c Captured) among(groups []policyGroup) map[string]bool {
+	made := map[string]bool{}
+	maps.Copy(made, c.Full)
+	named := map[string][]Snapshot{}
+	for _, g := range groups {
+		for _, snap := range slices.Concat(g.Keep, g.Remove) {
+			if snapshotID.MatchString(snap.ID) {
+				named[snap.ID[:8]] = append(named[snap.ID[:8]], snap)
+			}
+		}
+	}
+	for _, short := range c.Short {
+		if snaps := named[short.Prefix]; len(snaps) == 1 && snaps[0].Time.UnixMilli() == short.At.UnixMilli() {
+			made[snaps[0].ID] = true
+		}
+	}
+	return made
+}
+
 // Forget applies the retention policy to a host's snapshots and returns
 // what it removed. It does not prune; Prune frees the space.
 //
@@ -629,12 +675,13 @@ const forgetBatch = 100
 // restic's own --keep-tag can only keep every checkpoint for ever, so the
 // policy is applied in two calls: a dry run that says what the policy would
 // drop, then a forget of exactly the snapshots that may go, by full id.
-// made is the set of full IDs recorded by local capture runs. A foreign
+// captured is what local capture runs recorded. A snapshot it does not
+// prove this machine took is foreign (see Captured.among). A foreign
 // snapshot in a keep slot can displace the only local backup for that
 // period, so the whole policy is deferred. Foreign removal candidates
 // stay in place and defer the repository prune. All groups are inspected
 // before issuing a forget by ID.
-func (r Runner) Forget(ctx context.Context, host string, keep Keep, made map[string]bool, checkpointExpired func(Snapshot) bool) (Forgotten, error) {
+func (r Runner) Forget(ctx context.Context, host string, keep Keep, captured Captured, checkpointExpired func(Snapshot) bool) (Forgotten, error) {
 	var done Forgotten
 	if keep.Daily <= 0 && keep.Weekly <= 0 && keep.Monthly <= 0 {
 		// A policy that keeps nothing is no policy, not "remove everything".
@@ -655,51 +702,51 @@ func (r Runner) Forget(ctx context.Context, host string, keep Keep, made map[str
 	if err != nil {
 		return done, err
 	}
-	var ids []string
-	var foreign string
+	var groups []policyGroup
 	found := false
-	checkpoint := map[string]bool{}
 	for _, l := range lines {
 		if !strings.HasPrefix(l, "[") {
 			continue
 		}
 		found = true
-		var groups []struct {
-			Keep   []Snapshot `json:"keep"`
-			Remove []Snapshot `json:"remove"`
-		}
-		if err := json.Unmarshal([]byte(l), &groups); err != nil {
+		var part []policyGroup
+		if err := json.Unmarshal([]byte(l), &part); err != nil {
 			return done, fmt.Errorf("restic forget: cannot read what the policy would remove: %w", err)
 		}
-		for _, g := range groups {
-			for _, snap := range g.Keep {
-				if !snapshotID.MatchString(snap.ID) || !made[snap.ID] {
-					return done, errors.New("restic forget: the policy kept a snapshot without a full local capture record; it may have displaced a local backup")
-				}
+		groups = append(groups, part...)
+	}
+	made := captured.among(groups)
+	var ids []string
+	var foreign string
+	checkpoint := map[string]bool{}
+	for _, g := range groups {
+		for _, snap := range g.Keep {
+			if !snapshotID.MatchString(snap.ID) || !made[snap.ID] {
+				return done, errors.New("restic forget: the policy kept a snapshot without a full local capture record; it may have displaced a local backup")
 			}
-			for _, snap := range g.Remove {
-				if !snapshotID.MatchString(snap.ID) {
-					return done, errors.New("restic forget: the policy names a snapshot without a full id")
+		}
+		for _, snap := range g.Remove {
+			if !snapshotID.MatchString(snap.ID) {
+				return done, errors.New("restic forget: the policy names a snapshot without a full id")
+			}
+			if !made[snap.ID] {
+				foreign = snap.ID
+				if snap.IsCheckpoint() {
+					done.CheckpointsKept++
 				}
-				if !made[snap.ID] {
-					foreign = snap.ID
-					if snap.IsCheckpoint() {
-						done.CheckpointsKept++
-					}
+				continue
+			}
+			if snap.IsCheckpoint() {
+				if checkpointExpired == nil || !checkpointExpired(snap) {
+					done.CheckpointsKept++
 					continue
 				}
-				if snap.IsCheckpoint() {
-					if checkpointExpired == nil || !checkpointExpired(snap) {
-						done.CheckpointsKept++
-						continue
-					}
-					checkpoint[snap.ID] = true
-				}
-				ids = append(ids, snap.ID)
+				checkpoint[snap.ID] = true
 			}
-			if len(g.Remove) != 0 && len(g.Keep) == 0 {
-				return done, errors.New("restic forget: the policy would remove snapshots without naming any it keeps")
-			}
+			ids = append(ids, snap.ID)
+		}
+		if len(g.Remove) != 0 && len(g.Keep) == 0 {
+			return done, errors.New("restic forget: the policy would remove snapshots without naming any it keeps")
 		}
 	}
 	if !found {

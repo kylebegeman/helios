@@ -177,6 +177,50 @@ func (s *Store) SnapshotsMade(ctx context.Context, app string, kinds ...string) 
 	return out, rows.Err()
 }
 
+// ShortCapture is a snapshot a run made that is on record only by the first
+// eight characters of its id, as releases before 0.7.10 recorded it.
+type ShortCapture struct {
+	Prefix string
+	// At is when the snapshot was taken, to the millisecond.
+	At time.Time
+}
+
+// ShortCaptures returns the snapshots that successful runs of the given
+// kinds made for an app on this machine and recorded by a short id. As in
+// SnapshotsMade, a run that a machine recovery imported does not count.
+//
+// Eight characters could stand for a snapshot nobody named, so each comes
+// with the time the snapshot was taken, and only both together say which one
+// it was. A run that one of those releases resumed after a crash could record
+// the newest snapshot in the repository instead of its own. A run therefore
+// counts only when its snapshot was taken between its start and its end.
+func (s *Store) ShortCaptures(ctx context.Context, app string, kinds ...string) ([]ShortCapture, error) {
+	if len(kinds) == 0 {
+		return nil, nil
+	}
+	args := []any{app, strings.Repeat("[0-9a-f]", 8)}
+	for _, kind := range kinds {
+		args = append(args, kind)
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT snapshot, snapshot_at FROM backup_runs WHERE app = ? AND imported = 0 AND ok = 1 AND snapshot GLOB ?
+		AND snapshot_at > 0 AND snapshot_at BETWEEN started_at AND finished_at AND kind IN (?`+strings.Repeat(", ?", len(kinds)-1)+`) ORDER BY id`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []ShortCapture
+	for rows.Next() {
+		var c ShortCapture
+		var at int64
+		if err := rows.Scan(&c.Prefix, &at); err != nil {
+			return nil, err
+		}
+		c.At = fromUnix(at)
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
 // SnapshotsFailedRunsMade returns the id of every snapshot restic returned
 // to a run of the given kind that then ended in failure, for an app on this
 // machine. A run that has not ended is left out: what it wrote may yet be

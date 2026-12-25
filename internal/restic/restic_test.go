@@ -2,6 +2,7 @@ package restic
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -332,7 +333,7 @@ func TestForgetKeepsEveryCheckpointThatHasNotExpired(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			commands := forgetting(t, dryRun)
-			got, err := runner(t).Forget(context.Background(), "site", Keep{Daily: 7, Weekly: 4, Monthly: 2}, made, tc.expired)
+			got, err := runner(t).Forget(context.Background(), "site", Keep{Daily: 7, Weekly: 4, Monthly: 2}, Captured{Full: made}, tc.expired)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -348,6 +349,94 @@ func TestForgetKeepsEveryCheckpointThatHasNotExpired(t *testing.T) {
 	}
 }
 
+// A release before 0.7.10 recorded a snapshot by the first eight characters
+// of its id and the time it was taken. That proves this machine took the one
+// snapshot both fit. It says nothing of any other, nor of two that start the
+// same.
+func TestForgetTakesAShortCaptureOnlyForTheOneSnapshotItFits(t *testing.T) {
+	// restic names a time to the nanosecond, in the zone it ran in.
+	snap := func(id, clock string, tags ...string) Snapshot {
+		at, err := time.Parse(time.RFC3339Nano, "2026-08-01T"+clock+"+02:00")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return Snapshot{ID: id + strings.Repeat("0", 64-len(id)), Time: at, Tags: append([]string{Tag}, tags...)}
+	}
+	// A record holds whole milliseconds. off makes it another snapshot's.
+	short := func(snap Snapshot, off time.Duration) ShortCapture {
+		return ShortCapture{Prefix: snap.ID[:8], At: snap.Time.UTC().Truncate(time.Millisecond).Add(off)}
+	}
+	newest, whole := snap("aaaa1111", "09:00:00.5"), snap("bbbb2222", "08:00:00.25")
+	full := map[string]bool{newest.ID: true, whole.ID: true}
+	kept, old, older := snap("cccc3333", "03:00:07.123456789"), snap("dddd4444", "02:00:07.987654321"), snap("eeee5555", "01:00:07.000999999")
+	twin := snap("dddd4444ffff", "04:00:00")
+	checkpoint := snap("99990000", "00:30:00.75", ReleaseCheckpointTag)
+	const deferred, left = "the policy kept a snapshot without a full local capture record", "prune deferred"
+	for _, tc := range []struct {
+		name      string
+		policy    []policyGroup
+		captured  Captured
+		forget    []Snapshot
+		want      Forgotten
+		wantError string
+	}{
+		{name: "kept and removed, beside full ids", policy: []policyGroup{{Keep: []Snapshot{newest, kept}, Remove: []Snapshot{old, whole, older}}},
+			captured: Captured{full, []ShortCapture{short(older, 0), short(old, 0), short(kept, 0)}},
+			forget:   []Snapshot{old, whole, older}, want: Forgotten{Snapshots: 3}},
+		{name: "without any full id", policy: []policyGroup{{Keep: []Snapshot{kept}, Remove: []Snapshot{old}}},
+			captured: Captured{nil, []ShortCapture{short(old, 0), short(kept, 0)}},
+			forget:   []Snapshot{old}, want: Forgotten{Snapshots: 1}},
+		{name: "nothing on record", policy: []policyGroup{{Keep: []Snapshot{kept}, Remove: []Snapshot{old}}},
+			wantError: deferred},
+		{name: "kept, recorded a millisecond early", policy: []policyGroup{{Keep: []Snapshot{newest, kept}, Remove: []Snapshot{old}}},
+			captured: Captured{full, []ShortCapture{short(old, 0), short(kept, -time.Millisecond)}}, wantError: deferred},
+		{name: "kept, recorded a millisecond late", policy: []policyGroup{{Keep: []Snapshot{newest, kept}, Remove: []Snapshot{old}}},
+			captured: Captured{full, []ShortCapture{short(old, 0), short(kept, time.Millisecond)}}, wantError: deferred},
+		{name: "removed, recorded a millisecond late", policy: []policyGroup{{Keep: []Snapshot{newest}, Remove: []Snapshot{old, whole}}},
+			captured: Captured{full, []ShortCapture{short(old, time.Millisecond)}},
+			forget:   []Snapshot{whole}, want: Forgotten{Snapshots: 1}, wantError: left},
+		{name: "another machine's that starts as a recorded one did", policy: []policyGroup{{Keep: []Snapshot{newest}, Remove: []Snapshot{twin, whole}}},
+			captured: Captured{full, []ShortCapture{short(old, 0)}},
+			forget:   []Snapshot{whole}, want: Forgotten{Snapshots: 1}, wantError: left},
+		{name: "another machine's that starts as a recorded one does", policy: []policyGroup{{Keep: []Snapshot{newest}, Remove: []Snapshot{old, twin, whole}}},
+			captured: Captured{full, []ShortCapture{short(old, 0)}},
+			forget:   []Snapshot{whole}, want: Forgotten{Snapshots: 1}, wantError: left},
+		{name: "two that start the same, one kept", policy: []policyGroup{{Keep: []Snapshot{newest, twin}, Remove: []Snapshot{old}}},
+			captured: Captured{full, []ShortCapture{short(old, 0), short(twin, 0)}}, wantError: deferred},
+		{name: "one that starts as another on record in full does", policy: []policyGroup{{Keep: []Snapshot{newest, twin}, Remove: []Snapshot{old}}},
+			captured: Captured{map[string]bool{newest.ID: true, twin.ID: true}, []ShortCapture{short(old, 0)}}, wantError: left},
+		{name: "two that start the same in different groups", policy: []policyGroup{{Keep: []Snapshot{newest}, Remove: []Snapshot{old}}, {Keep: []Snapshot{whole}, Remove: []Snapshot{twin}}},
+			captured: Captured{full, []ShortCapture{short(old, 0), short(twin, 0)}}, wantError: left},
+		{name: "a checkpoint", policy: []policyGroup{{Keep: []Snapshot{newest}, Remove: []Snapshot{checkpoint, old}}},
+			captured: Captured{full, []ShortCapture{short(checkpoint, 0), short(old, 0)}},
+			forget:   []Snapshot{old}, want: Forgotten{Snapshots: 1, CheckpointsKept: 1}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dryRun, err := json.Marshal(tc.policy)
+			if err != nil {
+				t.Fatal(err)
+			}
+			commands := forgetting(t, string(dryRun))
+			// The app's rule lets only a checkpoint recorded in full expire.
+			got, err := runner(t).Forget(context.Background(), "site", Keep{Daily: 7}, tc.captured, func(s Snapshot) bool { return full[s.ID] })
+			if (err != nil) != (tc.wantError != "") || err != nil && !strings.Contains(err.Error(), tc.wantError) {
+				t.Fatalf("got %v, want an error with %q", err, tc.wantError)
+			}
+			var forgotten []string
+			for _, command := range (*commands)[1:] {
+				forgotten = append(forgotten, command[2:]...)
+			}
+			var want []string
+			for _, s := range tc.forget {
+				want = append(want, s.ID)
+			}
+			if got != tc.want || !slices.Equal(forgotten, want) {
+				t.Fatalf("forgot %v as %+v, want %v as %+v", forgotten, got, want, tc.want)
+			}
+		})
+	}
+}
+
 func TestForgetRemovesNothingItCouldNotRead(t *testing.T) {
 	id := strings.Repeat("a", 64)
 	for _, tc := range []struct{ name, dryRun, wantError string }{
@@ -358,7 +447,7 @@ func TestForgetRemovesNothingItCouldNotRead(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			commands := forgetting(t, tc.dryRun)
-			got, err := runner(t).Forget(context.Background(), "site", Keep{Daily: 7}, map[string]bool{id: true}, func(Snapshot) bool { return true })
+			got, err := runner(t).Forget(context.Background(), "site", Keep{Daily: 7}, Captured{Full: map[string]bool{id: true}}, func(Snapshot) bool { return true })
 			if err == nil || !strings.Contains(err.Error(), tc.wantError) {
 				t.Fatalf("got %+v, %v; want an error with %q", got, err, tc.wantError)
 			}
@@ -371,13 +460,13 @@ func TestForgetRemovesNothingItCouldNotRead(t *testing.T) {
 
 func TestForgetWithNothingToRemoveOrNoPolicyRunsNoRemoval(t *testing.T) {
 	commands := forgetting(t, `[{"keep":[{"id":"`+strings.Repeat("a", 64)+`"}],"remove":null}]`)
-	got, err := runner(t).Forget(context.Background(), "site", Keep{Monthly: 6}, map[string]bool{strings.Repeat("a", 64): true}, nil)
+	got, err := runner(t).Forget(context.Background(), "site", Keep{Monthly: 6}, Captured{Full: map[string]bool{strings.Repeat("a", 64): true}}, nil)
 	if err != nil || got != (Forgotten{}) || len(*commands) != 1 {
 		t.Fatalf("nothing to remove: %+v %v %v", got, err, *commands)
 	}
 	// A policy that keeps nothing must not read as "remove everything".
 	commands = forgetting(t, `[]`)
-	got, err = runner(t).Forget(context.Background(), "site", Keep{}, nil, func(Snapshot) bool { return true })
+	got, err = runner(t).Forget(context.Background(), "site", Keep{}, Captured{}, func(Snapshot) bool { return true })
 	if err != nil || got != (Forgotten{}) || len(*commands) != 0 {
 		t.Fatalf("no policy: %+v %v %v", got, err, *commands)
 	}
@@ -398,7 +487,7 @@ func TestForgetNamesManySnapshotsInBatches(t *testing.T) {
 	}
 	b.WriteString(`]}]`)
 	commands := forgetting(t, b.String())
-	got, err := runner(t).Forget(context.Background(), "site", Keep{Daily: 1}, made, nil)
+	got, err := runner(t).Forget(context.Background(), "site", Keep{Daily: 1}, Captured{Full: made}, nil)
 	if err != nil || got.Snapshots != forgetBatch+5 {
 		t.Fatalf("forgotten %+v, %v", got, err)
 	}

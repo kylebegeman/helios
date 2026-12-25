@@ -957,7 +957,10 @@ taken, the snapshot is kept and the backup still counts as good:
 `helios backups` shows "retention deferred" with the reason (so does
 `helios status <app>` for an app's last good backup), and the next backup
 applies retention again. Helios only forgets snapshots it recorded capturing
-by full ID. If another machine's snapshot occupies a keep slot, Helios
+by full ID. Releases before 0.7.10 recorded an ID's first eight characters.
+Such a record counts for a snapshot taken during its run, at the recorded time
+to the millisecond, if no other ID under the policy starts with the same eight.
+If another machine's snapshot occupies a keep slot, Helios
 defers retention to preserve the local restore point. A foreign removal
 candidate stays in place and defers pruning. A successful retention check
 prunes even when it forgot nothing, rewriting at most 2 GB. Once a week per

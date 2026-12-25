@@ -379,7 +379,7 @@ func TestCompletedCheckpointAgeBoundaries(t *testing.T) {
 			}
 			defer engine.Close()
 			repo := restic.Runner{Engine: engine, Owner: "site"}
-			if _, err := repo.Forget(t.Context(), "site", restic.Keep{Daily: 1}, map[string]bool{checkpointA: true, checkpointB: true, checkpointC: true}, rule); err != nil {
+			if _, err := repo.Forget(t.Context(), "site", restic.Keep{Daily: 1}, restic.Captured{Full: map[string]bool{checkpointA: true, checkpointB: true, checkpointC: true}}, rule); err != nil {
 				t.Fatal(err)
 			}
 			want := []string{"forget", "--json", checkpointB}

@@ -157,11 +157,13 @@ func TestResticRunsAgainstARealRepository(t *testing.T) {
 	if err != nil || len(before) != 8 {
 		t.Fatalf("snapshots before retention: %d %v", len(before), err)
 	}
-	made := map[string]bool{summary.SnapshotID: true}
+	// The first backup is on record as a release before 0.7.10 recorded it.
+	// It was taken without --time, so its time is the start restic reported.
+	captured := Captured{Full: map[string]bool{}, Short: []ShortCapture{{Prefix: summary.SnapshotID[:8], At: summary.BackupStart}}}
 	for _, id := range ids {
-		made[id] = true
+		captured.Full[id] = true
 	}
-	forgotten, err := local.Forget(ctx, "box", Keep{Daily: 3}, made, func(s Snapshot) bool {
+	forgotten, err := local.Forget(ctx, "box", Keep{Daily: 3}, captured, func(s Snapshot) bool {
 		return s.ID == ids["expired-checkpoint"] || s.ID == ids["kept-checkpoint"]
 	})
 	if err != nil {
@@ -188,7 +190,7 @@ func TestResticRunsAgainstARealRepository(t *testing.T) {
 		t.Fatalf("snapshots after retention: %v, want %v", left, want)
 	}
 	// A second application finds only the protected checkpoint to drop.
-	if again, err := local.Forget(ctx, "box", Keep{Daily: 3}, made, nil); err != nil || again != (Forgotten{CheckpointsKept: 1}) {
+	if again, err := local.Forget(ctx, "box", Keep{Daily: 3}, captured, nil); err != nil || again != (Forgotten{CheckpointsKept: 1}) {
 		t.Fatalf("second forget: %+v %v", again, err)
 	}
 	if err := local.Prune(ctx, false); err != nil {

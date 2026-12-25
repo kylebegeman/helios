@@ -44,16 +44,20 @@ func TestBackupRetentionRequiresLocalCaptureOwnership(t *testing.T) {
 					t.Fatal(err)
 				}
 				recordRetentionCapture(t, b.Store, in.App, local)
-				// A local restore read this one, and a successful older capture
-				// recorded its short prefix. Neither proves who wrote the full ID.
-				for _, record := range []struct{ kind, id string }{
-					{state.BackupRunRestore, foreign}, {state.BackupRunBackup, foreign[:8]},
+				// A local restore read this one, and successful older captures
+				// recorded its short prefix, one without the time it was taken and
+				// one with another time. None proves who wrote the full ID.
+				now := time.Now().UTC()
+				for _, record := range []state.BackupRun{
+					{Kind: state.BackupRunRestore, Snapshot: foreign}, {Kind: state.BackupRunBackup, Snapshot: foreign[:8]},
+					{Kind: state.BackupRunBackup, Snapshot: foreign[:8], SnapshotAt: now.Add(-time.Minute)},
 				} {
-					id, err := b.Store.StartBackupRun(t.Context(), in.App, record.kind, time.Now().UTC().Add(-time.Hour))
+					id, err := b.Store.StartBackupRun(t.Context(), in.App, record.Kind, now.Add(-time.Hour))
 					if err != nil {
 						t.Fatal(err)
 					}
-					if err := b.Store.FinishBackupRun(t.Context(), id, state.BackupRun{OK: true, Snapshot: record.id, FinishedAt: time.Now().UTC()}); err != nil {
+					record.OK, record.FinishedAt = true, now
+					if err := b.Store.FinishBackupRun(t.Context(), id, record); err != nil {
 						t.Fatal(err)
 					}
 				}
@@ -85,6 +89,71 @@ func TestBackupRetentionRequiresLocalCaptureOwnership(t *testing.T) {
 				}
 				if pruned := len(commandsNamed(*commands, "prune")) != 0; pruned == tc.deferred {
 					t.Fatalf("prune ran = %v after %s", pruned, output)
+				}
+			})
+		}
+	}
+}
+
+// An installation from before 0.7.10 recorded its captures by a short prefix
+// and the time each was taken. Retention knows those snapshots as this
+// machine's, so it clears and prunes again. A run that names a snapshot from
+// before it began was resumed by such a release and may name any snapshot.
+func TestBackupRetentionClearsCapturesRecordedByAShortPrefix(t *testing.T) {
+	for _, machine := range []bool{false, true} {
+		for _, resumed := range []bool{false, true} {
+			t.Run(map[bool]string{false: "app", true: "machine"}[machine]+"/"+map[bool]string{false: "own captures", true: "resumed run"}[resumed], func(t *testing.T) {
+				b, raw := backupIdentityFixture(t, machine)
+				var in BackupInput
+				if err := json.Unmarshal(raw, &in); err != nil {
+					t.Fatal(err)
+				}
+				at := time.Now().UTC()
+				taken := func(digit string, days int, tags ...string) restic.Snapshot {
+					return restic.Snapshot{ID: strings.Repeat(digit, 64), Time: at.AddDate(0, 0, -days), Tags: tags}
+				}
+				current, monthly, old, older := taken("b", 0), taken("1", 40), taken("2", 41), taken("3", 42)
+				checkpoint := taken("4", 43, restic.Tag, restic.ReleaseCheckpointTag)
+				for _, record := range []struct {
+					kind string
+					snap restic.Snapshot
+				}{{state.BackupRunBackup, monthly}, {state.BackupRunBackup, old}, {state.BackupRunBackup, older}, {releaseCheckpointRun, checkpoint}} {
+					began := record.snap.Time.Add(-time.Second)
+					if resumed && record.snap.ID == monthly.ID {
+						began = record.snap.Time.Add(time.Second)
+					}
+					id, err := b.Store.StartBackupRun(t.Context(), in.App, record.kind, began)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if err := b.Store.FinishBackupRun(t.Context(), id, state.BackupRun{OK: true, Snapshot: short(record.snap.ID), SnapshotAt: record.snap.Time, FinishedAt: began.Add(time.Minute)}); err != nil {
+						t.Fatal(err)
+					}
+				}
+				dryRun, err := json.Marshal([]map[string][]restic.Snapshot{{"keep": {current, monthly}, "remove": {old, checkpoint, older}}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				commands := resticRuns(t, restic.Summary{SnapshotID: current.ID, BackupStart: at, BackupEnd: at.Add(time.Second), TotalFiles: 1}, string(dryRun), nil)
+				output := runBackup(t, b, raw)
+				forgets, prunes := commandsNamed(*commands, "forget"), commandsNamed(*commands, "prune")
+				last, err := b.Store.LastBackupRun(t.Context(), in.App, state.BackupRunBackup)
+				if err != nil || last == nil || last.Snapshot != current.ID {
+					t.Fatalf("the backup's own run: %+v %v", last, err)
+				}
+				if resumed {
+					if len(forgets) != 1 || len(prunes) != 0 || !strings.Contains(last.Detail, RetentionDeferred) {
+						t.Fatalf("retention went on past a snapshot no run can have taken: %v %v %+v", forgets, prunes, last)
+					}
+					return
+				}
+				if len(forgets) != 2 || !slices.Equal(forgets[1], []string{"forget", "--json", old.ID, older.ID}) || len(prunes) != 1 || strings.Contains(last.Detail, RetentionDeferred) {
+					t.Fatalf("retention did not clear: forgot %v, pruned %v, run %+v\n%s", forgets, prunes, last, output)
+				}
+				for _, want := range []string{"removed 2 old snapshot(s)", "kept 1 older release checkpoint(s)"} {
+					if !strings.Contains(output, want) {
+						t.Fatalf("output lacks %q:\n%s", want, output)
+					}
 				}
 			})
 		}

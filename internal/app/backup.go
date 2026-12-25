@@ -1045,6 +1045,14 @@ func (x *backingUp) forget(ctx context.Context, out io.Writer) (restic.Forgotten
 	if err != nil {
 		return restic.Forgotten{}, fmt.Errorf("read local snapshot capture records: %w", err)
 	}
+	captured := restic.Captured{Full: made}
+	older, err := store.ShortCaptures(ctx, x.owner, snapshotRunKinds...)
+	if err != nil {
+		return restic.Forgotten{}, fmt.Errorf("read local snapshot capture records: %w", err)
+	}
+	for _, c := range older {
+		captured.Short = append(captured.Short, restic.ShortCapture(c))
+	}
 	e, r, err := x.repo(ctx)
 	if err != nil {
 		return restic.Forgotten{}, err
@@ -1052,7 +1060,7 @@ func (x *backingUp) forget(ctx context.Context, out io.Writer) (restic.Forgotten
 	defer e.Close()
 	// An unreadable expiry rule protects every checkpoint.
 	expired, ruleErr := x.checkpointRule(ctx)
-	done, err := r.Forget(ctx, x.target, x.keep, made, expired)
+	done, err := r.Forget(ctx, x.target, x.keep, captured, expired)
 	if err != nil {
 		return done, err
 	}

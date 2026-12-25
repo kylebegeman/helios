@@ -160,7 +160,8 @@ Helios can still delete a genuinely empty tombstoned bucket or finish a
 partial deletion when only locally recorded snapshot files remain. It
 checks the provider's inventory of versions, including historical versions
 that restic itself would omit. A snapshot name must match the full ID of a
-local capture. Older short receipts leave the bucket for review. Within one
+local capture. Older short receipts leave the bucket for review, even those
+[retention accepts](#the-weekly-full-prune). Within one
 deletion attempt, B2 and S3 delete only immutable file versions present in
 the initial inventory. An added version at the same key stops deletion of
 that page. An unfinished upload also holds the bucket, even at a locally
@@ -253,7 +254,12 @@ the full snapshot IDs this machine recorded capturing. When restic counts a
 foreign snapshot toward a day, week or month, it may have displaced a local
 restore point. Helios then defers all retention. When restic proposes
 removing a foreign snapshot, Helios leaves it in place and defers pruning.
-Imported, abbreviated and missing capture records all require this care.
+Imported and missing capture records both require this care.
+
+Releases before 0.7.10 recorded only the first eight characters of an ID. Such
+a record counts for a snapshot taken at the recorded time, to the millisecond,
+when that time lies within the backup run and no other snapshot in the
+proposal starts with the same characters. Otherwise the snapshot is foreign.
 
 After a successful retention decision Helios prunes even if it forgot zero
 snapshots. The ordinary prune rewrites at most 2 GB to keep backups short.
