@@ -2,7 +2,7 @@ module github.com/kylebegeman/helios
 
 go 1.26.10
 
-toolchain go1.27.4
+toolchain go1.27.5
 
 require (
 	filippo.io/age v1.3.2
