@@ -106,5 +106,60 @@ and the disposable Linux daemon recovery proof passed. `make check` also passed
 on a Mac. The separate lane VM proofs were skipped for this release.
 [Source CI](https://github.com/kylebegeman/helios/actions/runs/51690831363)
 
-The checks of the release commit, the build, its signature and the rollout are
-recorded here after publication.
+The release commit is `1354a6d2322dd8b0bfde759cc299c9386780dead`. All six
+jobs passed on that commit, including the disposable Linux daemon recovery
+proof. Each of the four advisory logs reported zero reachable vulnerabilities.
+[Release CI](https://github.com/kylebegeman/helios/actions/runs/51692427816)
+
+All four Go 1.27.5 builds carry the tagged revision and `vcs.modified=false`.
+The ARM64 Mac build reports `helios 0.7.31 (1354a6d2322d, go1.27.5 darwin/arm64)`.
+Each legacy `bedrock` binary is byte-identical to its `helios` counterpart.
+The pinned Ed25519 signer
+`SHA256:/63CRHxNsgYsxKBVy3TSHuIVNnY4y+y/Rx9w3bH0xnY` signed the checksum
+list in the `helios-release` namespace. All ten draft assets were downloaded
+and matched against the signed files and GitHub's asset digests. Fresh
+downloads from the published release passed the same checks. The tag resolves
+to the release commit.
+[Published release](https://github.com/kylebegeman/helios/releases/tag/v0.7.31)
+
+| Asset | SHA-256 |
+|---|---|
+| `SHA256SUMS` | `be0f4a4e3b39a1b6a87744827ca511d853c48cd05e8618f22141b549696c6ae2` |
+| `SHA256SUMS.sig` | `d40e3fded125810a18fe3a0d77637d7cb63b1ce2e92f8a8a6c746e1b8541bf98` |
+| `bedrock_0.7.31_darwin_amd64` | `db8df74e58f1f8cae0cc122028c57af37ef3ac0a756a7a15a9bbe266e0d42ba3` |
+| `bedrock_0.7.31_darwin_arm64` | `99cc429555c7fd5d722c82c3f5653d018324ef00a1e73f335ed75f19c3b120de` |
+| `bedrock_0.7.31_linux_amd64` | `2731fa536c407b9d57c3194fdbb0f6b8e98fe9c19ef9f1556bcc268313b5c27d` |
+| `bedrock_0.7.31_linux_arm64` | `d6ea1b7d8d58e63998b75557da71624017e83f8a69ce865de79708ddf26c4501` |
+| `helios_0.7.31_darwin_amd64` | `db8df74e58f1f8cae0cc122028c57af37ef3ac0a756a7a15a9bbe266e0d42ba3` |
+| `helios_0.7.31_darwin_arm64` | `99cc429555c7fd5d722c82c3f5653d018324ef00a1e73f335ed75f19c3b120de` |
+| `helios_0.7.31_linux_amd64` | `2731fa536c407b9d57c3194fdbb0f6b8e98fe9c19ef9f1556bcc268313b5c27d` |
+| `helios_0.7.31_linux_arm64` | `d6ea1b7d8d58e63998b75557da71624017e83f8a69ce865de79708ddf26c4501` |
+
+## Rollout
+
+Both hosts moved from 0.7.30 on 25 December 2026, first one, then the other
+once the first had passed its checks.
+
+**First host, 01:42 UTC.** No operation was open, no removal was unfinished
+and no backup pause was on record. The daemon and the edge were healthy. All
+13 apps with backups enabled and the machine itself had a successful backup
+from the last 24 hours. The inspected plan named the published Linux amd64
+digest above and the pinned release signer, and its four steps succeeded in
+19 seconds. The host then reported `0.7.31 (1354a6d2322d)`. All 32 containers
+kept their IDs, and all 34 public addresses answered as before. No operation
+was open, and the daemon's log named no app that stays paused for a backup.
+Both webhook enrollments were still in place.
+
+**Second host, 01:44 UTC.** The same checks passed before the switch, with
+one app and the machine backed up in the last 24 hours. The plan had the same
+digest and signer, and its steps succeeded in 16 seconds. All 8 containers
+kept their IDs, and all 5 public addresses answered as before. This host has
+no webhook enrollments.
+
+On both hosts the only doctor warning is a pending reboot. Alerts about
+deferred backup retention were open before the upgrade and still are. This
+release doesn't change that rule.
+
+**Mac CLI.** The operator CLI moved from 0.7.30 to the published darwin_arm64
+build. Its SHA-256 matched the signed checksum list. Both `helios version`
+and the `bedrock` symlink reported `0.7.31 (1354a6d2322d)`.
